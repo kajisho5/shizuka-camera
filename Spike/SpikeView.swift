@@ -94,6 +94,8 @@ struct SpikeView: View {
                         ShareLink(item: lab.logText) { Label("ログを書き出す", systemImage: "square.and.arrow.up") }
                         Spacer()
                         Button("コピー") { UIPasteboard.general.string = lab.logText }
+                        Button("消す", role: .destructive) { lab.clearLog() }
+                            .padding(.leading, 12)
                     }
                     ForEach(Array(lab.logLines.enumerated()), id: \.offset) { _, line in
                         Text(line)

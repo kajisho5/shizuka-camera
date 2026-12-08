@@ -55,8 +55,36 @@ final class Lab: NSObject, ObservableObject {
 
     var logText: String { logLines.joined(separator: "\n") }
 
+    /// ログはファイルにも 1 行ずつ書き足す（アプリが落ちても次の起動で読み戻せるように）
+    static let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("spike-log.txt")
+    private static let fileLock = NSLock()
+
+    static func appendToFile(_ line: String) {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        let data = Data((line + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: logURL) {
+            h.seekToEndOfFile()
+            h.write(data)
+            try? h.synchronize()
+            try? h.close()
+        } else {
+            try? data.write(to: logURL)
+        }
+    }
+
     func log(_ s: String) {
+        Self.appendToFile(s)
         DispatchQueue.main.async { self.logLines.append(s) }
+    }
+
+    /// 保存したログを消して、画面のログも空にする
+    func clearLog() {
+        Self.fileLock.lock()
+        try? FileManager.default.removeItem(at: Self.logURL)
+        Self.fileLock.unlock()
+        logLines.removeAll()
+        envInfo()
     }
 
     func ask(_ text: String) {
@@ -64,7 +92,9 @@ final class Lab: NSObject, ObservableObject {
     }
 
     func answer(_ q: SoundQuestion, rang: Bool) {
-        logLines.append("  音: \(q.text) → \(rang ? "鳴った" : "鳴らなかった")")
+        let line = "  音: \(q.text) → \(rang ? "鳴った" : "鳴らなかった")"
+        Self.appendToFile(line)
+        logLines.append(line)
         questions.removeAll { $0.id == q.id }
     }
 
@@ -88,6 +118,7 @@ final class Lab: NSObject, ObservableObject {
             var line = "■ \(title)  [地域 \(region) / \(self.simState) / \(self.silentState) / 音量 \(Int(vol * 100))%"
             if !self.note.isEmpty { line += " / \(self.note)" }
             line += "]"
+            Self.appendToFile(line)
             self.logLines.append(line)
         }
     }
@@ -95,6 +126,9 @@ final class Lab: NSObject, ObservableObject {
     // MARK: - 権限
 
     func start() {
+        if let saved = try? String(contentsOf: Self.logURL, encoding: .utf8), !saved.isEmpty {
+            logLines = saved.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter { !$0.isEmpty }
+        }
         if let last = UserDefaults.standard.string(forKey: "spike.lastStep") {
             log("！前回はこの手順の途中でアプリが落ちました: \(last)")
             UserDefaults.standard.removeObject(forKey: "spike.lastStep")
