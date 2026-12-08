@@ -61,6 +61,10 @@ struct SpikeView: View {
                     TestButton("T3 24MP（トリプル）", lab) { lab.testHighRes(width: 5712, height: 4284, rig: .triple) }
                     TestButton("T3 48MP（トリプル）", lab) { lab.testHighRes(width: 8064, height: 6048, rig: .triple) }
                 }
+                Section("T5 音の破棄（公開資料にない方法）") {
+                    TestButton("T5 12MP（メイン単体）＋音の破棄", lab) { lab.testHighRes(width: 4032, height: 3024, rig: .wide, dispose: true) }
+                    TestButton("T5 48MP（メイン単体）＋音の破棄", lab) { lab.testHighRes(width: 8064, height: 6048, rig: .wide, dispose: true) }
+                }
                 Section("T4 録画の音（3 秒）") {
                     TestButton("T4a MovieFileOutput", lab) { lab.testMovieFile() }
                     TestButton("T4b AssetWriter", lab) { lab.testAssetWriter() }

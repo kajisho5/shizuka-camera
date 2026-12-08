@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreImage
 import ImageIO
 import Photos
@@ -35,6 +36,8 @@ final class Lab: NSObject, ObservableObject {
 
     // 撮影中の状態
     private var photoLabel = ""
+    /// T5: 撮影直前にシステムのシャッター音（ID 1108）を破棄する。公開資料に載っていない挙動を試すためのもの
+    private var disposeShutterSound = false
     private var wantFrame = false
     private var frameLabel = ""
     private var writer: AVAssetWriter?
@@ -152,6 +155,7 @@ final class Lab: NSObject, ObservableObject {
     func testPhotoDefault(suppress: Bool) {
         setBusy(true)
         sessionQueue.async {
+            self.disposeShutterSound = false
             self.configureWide(photo: true)
             if !self.session.isRunning { self.session.startRunning() }
             let supported = self.photoOutput.isShutterSoundSuppressionSupported
@@ -238,12 +242,13 @@ final class Lab: NSObject, ObservableObject {
 
     enum PhotoRig { case wide, triple }
 
-    func testHighRes(width: Int32, height: Int32, rig: PhotoRig) {
+    func testHighRes(width: Int32, height: Int32, rig: PhotoRig, dispose: Bool = false) {
         setBusy(true)
         sessionQueue.async {
+            self.disposeShutterSound = dispose
             let type: AVCaptureDevice.DeviceType = rig == .wide ? .builtInWideAngleCamera : .builtInTripleCamera
             let rigName = rig == .wide ? "メイン単体" : "トリプル（仮想）"
-            self.header("T3 写真 \(width)x\(height)（\(rigName)）")
+            self.header("\(dispose ? "T5" : "T3") 写真 \(width)x\(height)（\(rigName)）\(dispose ? "＋音の破棄" : "")")
             guard let dev = self.backDevice(type) else {
                 self.log("  このカメラ構成がありません")
                 self.setBusy(false)
@@ -276,7 +281,7 @@ final class Lab: NSObject, ObservableObject {
             settings.photoQualityPrioritization = .quality
             // 構成の切り替え直後は露出が合っていないので少し待つ
             self.sessionQueue.asyncAfter(deadline: .now() + 1.0) {
-                self.capturePhoto(settings, label: "T3")
+                self.capturePhoto(settings, label: dispose ? "T5" : "T3")
             }
         }
     }
@@ -481,6 +486,13 @@ final class Lab: NSObject, ObservableObject {
 // MARK: - 写真の受け取り
 
 extension Lab: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        if disposeShutterSound {
+            AudioServicesDisposeSystemSoundID(1108)
+            log("  撮影直前にシステム音 1108 を破棄しました")
+        }
+    }
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let label = photoLabel
         ask("\(label) 写真の撮影")
