@@ -148,6 +148,7 @@ final class Lab: NSObject, ObservableObject {
         session.commitConfiguration()
         device = dev
         photoOutput.maxPhotoQualityPrioritization = .quality
+        if photoOutput.isAppleProRAWSupported { photoOutput.isAppleProRAWEnabled = false }
     }
 
     // MARK: - T1 写真の音（標準 / 抑制フラグ）
@@ -242,13 +243,14 @@ final class Lab: NSObject, ObservableObject {
 
     enum PhotoRig { case wide, triple }
 
-    func testHighRes(width: Int32, height: Int32, rig: PhotoRig, dispose: Bool = false) {
+    func testHighRes(width: Int32, height: Int32, rig: PhotoRig, dispose: Bool = false, raw: Bool = false) {
         setBusy(true)
         sessionQueue.async {
             self.disposeShutterSound = dispose
             let type: AVCaptureDevice.DeviceType = rig == .wide ? .builtInWideAngleCamera : .builtInTripleCamera
             let rigName = rig == .wide ? "メイン単体" : "トリプル（仮想）"
-            self.header("\(dispose ? "T5" : "T3") 写真 \(width)x\(height)（\(rigName)）\(dispose ? "＋音の破棄" : "")")
+            let label = raw ? "T6" : (dispose ? "T5" : "T3")
+            self.header("\(label) \(raw ? "ProRAW" : "写真") \(width)x\(height)（\(rigName)）\(dispose ? "＋音の破棄" : "")")
             guard let dev = self.backDevice(type) else {
                 self.log("  このカメラ構成がありません")
                 self.setBusy(false)
@@ -276,12 +278,31 @@ final class Lab: NSObject, ObservableObject {
             self.photoOutput.maxPhotoQualityPrioritization = .quality
             if !self.session.isRunning { self.session.startRunning() }
             self.log("  isShutterSoundSuppressionSupported = \(self.photoOutput.isShutterSoundSuppressionSupported)")
-            let settings = AVCapturePhotoSettings()
+            var settings = AVCapturePhotoSettings()
+            if raw {
+                self.log("  isAppleProRAWSupported = \(self.photoOutput.isAppleProRAWSupported)")
+                guard self.photoOutput.isAppleProRAWSupported else {
+                    self.log("  この構成では ProRAW が使えません")
+                    self.setBusy(false)
+                    return
+                }
+                self.photoOutput.isAppleProRAWEnabled = true
+                let rawTypes = self.photoOutput.availableRawPhotoPixelFormatTypes
+                guard let rawType = rawTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) else {
+                    self.log("  ProRAW の形式が見つかりません（RAW 形式 \(rawTypes.map { Self.fourCC($0) }.joined(separator: ","))）")
+                    self.setBusy(false)
+                    return
+                }
+                self.log("  ProRAW の形式: \(Self.fourCC(rawType))")
+                settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
+            } else {
+                self.photoOutput.isAppleProRAWEnabled = false
+            }
             settings.maxPhotoDimensions = target
             settings.photoQualityPrioritization = .quality
             // 構成の切り替え直後は露出が合っていないので少し待つ
             self.sessionQueue.asyncAfter(deadline: .now() + 1.0) {
-                self.capturePhoto(settings, label: dispose ? "T5" : "T3")
+                self.capturePhoto(settings, label: label)
             }
         }
     }
@@ -430,7 +451,8 @@ final class Lab: NSObject, ObservableObject {
 
     // MARK: - 保存と確認
 
-    private func saveImageData(_ data: Data, label: String) {
+    private func saveImageData(_ data: Data, label: String, isRaw: Bool = false) {
+        if isRaw { log("  RAW（DNG）として受け取りました") }
         if let src = CGImageSourceCreateWithData(data as CFData, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
             let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
@@ -438,7 +460,9 @@ final class Lab: NSObject, ObservableObject {
             log("  保存データの寸法: \(w)x\(h)（\(String(format: "%.1f", Double(w * h) / 1_000_000))MP、\(data.count / 1024)KB）")
         }
         PHPhotoLibrary.shared().performChanges({
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+            let opts = PHAssetResourceCreationOptions()
+            if isRaw { opts.uniformTypeIdentifier = "com.adobe.raw-image" }
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: opts)
         }) { ok, err in
             self.log(ok ? "  写真アプリに保存しました" : "  保存できませんでした: \(err?.localizedDescription ?? "")")
             self.setBusy(false)
@@ -508,7 +532,7 @@ extension Lab: AVCapturePhotoCaptureDelegate {
             setBusy(false)
             return
         }
-        saveImageData(data, label: label)
+        saveImageData(data, label: label, isRaw: photo.isRawPhoto)
     }
 }
 
