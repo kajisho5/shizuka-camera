@@ -1,0 +1,45 @@
+# XcodeGen 2.46.0（https://github.com/yonaskolb/XcodeGen）: `xcodegen generate` で ShizukaCamera.xcodeproj を作る。
+# プロジェクトファイルは CI の上で作るので、Mac なしで編集できる。
+# いまは Phase 0 の実験アプリ（Spike/）だけ。本実装は Phase 0.5 のデザイン承認のあとで足す。
+name: ShizukaCamera
+options:
+  bundleIdPrefix: com.seventhwell
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+targets:
+  ShizukaCamera:
+    type: application
+    platform: iOS
+    sources:
+      - path: Spike
+    info:
+      path: Spike/Info.plist
+      properties:
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleDevelopmentRegion: ja
+        CFBundleLocalizations: [ja]
+        LSRequiresIPhoneOS: true
+        CFBundleDisplayName: しずかカメラ
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: シャッター音と画質を確かめるためにカメラを使います。
+        NSPhotoLibraryAddUsageDescription: 撮った写真と動画の寸法を確かめるため、写真アプリに保存します。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera
+        PRODUCT_NAME: ShizukaCamera
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
