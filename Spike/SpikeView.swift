@@ -5,6 +5,7 @@ import UIKit
 /// 実験用の画面。見た目は作り込まない（本実装のデザインは Phase 0.5 で決める）。
 struct SpikeView: View {
     @StateObject private var lab = Lab()
+    @State private var showClearConfirm = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,13 +91,21 @@ struct SpikeView: View {
                 }
 
                 Section("ログ") {
-                    HStack {
-                        ShareLink(item: lab.logText) { Label("ログを書き出す", systemImage: "square.and.arrow.up") }
-                        Spacer()
-                        Button("コピー") { UIPasteboard.general.string = lab.logText }
-                        Button("消す", role: .destructive) { lab.clearLog() }
-                            .padding(.leading, 12)
-                    }
+                    // List の 1 行に複数のボタンを置くと、1 つ押しただけで行の全部が反応する（コピーで消えていた原因）。
+                    // ボタンは 1 行に 1 つにし、行全体ではなくボタンだけが反応するようにする。
+                    ShareLink(item: lab.logText) { Label("ログを書き出す", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(.borderless)
+                    Button {
+                        UIPasteboard.general.string = lab.logText
+                    } label: { Label("ログをコピー", systemImage: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: { Label("ログを消す", systemImage: "trash") }
+                        .buttonStyle(.borderless)
+                        .confirmationDialog("ログを消しますか？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                            Button("消す", role: .destructive) { lab.clearLog() }
+                        }
                     ForEach(Array(lab.logLines.enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(.system(.caption, design: .monospaced))
