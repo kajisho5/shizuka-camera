@@ -1,0 +1,246 @@
+import AVFoundation
+
+/// T7: 設計書に無い撮影モードの確認（Live Photos、録画中の静止画、連写、前面カメラ、
+/// 4K120、スローモーション、ProRes / Apple Log、深度・ポートレート、空間ビデオ）。
+extension Lab {
+
+    // MARK: - 写真系
+
+    /// T7a Live Photos（音の破棄なし／あり）
+    func testLivePhoto(dispose: Bool) {
+        setBusy(true)
+        sessionQueue.async {
+            self.header("T7a Live Photos\(dispose ? "＋音の破棄" : "")")
+            self.configureWide(photo: true)
+            self.disposeShutterSound = dispose
+            if !self.session.isRunning { self.session.startRunning() }
+            self.log("  isLivePhotoCaptureSupported = \(self.photoOutput.isLivePhotoCaptureSupported)")
+            guard self.photoOutput.isLivePhotoCaptureSupported else { self.setBusy(false); return }
+            self.photoOutput.isLivePhotoCaptureEnabled = true
+            let settings = AVCapturePhotoSettings()
+            settings.livePhotoMovieFileURL = FileManager.default.temporaryDirectory.appendingPathComponent("live-\(UUID().uuidString).mov")
+            self.liveMode = true
+            self.livePhotoData = nil
+            self.liveMovieURL = nil
+            self.sessionQueue.asyncAfter(deadline: .now() + 1.5) {
+                self.capturePhoto(settings, label: "T7a")
+            }
+        }
+    }
+
+    /// T7b 録画中に静止画を撮る（音の破棄なし）
+    func testStillDuringRecording() {
+        setBusy(true)
+        sessionQueue.async {
+            self.header("T7b 録画中の静止画（4K 録画中に 1 枚）")
+            self.disposeShutterSound = false
+            guard let dev = self.backDevice(.builtInWideAngleCamera) else { self.setBusy(false); return }
+            guard self.rebuild(device: dev, outputs: [self.movieOutput, self.photoOutput]) else { self.setBusy(false); return }
+            // 4K で、写真の寸法が動画より大きく取れるフォーマット
+            let fmt = dev.formats.first { f in
+                let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+                return d.width == 3840 && d.height == 2160 && f.supportedMaxPhotoDimensions.count > 1
+            }
+            if let fmt {
+                do {
+                    try dev.lockForConfiguration()
+                    dev.activeFormat = fmt
+                    dev.unlockForConfiguration()
+                } catch { self.log("  フォーマットを設定できませんでした") }
+                self.log("  使うフォーマット: \(Self.describe(fmt))")
+                if let big = fmt.supportedMaxPhotoDimensions.last { self.photoOutput.maxPhotoDimensions = big }
+            }
+            if !self.session.isRunning { self.session.startRunning() }
+            self.movieLabel = "T7b"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("t7b-\(UUID().uuidString).mov")
+            self.sessionQueue.asyncAfter(deadline: .now() + 1.0) {
+                guard let conn = self.movieOutput.connection(with: .video), conn.isActive else {
+                    self.log("  録画の出力がカメラにつながっていません")
+                    self.setBusy(false)
+                    return
+                }
+                self.movieOutput.startRecording(to: url, recordingDelegate: self)
+                self.sessionQueue.asyncAfter(deadline: .now() + 1.5) {
+                    let settings = AVCapturePhotoSettings()
+                    settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+                    self.capturePhoto(settings, label: "T7b 録画中の静止画")
+                    self.sessionQueue.asyncAfter(deadline: .now() + 2.0) {
+                        self.movieOutput.stopRecording()
+                    }
+                }
+            }
+        }
+    }
+
+    /// T7c 連写（音の破棄あり、48MP を 0.4 秒おきに 5 枚）
+    func testBurst() {
+        setBusy(true)
+        sessionQueue.async {
+            self.header("T7c 連写 48MP×5 枚＋音の破棄")
+            guard let dev = self.backDevice(.builtInWideAngleCamera) else { self.setBusy(false); return }
+            guard self.rebuild(device: dev, outputs: [self.photoOutput]) else { self.setBusy(false); return }
+            let target = CMVideoDimensions(width: 8064, height: 6048)
+            if let fmt = dev.formats.last(where: { f in f.supportedMaxPhotoDimensions.contains { $0.width == 8064 && $0.height == 6048 } }) {
+                do {
+                    try dev.lockForConfiguration()
+                    dev.activeFormat = fmt
+                    dev.unlockForConfiguration()
+                } catch { self.log("  フォーマットを設定できませんでした") }
+                self.photoOutput.maxPhotoDimensions = target
+            }
+            if self.photoOutput.isAppleProRAWSupported { self.photoOutput.isAppleProRAWEnabled = false }
+            self.photoOutput.maxPhotoQualityPrioritization = .balanced
+            self.disposeShutterSound = true
+            self.burstLeft = 5
+            if !self.session.isRunning { self.session.startRunning() }
+            for i in 0..<5 {
+                self.sessionQueue.asyncAfter(deadline: .now() + 1.0 + Double(i) * 0.4) {
+                    let settings = AVCapturePhotoSettings()
+                    settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+                    settings.photoQualityPrioritization = .balanced
+                    self.capturePhoto(settings, label: "T7c")
+                }
+            }
+        }
+    }
+
+    /// T7d 前面カメラのフォーマット一覧と、深度・ポートレートの対応
+    func listFrontAndDepth() {
+        setBusy(true)
+        sessionQueue.async {
+            self.header("T7d 前面カメラの一覧と、深度・ポートレートの対応")
+            for t in [AVCaptureDevice.DeviceType.builtInWideAngleCamera, .builtInTrueDepthCamera] {
+                guard let dev = AVCaptureDevice.default(t, for: .video, position: .front) else {
+                    self.log("  前面 \(t.rawValue): なし")
+                    continue
+                }
+                self.log("  【前面 \(dev.localizedName)】 フォーマット \(dev.formats.count) 件")
+                for f in dev.formats { self.log("    " + Self.describe(f)) }
+            }
+            // 深度・ポートレート：背面の仮想カメラと前面の TrueDepth で、写真出力に付けたときの対応を見る
+            let checks: [(String, AVCaptureDevice?)] = [
+                ("背面デュアル広角", self.backDevice(.builtInDualWideCamera)),
+                ("背面トリプル", self.backDevice(.builtInTripleCamera)),
+                ("前面 TrueDepth", AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)),
+            ]
+            for (name, dev) in checks {
+                guard let dev else { self.log("  \(name): なし"); continue }
+                self.session.beginConfiguration()
+                for i in self.session.inputs { self.session.removeInput(i) }
+                for o in self.session.outputs { self.session.removeOutput(o) }
+                self.session.sessionPreset = .photo
+                if let input = try? AVCaptureDeviceInput(device: dev), self.session.canAddInput(input) { self.session.addInput(input) }
+                if self.session.canAddOutput(self.photoOutput) { self.session.addOutput(self.photoOutput) }
+                self.session.commitConfiguration()
+                self.log("  \(name): 深度 \(self.photoOutput.isDepthDataDeliverySupported) / ポートレートの切り抜き \(self.photoOutput.isPortraitEffectsMatteDeliverySupported)")
+            }
+            self.configureWide(photo: true)
+            self.setBusy(false)
+        }
+    }
+
+    // MARK: - 動画系
+
+    enum VideoMode { case fourK120, slowMo240, proResLog, spatial }
+
+    /// T7e〜h 録画（3 秒）。モードごとにフォーマット・形式を選ぶ
+    func testVideoMode(_ mode: VideoMode) {
+        setBusy(true)
+        sessionQueue.async {
+            let (label, title): (String, String) = {
+                switch mode {
+                case .fourK120: return ("T7e", "4K・120fps")
+                case .slowMo240: return ("T7f", "1080p・240fps（スローモーション）")
+                case .proResLog: return ("T7g", "ProRes・Apple Log")
+                case .spatial: return ("T7h", "空間ビデオ")
+                }
+            }()
+            self.header("\(label) 録画 \(title)（3 秒）")
+            self.movieLabel = label
+            let type: AVCaptureDevice.DeviceType = mode == .spatial ? .builtInDualWideCamera : .builtInWideAngleCamera
+            guard let dev = self.backDevice(type) else {
+                self.log("  カメラがありません: \(type.rawValue)")
+                self.setBusy(false)
+                return
+            }
+            guard self.rebuild(device: dev, outputs: [self.movieOutput]) else { self.setBusy(false); return }
+
+            func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
+            func maxFPS(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0 }
+            let x422 = FourCharCode(0x78343232) // 'x422'
+
+            var fmt: AVCaptureDevice.Format?
+            var fps: Double = 30
+            var colorSpace: AVCaptureColorSpace?
+            switch mode {
+            case .fourK120:
+                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 && $0.supportedColorSpaces.contains(.HLG_BT2020) }
+                    ?? dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 }
+                fps = 120
+                if fmt?.supportedColorSpaces.contains(.HLG_BT2020) == true { colorSpace = .HLG_BT2020 }
+            case .slowMo240:
+                fmt = dev.formats.last { dims($0).width == 1920 && dims($0).height == 1080 && maxFPS($0) >= 240 }
+                fps = 240
+            case .proResLog:
+                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 60
+                    && CMFormatDescriptionGetMediaSubType($0.formatDescription) == x422 && $0.supportedColorSpaces.contains(.appleLog) }
+                fps = 60
+                colorSpace = .appleLog
+            case .spatial:
+                fmt = dev.formats.last { $0.isSpatialVideoCaptureSupported }
+                fps = 30
+            }
+            guard let fmt else {
+                self.log("  このモードに合うフォーマットがありません")
+                self.setBusy(false)
+                return
+            }
+            do {
+                try dev.lockForConfiguration()
+                dev.activeFormat = fmt
+                let use = min(fps, maxFPS(fmt))
+                let dur = CMTime(value: 1, timescale: CMTimeScale(use))
+                dev.activeVideoMinFrameDuration = dur
+                dev.activeVideoMaxFrameDuration = dur
+                if let colorSpace, fmt.supportedColorSpaces.contains(colorSpace) { dev.activeColorSpace = colorSpace }
+                dev.unlockForConfiguration()
+                self.log("  使うフォーマット: \(Self.describe(fmt)) / \(Int(use))fps / 色空間 \(dev.activeColorSpace.rawValue)")
+            } catch {
+                self.log("  フォーマットを設定できませんでした: \(error.localizedDescription)")
+            }
+            if let conn = self.movieOutput.connection(with: .video) {
+                let codecs = self.movieOutput.availableVideoCodecTypes
+                self.log("  使える形式: \(codecs.map { $0.rawValue }.joined(separator: ", "))")
+                if mode == .proResLog {
+                    if let pr = [AVVideoCodecType.proRes422HQ, .proRes422].first(where: { codecs.contains($0) }) {
+                        self.movieOutput.setOutputSettings([AVVideoCodecKey: pr], for: conn)
+                        self.log("  ProRes で記録: \(pr.rawValue)")
+                    } else {
+                        self.log("  ProRes が使えません（保存先の容量や接続の条件があるかもしれない）")
+                    }
+                } else if codecs.contains(.hevc) {
+                    self.movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                }
+            }
+            if mode == .spatial {
+                self.log("  movieOutput.isSpatialVideoCaptureSupported = \(self.movieOutput.isSpatialVideoCaptureSupported)")
+                if self.movieOutput.isSpatialVideoCaptureSupported { self.movieOutput.isSpatialVideoCaptureEnabled = true }
+            } else if self.movieOutput.isSpatialVideoCaptureSupported {
+                self.movieOutput.isSpatialVideoCaptureEnabled = false
+            }
+            if !self.session.isRunning { self.session.startRunning() }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(label)-\(UUID().uuidString).mov")
+            self.sessionQueue.asyncAfter(deadline: .now() + 1.0) {
+                guard let conn = self.movieOutput.connection(with: .video), conn.isActive else {
+                    self.log("  録画の出力がカメラにつながっていません")
+                    self.setBusy(false)
+                    return
+                }
+                self.movieOutput.startRecording(to: url, recordingDelegate: self)
+                self.sessionQueue.asyncAfter(deadline: .now() + 3.0) {
+                    self.movieOutput.stopRecording()
+                }
+            }
+        }
+    }
+}

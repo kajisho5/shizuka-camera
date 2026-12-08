@@ -24,27 +24,32 @@ final class Lab: NSObject, ObservableObject {
     @Published var note = ""
 
     let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "spike.session")
-    private let frameQueue = DispatchQueue(label: "spike.frames")
-    private let ciContext = CIContext()
+    let sessionQueue = DispatchQueue(label: "spike.session")
+    let frameQueue = DispatchQueue(label: "spike.frames")
+    let ciContext = CIContext()
 
     // 今の構成
-    private var device: AVCaptureDevice?
-    private let photoOutput = AVCapturePhotoOutput()
-    private let videoDataOutput = AVCaptureVideoDataOutput()
-    private let movieOutput = AVCaptureMovieFileOutput()
+    var device: AVCaptureDevice?
+    let photoOutput = AVCapturePhotoOutput()
+    let videoDataOutput = AVCaptureVideoDataOutput()
+    let movieOutput = AVCaptureMovieFileOutput()
 
     // 撮影中の状態
-    private var photoLabel = ""
+    var photoLabel = ""
     /// T5: 撮影直前にシステムのシャッター音（ID 1108）を破棄する。公開資料に載っていない挙動を試すためのもの
-    private var disposeShutterSound = false
-    private var wantFrame = false
-    private var frameLabel = ""
-    private var writer: AVAssetWriter?
-    private var writerInput: AVAssetWriterInput?
-    private var writerStarted = false
-    private var writerURL: URL?
-    private var writerLabel = ""
+    var disposeShutterSound = false
+    var movieLabel = "T4a"
+    var liveMode = false
+    var livePhotoData: Data?
+    var liveMovieURL: URL?
+    var burstLeft = 0
+    var wantFrame = false
+    var frameLabel = ""
+    var writer: AVAssetWriter?
+    var writerInput: AVAssetWriterInput?
+    var writerStarted = false
+    var writerURL: URL?
+    var writerLabel = ""
 
     // MARK: - ログ
 
@@ -63,12 +68,12 @@ final class Lab: NSObject, ObservableObject {
         questions.removeAll { $0.id == q.id }
     }
 
-    private func setBusy(_ b: Bool) {
+    func setBusy(_ b: Bool) {
         DispatchQueue.main.async { self.busy = b }
     }
 
     /// 撮影ごとに条件を残す（地域・SIM・マナーモード・音量）。
-    private func header(_ title: String) {
+    func header(_ title: String) {
         let vol = AVAudioSession.sharedInstance().outputVolume
         let region = Locale.current.region?.identifier ?? "?"
         DispatchQueue.main.async {
@@ -110,12 +115,14 @@ final class Lab: NSObject, ObservableObject {
 
     // MARK: - 構成
 
-    private func backDevice(_ type: AVCaptureDevice.DeviceType) -> AVCaptureDevice? {
+    func backDevice(_ type: AVCaptureDevice.DeviceType) -> AVCaptureDevice? {
         AVCaptureDevice.default(type, for: .video, position: .back)
     }
 
     /// 入出力を入れ替える。sessionQueue の上で呼ぶ。
-    private func rebuild(device dev: AVCaptureDevice, outputs: [AVCaptureOutput]) -> Bool {
+    func rebuild(device dev: AVCaptureDevice, outputs: [AVCaptureOutput]) -> Bool {
+        // T7a で入れた Live Photos を戻す（構成によっては使えず、撮影時に落ちるため）
+        if photoOutput.isLivePhotoCaptureEnabled { photoOutput.isLivePhotoCaptureEnabled = false }
         session.beginConfiguration()
         for i in session.inputs { session.removeInput(i) }
         for o in session.outputs { session.removeOutput(o) }
@@ -136,8 +143,9 @@ final class Lab: NSObject, ObservableObject {
     }
 
     /// 写真の既定構成（メインのカメラ、写真向けの標準フォーマット）。
-    private func configureWide(photo: Bool) {
+    func configureWide(photo: Bool) {
         guard let dev = backDevice(.builtInWideAngleCamera) else { log("メインのカメラが見つかりません"); return }
+        if photoOutput.isLivePhotoCaptureEnabled { photoOutput.isLivePhotoCaptureEnabled = false }
         session.beginConfiguration()
         for i in session.inputs { session.removeInput(i) }
         for o in session.outputs { session.removeOutput(o) }
@@ -307,7 +315,7 @@ final class Lab: NSObject, ObservableObject {
         }
     }
 
-    private func capturePhoto(_ settings: AVCapturePhotoSettings, label: String) {
+    func capturePhoto(_ settings: AVCapturePhotoSettings, label: String) {
         // 映像のつながりが無いまま撮ると例外で落ちるので、先に確かめる
         guard let conn = photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
             log("  写真の出力がカメラにつながっていません")
@@ -321,7 +329,7 @@ final class Lab: NSObject, ObservableObject {
     // MARK: - T4 録画（MovieFileOutput / AssetWriter）
 
     /// 4K・60fps・HDR を優先して選ぶ。無ければ取れる中で一番近いもの。
-    private func pickVideoFormat(_ dev: AVCaptureDevice) -> AVCaptureDevice.Format? {
+    func pickVideoFormat(_ dev: AVCaptureDevice) -> AVCaptureDevice.Format? {
         func score(_ f: AVCaptureDevice.Format) -> Int {
             let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
             let fps = f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
@@ -334,7 +342,7 @@ final class Lab: NSObject, ObservableObject {
         return dev.formats.max { score($0) < score($1) }
     }
 
-    private func applyVideoFormat(_ dev: AVCaptureDevice, _ fmt: AVCaptureDevice.Format) {
+    func applyVideoFormat(_ dev: AVCaptureDevice, _ fmt: AVCaptureDevice.Format) {
         do {
             try dev.lockForConfiguration()
             dev.activeFormat = fmt
@@ -352,6 +360,7 @@ final class Lab: NSObject, ObservableObject {
     func testMovieFile() {
         setBusy(true)
         sessionQueue.async {
+            self.movieLabel = "T4a"
             self.header("T4a 録画（AVCaptureMovieFileOutput、3 秒）")
             guard let dev = self.backDevice(.builtInWideAngleCamera) else { self.setBusy(false); return }
             guard self.rebuild(device: dev, outputs: [self.movieOutput]) else { self.setBusy(false); return }
@@ -431,7 +440,7 @@ final class Lab: NSObject, ObservableObject {
     }
 
     /// frameQueue の上で呼ぶ。
-    private func finishWriter() {
+    func finishWriter() {
         guard let w = writer, let input = writerInput, let url = writerURL else { return }
         writer = nil
         writerInput = nil
@@ -451,7 +460,7 @@ final class Lab: NSObject, ObservableObject {
 
     // MARK: - 保存と確認
 
-    private func saveImageData(_ data: Data, label: String, isRaw: Bool = false) {
+    func saveImageData(_ data: Data, label: String, isRaw: Bool = false) {
         if isRaw { log("  RAW（DNG）として受け取りました") }
         if let src = CGImageSourceCreateWithData(data as CFData, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
@@ -469,7 +478,7 @@ final class Lab: NSObject, ObservableObject {
         }
     }
 
-    private func inspectMovie(_ url: URL, label: String) {
+    func inspectMovie(_ url: URL, label: String) {
         Task {
             let asset = AVURLAsset(url: url)
             do {
@@ -519,7 +528,12 @@ extension Lab: AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let label = photoLabel
-        ask("\(label) 写真の撮影")
+        if burstLeft > 0 {
+            burstLeft -= 1
+            if burstLeft == 0 { ask("\(label) 連写（5 枚）") }
+        } else {
+            ask("\(label) 写真の撮影")
+        }
         if let error {
             log("  撮影エラー: \(error.localizedDescription)")
             setBusy(false)
@@ -532,7 +546,40 @@ extension Lab: AVCapturePhotoCaptureDelegate {
             setBusy(false)
             return
         }
+        if liveMode {
+            livePhotoData = data
+            log("  Live Photos の静止画を受け取りました")
+            return
+        }
         saveImageData(data, label: label, isRaw: photo.isRawPhoto)
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingLivePhotoToMovieFileAt outputFileURL: URL, duration: CMTime, photoDisplayTime: CMTime, resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        if let error { log("  Live Photos の動画: \(error.localizedDescription)") }
+        liveMovieURL = outputFileURL
+        log("  Live Photos の動画 \(String(format: "%.1f", duration.seconds)) 秒")
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        guard liveMode else { return }
+        liveMode = false
+        guard let data = livePhotoData, let url = liveMovieURL else {
+            log("  Live Photos の静止画か動画が揃いませんでした")
+            setBusy(false)
+            return
+        }
+        livePhotoData = nil
+        liveMovieURL = nil
+        PHPhotoLibrary.shared().performChanges({
+            let req = PHAssetCreationRequest.forAsset()
+            req.addResource(with: .photo, data: data, options: nil)
+            let opts = PHAssetResourceCreationOptions()
+            opts.shouldMoveFile = true
+            req.addResource(with: .pairedVideo, fileURL: url, options: opts)
+        }) { ok, err in
+            self.log(ok ? "  Live Photos として写真アプリに保存しました" : "  保存できませんでした: \(err?.localizedDescription ?? "")")
+            self.setBusy(false)
+        }
     }
 }
 
@@ -576,12 +623,12 @@ extension Lab: AVCaptureVideoDataOutputSampleBufferDelegate {
 
 extension Lab: AVCaptureFileOutputRecordingDelegate {
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
-        ask("T4a 録画の開始")
+        ask("\(movieLabel) 録画の開始")
     }
 
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
-        ask("T4a 録画の終了")
+        ask("\(movieLabel) 録画の終了")
         if let error { log("  録画の報告: \(error.localizedDescription)") }
-        inspectMovie(outputFileURL, label: "T4a")
+        inspectMovie(outputFileURL, label: movieLabel)
     }
 }

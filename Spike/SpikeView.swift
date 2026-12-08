@@ -70,6 +70,17 @@ struct SpikeView: View {
                     TestButton("T6 ProRAW 48MP＋音の破棄", lab) { lab.testHighRes(width: 8064, height: 6048, rig: .wide, dispose: true, raw: true) }
                     TestButton("T6 ProRAW 12MP＋音の破棄", lab) { lab.testHighRes(width: 4032, height: 3024, rig: .wide, dispose: true, raw: true) }
                 }
+                Section("T7 そのほかのモード") {
+                    TestButton("T7a Live Photos", lab) { lab.testLivePhoto(dispose: false) }
+                    TestButton("T7a Live Photos＋音の破棄", lab) { lab.testLivePhoto(dispose: true) }
+                    TestButton("T7b 録画中に静止画", lab) { lab.testStillDuringRecording() }
+                    TestButton("T7c 連写 48MP×5＋音の破棄", lab) { lab.testBurst() }
+                    TestButton("T7d 前面カメラ・深度・ポートレートの一覧", lab) { lab.listFrontAndDepth() }
+                    TestButton("T7e 録画 4K・120fps", lab) { lab.testVideoMode(.fourK120) }
+                    TestButton("T7f 録画 スローモーション 240fps", lab) { lab.testVideoMode(.slowMo240) }
+                    TestButton("T7g 録画 ProRes・Apple Log", lab) { lab.testVideoMode(.proResLog) }
+                    TestButton("T7h 録画 空間ビデオ", lab) { lab.testVideoMode(.spatial) }
+                }
                 Section("T4 録画の音（3 秒）") {
                     TestButton("T4a MovieFileOutput", lab) { lab.testMovieFile() }
                     TestButton("T4b AssetWriter", lab) { lab.testAssetWriter() }
