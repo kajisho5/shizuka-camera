@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="956" viewBox="0 0 440 956" data-bg="#000000"><title>C-thumb-arc rec</title><rect width="440" height="956" fill="#000000"/>
+<defs>
+  <linearGradient id="wallc" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2B2420"/><stop offset="0.62" stop-color="#1D1815"/><stop offset="1" stop-color="#120E0C"/>
+  </linearGradient>
+  <radialGradient id="lampc" cx="352.0" cy="172.07999999999998" r="272.8" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#E8A866" stop-opacity="0.55"/><stop offset="0.35" stop-color="#B06F3A" stop-opacity="0.22"/>
+    <stop offset="1" stop-color="#B06F3A" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="blanketc" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5D4E44"/><stop offset="1" stop-color="#2A221D"/>
+  </linearGradient>
+  <radialGradient id="catc" cx="198.8" cy="562.28" r="149.60000000000002" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#B89A80"/><stop offset="1" stop-color="#5E4A3C"/>
+  </radialGradient>
+  <clipPath id="clipc"><rect x="0" y="0" width="440" height="956"/></clipPath>
+</defs>
+<g clip-path="url(#clipc)">
+  <rect x="0" y="0" width="440" height="956" fill="url(#wallc)"/>
+  <rect x="0" y="0" width="440" height="956" fill="url(#lampc)"/>
+  <circle cx="352.0" cy="172.07999999999998" r="9" fill="#FFE2B8" opacity="0.9"/>
+  <circle cx="352.0" cy="172.07999999999998" r="26" fill="#FFD29A" opacity="0.18"/>
+  <circle cx="61.60000000000001" cy="248.56" r="18" fill="#E8A866" opacity="0.10"/>
+  <circle cx="110.0" cy="143.4" r="11" fill="#E8A866" opacity="0.08"/>
+  <path d="M0 669.1999999999999 C 132.0 554.48, 308.0 573.6, 440 630.96 L 440 956 L 0 956 Z" fill="url(#blanketc)"/>
+  <path d="M0 822.16 C 154.0 764.8000000000001, 264.0 860.4, 440 803.04" fill="none" stroke="#6E5D51" stroke-width="2" opacity="0.5"/>
+  <ellipse cx="228.8" cy="602.28" rx="105.6" ry="81.26" fill="url(#catc)"/>
+  <circle cx="145.20000000000002" cy="568.8199999999999" r="33.0" fill="url(#catc)"/>
+  <path d="M121.00000000000001 535.36 l 11.0 -47.800000000000004 l 15.400000000000002 33.46 Z" fill="#9C8169"/>
+  <path d="M156.2 521.02 l 15.400000000000002 -38.24 l 8.8 47.800000000000004 Z" fill="#9C8169"/>
+  <path d="M134.20000000000002 573.6 q 6 4 12 0 M151.8 573.6 q 6 4 12 0" stroke="#3A2D24" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M316.8 621.4 C 360.8 650.0799999999999, 272.8 707.4399999999999, 206.8 678.76" stroke="#7A6352" stroke-width="17.6" fill="none" stroke-linecap="round"/>
+</g><defs><linearGradient id="fadeC" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.78"/></linearGradient></defs><rect x="0" y="560" width="440" height="396" fill="url(#fadeC)"/><line x1="188.0" y1="478" x2="212" y2="478" stroke="#FFFFFF" stroke-width="1.5" stroke-opacity="0.9"/><line x1="228" y1="478" x2="252.0" y2="478" stroke="#FFFFFF" stroke-width="1.5" stroke-opacity="0.9"/><circle cx="220" cy="478" r="2" fill="#FFFFFF"/><rect x="150" y="60" width="140" height="34" rx="17" fill="#FF453A"/><text x="220" y="83" font-family="-apple-system, 'SF Pro Display', 'Inter Display', 'Inter', 'Noto Sans CJK JP', sans-serif" font-size="17" font-weight="600" fill="#FFFFFF" text-anchor="middle" data-bg="#FF453A">00:12:48</text><rect x="24" y="106" width="392" height="44" rx="22" fill="#2A2116"/><path d="M50 120 L58 134 L42 134 Z" fill="#FFB340"/><rect x="49" y="124.5" width="2" height="5" rx="1" fill="#000"/><circle cx="50" cy="131.5" r="1.1" fill="#000"/><text x="68" y="134" font-family="-apple-system, 'SF Pro Text', 'Inter', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif" font-size="15" font-weight="600" fill="#FFB340" text-anchor="start" data-bg="#2A2116">空き容量が少なくなっています　残り約 14 分</text><circle cx="330" cy="816" r="44" fill="none" stroke="#FFFFFF" stroke-width="4"/><rect x="316" y="802" width="28" height="28" rx="6" fill="#FF453A"/><defs><linearGradient id="thc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/><stop offset="1" stop-color="#2E2520"/></linearGradient></defs><rect x="28" y="856" width="44" height="44" rx="10" fill="url(#thc)" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"/><circle cx="104" cy="878" r="22" fill="#1C1C1E"/><g fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M95 876 a9 9 0 0 1 16 -4"/><path d="M113 880 a9 9 0 0 1 -16 4"/><path d="M112 867 l-1 5 l-5 -1"/><path d="M96 889 l1 -5 l5 1"/></g><rect x="157" y="11" width="126" height="37" rx="18.5" fill="#000"/><rect x="153" y="941" width="134" height="5" rx="2.5" fill="#FFFFFF"/></svg>
