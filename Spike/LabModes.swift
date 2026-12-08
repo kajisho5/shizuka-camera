@@ -93,15 +93,18 @@ extension Lab {
             self.disposeShutterSound = true
             self.burstLeft = 5
             if !self.session.isRunning { self.session.startRunning() }
-            for i in 0..<5 {
-                self.sessionQueue.asyncAfter(deadline: .now() + 1.0 + Double(i) * 0.4) {
-                    let settings = AVCapturePhotoSettings()
-                    settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
-                    settings.photoQualityPrioritization = .balanced
-                    self.capturePhoto(settings, label: "T7c")
-                }
-            }
+            // 前の 1 枚の撮影が終わってから次を撮る（同時に頼むと取りこぼしたため）
+            self.sessionQueue.asyncAfter(deadline: .now() + 1.0) { self.burstNext() }
         }
+    }
+
+    func burstNext() {
+        guard burstLeft > 0 else { return }
+        let settings = AVCapturePhotoSettings()
+        settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+        settings.photoQualityPrioritization = .balanced
+        log("  連写 \(6 - burstLeft) 枚目")
+        capturePhoto(settings, label: "T7c")
     }
 
     /// T7d 前面カメラのフォーマット一覧と、深度・ポートレートの対応
@@ -248,6 +251,11 @@ extension Lab {
                 }
             }
             if mode == .spatial {
+                self.log("  フォーマットの isSpatialVideoCaptureSupported = \(fmt.isSpatialVideoCaptureSupported)")
+                if let conn = self.movieOutput.connection(with: .video), conn.isVideoStabilizationSupported {
+                    self.step("\(label) 手ぶれ補正を cinematicExtendedEnhanced に設定")
+                    conn.preferredVideoStabilizationMode = .cinematicExtendedEnhanced
+                }
                 self.log("  movieOutput.isSpatialVideoCaptureSupported = \(self.movieOutput.isSpatialVideoCaptureSupported)")
                 if self.movieOutput.isSpatialVideoCaptureSupported { self.movieOutput.isSpatialVideoCaptureEnabled = true }
             } else if self.movieOutput.isSpatialVideoCaptureSupported {

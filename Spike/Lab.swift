@@ -542,7 +542,11 @@ extension Lab: AVCapturePhotoCaptureDelegate {
         let label = photoLabel
         if burstLeft > 0 {
             burstLeft -= 1
-            if burstLeft == 0 { ask("\(label) 連写（5 枚）") }
+            if burstLeft == 0 {
+                ask("\(label) 連写（5 枚）")
+            } else {
+                sessionQueue.async { self.burstNext() }
+            }
         } else {
             ask("\(label) 写真の撮影")
         }
