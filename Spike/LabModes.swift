@@ -184,7 +184,10 @@ extension Lab {
                     && CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange }
                 fps = 120
             case .fourK120HLG:
-                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 && $0.supportedColorSpaces.contains(.HLG_BT2020) }
+                // x422 は ProRes しか記録できず、4K120 の ProRes を始めると落ちた。HEVC で HDR を記録できる x420 を選ぶ
+                let x420 = FourCharCode(0x78343230) // 'x420'
+                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120
+                    && CMFormatDescriptionGetMediaSubType($0.formatDescription) == x420 && $0.supportedColorSpaces.contains(.HLG_BT2020) }
                 fps = 120
                 colorSpace = .HLG_BT2020
             case .slowMo240:
@@ -248,6 +251,11 @@ extension Lab {
                 } else if codecs.contains(.hevc) {
                     self.step("\(label) 記録形式を HEVC に設定")
                     self.movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                } else {
+                    // 狙った記録形式が使えないまま始めると落ちるので、始めずに理由を残す
+                    self.log("  このフォーマットでは HEVC で記録できないため、録画を始めません（使えるのは ProRes だけ）")
+                    self.setBusy(false)
+                    return
                 }
             }
             if mode == .spatial {

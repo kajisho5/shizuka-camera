@@ -204,3 +204,11 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - T7e2 4K・120fps（HDR・HLG を HEVC で記録）と T7g3（Apple Log を HEVC で 4K60）：アプリが落ちた。
   落ちた手順はログ（「！前回はこの手順の途中で…」の行）で確認待ち。
 - 寸法・fps・空間ビデオになったかどうかは、ログを受け取ってから追記する。
+
+### 2.2.7 落ちた原因（T7e2・T7g3）
+
+- T7e2：4K・120fps・HLG のフォーマットとして x422 を選んでいた。x422 で記録できるのは ProRes（apch／apcn／apcs／apco）だけで、
+  記録形式を指定しないまま 4K120 の録画を始めた「録画を始める」の手順で落ちた。HEVC で HDR を記録できる x420 を選ぶよう直した。
+- T7g3：Apple Log を選べるフォーマットは x422 だけ（T2a の一覧）で、HEVC では記録できない。この端末では Apple Log は ProRes で記録する。
+- 空間ビデオ（T7h）：手ぶれ補正を cinematicExtendedEnhanced にすると movieOutput.isSpatialVideoCaptureSupported = true になり、
+  1920×1080・29.98fps、付加情報に lhvC（2 つ目の視点の層）が入った。開始・終了とも音は鳴らなかった。
