@@ -141,7 +141,7 @@ extension Lab {
 
     // MARK: - 動画系
 
-    enum VideoMode { case fourK120, slowMo240, proResLog, spatial }
+    enum VideoMode { case fourK120, fourK120HLG, slowMo240, proResLog, proRes4K30, logHEVC, spatial }
 
     /// T7e〜h 録画（3 秒）。モードごとにフォーマット・形式を選ぶ
     func testVideoMode(_ mode: VideoMode) {
@@ -149,9 +149,12 @@ extension Lab {
         sessionQueue.async {
             let (label, title): (String, String) = {
                 switch mode {
-                case .fourK120: return ("T7e", "4K・120fps")
+                case .fourK120: return ("T7e1", "4K・120fps（SDR）")
+                case .fourK120HLG: return ("T7e2", "4K・120fps（HDR・HLG）")
                 case .slowMo240: return ("T7f", "1080p・240fps（スローモーション）")
-                case .proResLog: return ("T7g", "ProRes・Apple Log")
+                case .proResLog: return ("T7g1", "ProRes・Apple Log 4K60")
+                case .proRes4K30: return ("T7g2", "ProRes・Apple Log 4K30")
+                case .logHEVC: return ("T7g3", "Apple Log を HEVC で 4K60")
                 case .spatial: return ("T7h", "空間ビデオ")
                 }
             }()
@@ -174,17 +177,25 @@ extension Lab {
             var colorSpace: AVCaptureColorSpace?
             switch mode {
             case .fourK120:
-                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 && $0.supportedColorSpaces.contains(.HLG_BT2020) }
-                    ?? dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 }
+                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120
+                    && CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange }
                 fps = 120
-                if fmt?.supportedColorSpaces.contains(.HLG_BT2020) == true { colorSpace = .HLG_BT2020 }
+            case .fourK120HLG:
+                fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 120 && $0.supportedColorSpaces.contains(.HLG_BT2020) }
+                fps = 120
+                colorSpace = .HLG_BT2020
             case .slowMo240:
                 fmt = dev.formats.last { dims($0).width == 1920 && dims($0).height == 1080 && maxFPS($0) >= 240 }
                 fps = 240
-            case .proResLog:
+            case .proResLog, .logHEVC:
                 fmt = dev.formats.last { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) >= 60
                     && CMFormatDescriptionGetMediaSubType($0.formatDescription) == x422 && $0.supportedColorSpaces.contains(.appleLog) }
                 fps = 60
+                colorSpace = .appleLog
+            case .proRes4K30:
+                fmt = dev.formats.first { dims($0).width == 3840 && dims($0).height == 2160 && maxFPS($0) < 60
+                    && CMFormatDescriptionGetMediaSubType($0.formatDescription) == x422 && $0.supportedColorSpaces.contains(.appleLog) }
+                fps = 30
                 colorSpace = .appleLog
             case .spatial:
                 fmt = dev.formats.last { $0.isSpatialVideoCaptureSupported }
@@ -195,14 +206,26 @@ extension Lab {
                 self.setBusy(false)
                 return
             }
+            self.log("  フレームレートの範囲: \(fmt.videoSupportedFrameRateRanges.map { "\($0.minFrameRate)〜\($0.maxFrameRate)" }.joined(separator: ", "))")
             do {
                 try dev.lockForConfiguration()
+                self.step("\(label) フォーマットを設定")
                 dev.activeFormat = fmt
                 let use = min(fps, maxFPS(fmt))
                 let dur = CMTime(value: 1, timescale: CMTimeScale(use))
-                dev.activeVideoMinFrameDuration = dur
-                dev.activeVideoMaxFrameDuration = dur
-                if let colorSpace, fmt.supportedColorSpaces.contains(colorSpace) { dev.activeColorSpace = colorSpace }
+                // 範囲外の値を入れると例外で落ちるので、入るかを先に確かめる
+                let fits = fmt.videoSupportedFrameRateRanges.contains { $0.minFrameDuration <= dur && dur <= $0.maxFrameDuration }
+                if fits {
+                    self.step("\(label) フレームレートを \(Int(use))fps に設定")
+                    dev.activeVideoMinFrameDuration = dur
+                    dev.activeVideoMaxFrameDuration = dur
+                } else {
+                    self.log("  \(Int(use))fps はこのフォーマットの範囲外のため設定しません")
+                }
+                if let colorSpace, fmt.supportedColorSpaces.contains(colorSpace) {
+                    self.step("\(label) 色空間を \(colorSpace.rawValue) に設定")
+                    dev.activeColorSpace = colorSpace
+                }
                 dev.unlockForConfiguration()
                 self.log("  使うフォーマット: \(Self.describe(fmt)) / \(Int(use))fps / 色空間 \(dev.activeColorSpace.rawValue)")
             } catch {
@@ -211,14 +234,16 @@ extension Lab {
             if let conn = self.movieOutput.connection(with: .video) {
                 let codecs = self.movieOutput.availableVideoCodecTypes
                 self.log("  使える形式: \(codecs.map { $0.rawValue }.joined(separator: ", "))")
-                if mode == .proResLog {
+                if mode == .proResLog || mode == .proRes4K30 {
                     if let pr = [AVVideoCodecType.proRes422HQ, .proRes422].first(where: { codecs.contains($0) }) {
+                        self.step("\(label) 記録形式を \(pr.rawValue) に設定")
                         self.movieOutput.setOutputSettings([AVVideoCodecKey: pr], for: conn)
                         self.log("  ProRes で記録: \(pr.rawValue)")
                     } else {
                         self.log("  ProRes が使えません（保存先の容量や接続の条件があるかもしれない）")
                     }
                 } else if codecs.contains(.hevc) {
+                    self.step("\(label) 記録形式を HEVC に設定")
                     self.movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
                 }
             }
@@ -228,6 +253,7 @@ extension Lab {
             } else if self.movieOutput.isSpatialVideoCaptureSupported {
                 self.movieOutput.isSpatialVideoCaptureEnabled = false
             }
+            self.step("\(label) カメラを動かす")
             if !self.session.isRunning { self.session.startRunning() }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(label)-\(UUID().uuidString).mov")
             self.sessionQueue.asyncAfter(deadline: .now() + 1.0) {
@@ -236,8 +262,10 @@ extension Lab {
                     self.setBusy(false)
                     return
                 }
+                self.step("\(label) 録画を始める")
                 self.movieOutput.startRecording(to: url, recordingDelegate: self)
                 self.sessionQueue.asyncAfter(deadline: .now() + 3.0) {
+                    self.step("\(label) 録画を止める")
                     self.movieOutput.stopRecording()
                 }
             }

@@ -76,9 +76,12 @@ struct SpikeView: View {
                     TestButton("T7b 録画中に静止画", lab) { lab.testStillDuringRecording() }
                     TestButton("T7c 連写 48MP×5＋音の破棄", lab) { lab.testBurst() }
                     TestButton("T7d 前面カメラ・深度・ポートレートの一覧", lab) { lab.listFrontAndDepth() }
-                    TestButton("T7e 録画 4K・120fps", lab) { lab.testVideoMode(.fourK120) }
+                    TestButton("T7e1 録画 4K・120fps（SDR）", lab) { lab.testVideoMode(.fourK120) }
+                    TestButton("T7e2 録画 4K・120fps（HDR）", lab) { lab.testVideoMode(.fourK120HLG) }
                     TestButton("T7f 録画 スローモーション 240fps", lab) { lab.testVideoMode(.slowMo240) }
-                    TestButton("T7g 録画 ProRes・Apple Log", lab) { lab.testVideoMode(.proResLog) }
+                    TestButton("T7g1 録画 ProRes・Log 4K60", lab) { lab.testVideoMode(.proResLog) }
+                    TestButton("T7g2 録画 ProRes・Log 4K30", lab) { lab.testVideoMode(.proRes4K30) }
+                    TestButton("T7g3 録画 Log を HEVC で 4K60", lab) { lab.testVideoMode(.logHEVC) }
                     TestButton("T7h 録画 空間ビデオ", lab) { lab.testVideoMode(.spatial) }
                 }
                 Section("T4 録画の音（3 秒）") {

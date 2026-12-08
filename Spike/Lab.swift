@@ -69,7 +69,15 @@ final class Lab: NSObject, ObservableObject {
     }
 
     func setBusy(_ b: Bool) {
+        if !b { UserDefaults.standard.removeObject(forKey: "spike.lastStep") }
         DispatchQueue.main.async { self.busy = b }
+    }
+
+    /// 落ちたときに原因の手順が分かるよう、手順を始める前に端末へ書き残す（次の起動でログに出す）
+    func step(_ s: String) {
+        UserDefaults.standard.set(s, forKey: "spike.lastStep")
+        UserDefaults.standard.synchronize()
+        log("  → \(s)")
     }
 
     /// 撮影ごとに条件を残す（地域・SIM・マナーモード・音量）。
@@ -87,6 +95,10 @@ final class Lab: NSObject, ObservableObject {
     // MARK: - 権限
 
     func start() {
+        if let last = UserDefaults.standard.string(forKey: "spike.lastStep") {
+            log("！前回はこの手順の途中でアプリが落ちました: \(last)")
+            UserDefaults.standard.removeObject(forKey: "spike.lastStep")
+        }
         AVCaptureDevice.requestAccess(for: .video) { ok in
             if !ok { self.log("カメラの許可がありません（設定アプリ → しずかカメラ → カメラ）") }
         }
