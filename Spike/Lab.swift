@@ -206,7 +206,9 @@ final class Lab: NSObject, ObservableObject {
         setBusy(true)
         sessionQueue.async {
             guard let dev = self.backDevice(.builtInWideAngleCamera) else { self.setBusy(false); return }
-            let best = dev.formats.max { a, b in
+            // btp2 など色変換できない形式を除き、通常の 8bit YUV（420f / 420v）の中で一番大きいものを選ぶ
+            let yuv: Set<FourCharCode> = [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            let best = dev.formats.filter { yuv.contains(CMFormatDescriptionGetMediaSubType($0.formatDescription)) }.max { a, b in
                 let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
                 let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
                 return Int(da.width) * Int(da.height) < Int(db.width) * Int(db.height)
@@ -525,7 +527,7 @@ extension Lab: AVCaptureVideoDataOutputSampleBufferDelegate {
         let ci = CIImage(cvPixelBuffer: pb).oriented(.right)
         log("  フレームの寸法: \(CVPixelBufferGetWidth(pb))x\(CVPixelBufferGetHeight(pb))")
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
-              let data = ciContext.jpegRepresentation(of: ci, colorSpace: cs, options: [:]) else {
+              let data = ciContext.jpegRepresentation(of: ci, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95]) else {
             log("  静止画にできませんでした")
             setBusy(false)
             return
