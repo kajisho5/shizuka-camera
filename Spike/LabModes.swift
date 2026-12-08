@@ -240,7 +240,13 @@ extension Lab {
             if let conn = self.movieOutput.connection(with: .video) {
                 let codecs = self.movieOutput.availableVideoCodecTypes
                 self.log("  使える形式: \(codecs.map { $0.rawValue }.joined(separator: ", "))")
-                if mode == .proResLog || mode == .proRes4K30 {
+                if mode == .proResLog {
+                    // 4K60 の ProRes を本体に記録し始めると落ちた（T7g1）。外部の保存先が要る見込み（未確認）なので始めない
+                    self.log("  4K60 の ProRes は本体への記録で落ちたため、録画を始めません（外部の保存先が要る見込み）")
+                    self.setBusy(false)
+                    return
+                }
+                if mode == .proRes4K30 {
                     if let pr = [AVVideoCodecType.proRes422HQ, .proRes422].first(where: { codecs.contains($0) }) {
                         self.step("\(label) 記録形式を \(pr.rawValue) に設定")
                         self.movieOutput.setOutputSettings([AVVideoCodecKey: pr], for: conn)

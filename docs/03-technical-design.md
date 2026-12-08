@@ -212,3 +212,6 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - T7g3：Apple Log を選べるフォーマットは x422 だけ（T2a の一覧）で、HEVC では記録できない。この端末では Apple Log は ProRes で記録する。
 - 空間ビデオ（T7h）：手ぶれ補正を cinematicExtendedEnhanced にすると movieOutput.isSpatialVideoCaptureSupported = true になり、
   1920×1080・29.98fps、付加情報に lhvC（2 つ目の視点の層）が入った。開始・終了とも音は鳴らなかった。
+- T7g1（ProRes HQ・Apple Log・4K60）：記録形式 apch を指定したうえで「録画を始める」の手順で落ちた。
+  4K60 の ProRes は本体への記録では始められないと見ている（外部の保存先が要る見込み、未確認）。実験アプリでは始めないようにした。
+  4K30（T7g2）で記録できるかを確かめて、ProRes の対応範囲を決める。
