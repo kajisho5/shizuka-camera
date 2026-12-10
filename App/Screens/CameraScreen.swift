@@ -105,6 +105,12 @@ struct CameraScreen: View {
             default: break
             }
         }
+        .task {
+            // ロック中の拡張では画面が出ても active の合図が来ないことがある（ビルド 19 の実機で、カメラが動かなかった）。
+            // Apple の見本 AVCam の拡張と同じく、画面が出たらすぐに動かす。
+            // 動かさないままだとシステムに終了させられる（Apple の資料）
+            if model.host.locked { await model.start() }
+        }
         .onChange(of: settings.level, initial: true) { _, on in
             if on { level.start() } else { level.stop() }
         }

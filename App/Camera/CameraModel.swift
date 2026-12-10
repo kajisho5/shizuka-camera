@@ -50,6 +50,8 @@ final class CameraModel {
     /// マイクの許可が無い（録画は音なしで続ける。design-spec §2）
     private(set) var micDenied = false
 
+    /// start() の途中（二重に動かさない）
+    private var starting = false
     private var countdownTask: Task<Void, Never>?
     private var pinchBase: Double?
     private var dragStartBias: Float = 0
@@ -103,6 +105,10 @@ final class CameraModel {
 
     /// 初回案内のあと・起動のたびに呼ぶ。カメラの許可を求めてから動かす。
     func start() async {
+        // 画面が出たときと active の合図の両方から呼ばれるので、動いている・動かし始めたところなら何もしない
+        guard !starting, !(permission == .allowed && cam.running) else { return }
+        starting = true
+        defer { starting = false }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             permission = .allowed
