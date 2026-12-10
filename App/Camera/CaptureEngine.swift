@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import UIKit
+import Vision
 
 /// カメラの状態のうち、画面に出すもの。CaptureEngine がメインスレッドで渡す。
 struct CameraState: Equatable {
@@ -46,6 +47,8 @@ struct CameraState: Equatable {
         switch mode {
         case .video:
             return video?.label ?? ""
+        case .document:
+            return ""
         case .photo:
             if let photoResolution { return photoResolution.label }
             let mp = (Double(photoWidth) * Double(photoHeight) / 1_000_000).rounded()
@@ -80,6 +83,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private let queue = DispatchQueue(label: "shizuka.capture.session")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
+    /// 書類の四隅の検出に使うプレビューのフレーム（F7）
+    private let dataOutput = AVCaptureVideoDataOutput()
+    private let detector = DocumentDetector()
     private var input: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?
@@ -103,6 +109,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
+
+    /// 書類のモードで紙の四隅を検出したとき（見つからなければ nil。メインスレッドで呼ぶ）
+    var onDocument: (@MainActor (DocQuad?) -> Void)? {
+        get { detector.onQuad }
+        set { detector.onQuad = newValue }
+    }
 
     // MARK: - 開始・停止
 
@@ -236,6 +248,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         case .video:
             target = c.front ? frontCamera() : virtualBack()
+        case .document:
+            // 書類は背面だけ（紙に向けて撮るため）
+            target = virtualBack()
         }
         // 前面（または背面）が無い機種では、もう一方を使う
         if target == nil {
@@ -263,6 +278,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
         }
+        if c.mode == .document {
+            if !session.outputs.contains(dataOutput), session.canAddOutput(dataOutput) {
+                dataOutput.alwaysDiscardsLateVideoFrames = true
+                dataOutput.setSampleBufferDelegate(detector, queue: detector.queue)
+                session.addOutput(dataOutput)
+            }
+        } else if session.outputs.contains(dataOutput) {
+            session.removeOutput(dataOutput)
+            detector.reset()
+        }
         if c.mode == .video {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
@@ -278,7 +303,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
         session.automaticallyConfiguresCaptureDeviceForWideColor = c.mode == .photo
-        let usesPreset = c.mode == .photo && photoRes == nil
+        let usesPreset = (c.mode == .photo && photoRes == nil) || c.mode == .document
         if usesPreset, session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo
         }
@@ -291,8 +316,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // フォーマットと写真の寸法
         var photoDims: CMVideoDimensions?
         switch c.mode {
-        case .photo:
-            if let r = photoRes, let fmt = Self.format(of: device, photo: r.dimensions) {
+        case .photo, .document:
+            if c.mode == .photo, let r = photoRes, let fmt = Self.format(of: device, photo: r.dimensions) {
                 setActiveFormat(fmt, fps: nil, colorSpace: nil)
                 photoDims = r.dimensions
             } else {
@@ -341,6 +366,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 reconfigure(c, zoom: zoom)
                 return
             }
+        }
+
+        if c.mode == .document, let conn = dataOutput.connection(with: .video) {
+            // 縦持ちの向きでフレームを受け取る（検出した四隅をそのままプレビューと写真に重ねられる）
+            let upright = conn.isVideoRotationAngleSupported(90)
+            if upright { conn.videoRotationAngle = 90 }
+            detector.frameIsUpright = upright
         }
 
         let actual = photoOutput.maxPhotoDimensions
@@ -827,6 +859,40 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         } else {
             completion(.failure(errorText ?? error?.localizedDescription ?? "撮影できませんでした"))
         }
+    }
+}
+
+/// プレビューのフレームから紙の四隅を探す（F7）。毎フレームは処理せず、間引いて Vision に渡す（docs/03 §3）
+private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let queue = DispatchQueue(label: "shizuka.document.detect")
+    var onQuad: (@MainActor (DocQuad?) -> Void)?
+    /// フレームが縦持ちの向きに回してあるか（回せないときは Vision に向きを伝える）
+    var frameIsUpright = true
+    /// 検出の間隔（秒）
+    static let interval = 0.12
+    private var last = Date.distantPast
+
+    func reset() {
+        queue.async { self.last = .distantPast }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = Date()
+        guard now.timeIntervalSince(last) >= Self.interval, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        last = now
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 1
+        request.minimumConfidence = 0.7
+        request.minimumAspectRatio = 0.3
+        request.minimumSize = 0.25
+        request.quadratureTolerance = 25
+        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: frameIsUpright ? .up : .right, options: [:])
+        var quad: DocQuad?
+        if (try? handler.perform([request])) != nil, let o = request.results?.first {
+            quad = DocQuad(topLeft: o.topLeft, topRight: o.topRight, bottomRight: o.bottomRight, bottomLeft: o.bottomLeft)
+        }
+        let cb = onQuad
+        Task { @MainActor in cb?(quad) }
     }
 }
 

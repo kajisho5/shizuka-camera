@@ -9,6 +9,7 @@ struct CameraScreen: View {
     @State private var showSettings = false
     @State private var showViewer = false
     @State private var showFormat = false
+    @State private var showDocs = false
     @State private var dimOpacity: Double = 0
     @State private var frameFlash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,6 +62,14 @@ struct CameraScreen: View {
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)
         }
+        .fullScreenCover(isPresented: $showDocs, onDismiss: {
+            model.reviewingDocument = false
+        }) {
+            DocumentReviewScreen(doc: model.doc)
+        }
+        .onChange(of: showDocs) { _, now in
+            if now { model.reviewingDocument = true }
+        }
         .alert("録画を止めました", isPresented: Binding(
             get: { model.recordingAlert != nil },
             set: { if !$0 { model.recordingAlert = nil } }
@@ -97,6 +106,7 @@ struct CameraScreen: View {
     private static let controlsHeight: CGFloat = 148
 
     private var isVideo: Bool { settings.mode == .video }
+    private var isDocument: Bool { settings.mode == .document }
 
     // MARK: - 上の行
 
@@ -121,7 +131,7 @@ struct CameraScreen: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("マイクなし。音を入れずに録画します")
                 }
-                if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty {
+                if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
                     formatChip
                 }
                 Spacer()
@@ -129,6 +139,15 @@ struct CameraScreen: View {
             }
             if let start = model.recordStart {
                 ElapsedTime(start: start)
+            }
+            if isDocument && model.permission == .allowed {
+                Picker("撮り方", selection: $settings.docAuto) {
+                    Text("自動").tag(true)
+                    Text("手動").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 140)
+                .accessibilityHint("自動では、紙が止まったときに撮ります")
             }
         }
         .padding(.horizontal, 16)
@@ -157,7 +176,7 @@ struct CameraScreen: View {
     @ViewBuilder
     private var topButtons: some View {
         HStack(spacing: 12) {
-            if model.permission != .denied {
+            if model.permission != .denied && !isDocument {
                 if !isVideo {
                     roundButton(symbol: "timer", on: settings.timer > 0,
                             label: "タイマー", value: settings.timer > 0 ? "\(settings.timer) 秒" : "オフ") {
@@ -248,8 +267,11 @@ struct CameraScreen: View {
                 if isVideo, let z = settings.safeZone.insets {
                     SafeZoneOverlay(insets: z, name: settings.safeZone.name)
                 }
-                if settings.grid { GridLines().allowsHitTesting(false) }
-                if settings.level && !level.flat {
+                if settings.grid && !isDocument { GridLines().allowsHitTesting(false) }
+                if isDocument, let q = model.doc.quad {
+                    DocQuadOverlay(quad: q, size: size)
+                }
+                if settings.level && !level.flat && !isDocument {
                     LevelMark(angle: level.angle, isLevel: level.isLevel)
                         .position(x: size.width / 2, y: size.height / 2)
                         .allowsHitTesting(false)
@@ -267,11 +289,17 @@ struct CameraScreen: View {
                     if model.cam.locked {
                         chip(Label("AE/AF ロック", systemImage: "lock.fill"))
                     }
+                    if isDocument && model.doc.quad == nil {
+                        chip(Text("紙を画面に入れてください"))
+                    }
                     if let n = model.notice {
                         chip(Text(n))
                     }
                     Spacer()
-                    if model.cam.zoomPresets.count > 1 {
+                    if isDocument && model.doc.waiting {
+                        chip(Text("そのまま動かさないでください"))
+                    }
+                    if model.cam.zoomPresets.count > 1 && !isDocument {
                         ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
                             model.selectZoom($0)
                         }
@@ -324,6 +352,7 @@ struct CameraScreen: View {
     /// モードの列（写真・ビデオ）。機種が対応するモードだけを並べる（F13）
     private var modeRow: some View {
         HStack(spacing: 8) {
+            modeButton("書類", .document)
             modeButton("写真", .photo)
             modeButton("ビデオ", .video)
         }
@@ -361,13 +390,22 @@ struct CameraScreen: View {
                 StillButton(enabled: model.inFlight < CameraModel.maxInFlight) {
                     model.stillDuringRecording()
                 }
+            } else if isDocument && !model.doc.pages.isEmpty {
+                PageStackButton(image: model.doc.pages.last?.image, count: model.doc.pages.count,
+                                busy: model.doc.processing > 0) {
+                    showDocs = true
+                }
             } else {
                 ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0) {
                     showViewer = true
                 }
             }
             Spacer()
-            if isVideo {
+            if isDocument {
+                ShutterButton(enabled: model.shutterEnabled, counting: false, auto: settings.docAuto) {
+                    model.shutterPressed()
+                }
+            } else if isVideo {
                 RecordButton(recording: model.cam.recording, enabled: model.recordEnabled || model.cam.recording) {
                     model.recordPressed()
                 }
@@ -377,7 +415,20 @@ struct CameraScreen: View {
                 }
             }
             Spacer()
-            if model.cam.recording {
+            if isDocument {
+                if model.doc.pages.isEmpty {
+                    Color.clear.frame(width: 48, height: 48)
+                } else {
+                    Button("完了") { showDocs = true }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(Theme.ink))
+                        .buttonStyle(.plain)
+                        .accessibilityHint("撮ったページを確かめて PDF にします")
+                }
+            } else if model.cam.recording {
                 Color.clear.frame(width: 48, height: 48)
             } else if model.permission == .allowed && model.cam.running {
                 Button {
@@ -540,6 +591,72 @@ private struct SafeZoneOverlay: View {
     }
 }
 
+/// 検出した紙の四隅の枠（F7）。Vision の座標（原点は左下）をプレビューの座標にする
+private struct DocQuadOverlay: View {
+    let quad: DocQuad
+    let size: CGSize
+
+    var body: some View {
+        let pts = quad.corners.map { CGPoint(x: $0.x * size.width, y: (1 - $0.y) * size.height) }
+        ZStack {
+            Path { p in
+                p.addLines(pts)
+                p.closeSubpath()
+            }
+            .fill(Theme.ink.opacity(0.12))
+            Path { p in
+                p.addLines(pts)
+                p.closeSubpath()
+            }
+            .stroke(Theme.ink, lineWidth: 2.5)
+            ForEach(0..<pts.count, id: \.self) { i in
+                Circle().fill(Theme.ink).frame(width: 10, height: 10).position(pts[i])
+            }
+        }
+        .animation(.linear(duration: 0.1), value: quad)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("紙を検出しました")
+    }
+}
+
+/// 書類の撮ったページの束（最後のページの縮小画像＋枚数）
+private struct PageStackButton: View {
+    let image: UIImage?
+    let count: Int
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.surf).frame(width: 40, height: 48).offset(x: -4, y: 4)
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.surf).frame(width: 40, height: 48)
+                        .overlay {
+                            if let image {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: 40, height: 48).clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink.opacity(0.85), lineWidth: 1))
+                    if busy { ProgressView().tint(Theme.ink) }
+                }
+                .frame(width: 48, height: 56)
+                Text("\(count)")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.black)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background(Circle().fill(Theme.ink))
+                    .offset(x: 8, y: -8)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("撮ったページ")
+        .accessibilityValue("\(count) ページ")
+    }
+}
+
 /// 録画中の経過時間（赤）。design-spec §2 の S-02（色だけでなく文字で伝える）
 private struct ElapsedTime: View {
     let start: Date
@@ -654,6 +771,8 @@ private struct ThumbnailButton: View {
 private struct ShutterButton: View {
     let enabled: Bool
     let counting: Bool
+    /// 書類の自動撮影のあいだ、外側に点線の輪を出す（S-04）
+    var auto = false
     let action: () -> Void
 
     var body: some View {
@@ -661,6 +780,9 @@ private struct ShutterButton: View {
             ZStack {
                 Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 78, height: 78)
                 Circle().fill(Theme.ink).frame(width: 64, height: 64)
+                if auto {
+                    Circle().strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [4, 4])).frame(width: 92, height: 92)
+                }
                 if counting {
                     RoundedRectangle(cornerRadius: 4).fill(Color.black).frame(width: 22, height: 22)
                 }
@@ -672,5 +794,6 @@ private struct ShutterButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled && !counting)
         .accessibilityLabel(counting ? "タイマーを止める" : "シャッター")
+        .accessibilityHint(auto ? "自動でも撮りますが、押してもすぐに撮れます" : "")
     }
 }

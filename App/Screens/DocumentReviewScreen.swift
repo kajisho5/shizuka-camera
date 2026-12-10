@@ -1,0 +1,225 @@
+import SwiftUI
+
+/// S-05 書類のまとめ。撮った順のページを確かめ、並べ替え・削除して、1 つの PDF にして共有する（F7）。
+/// 主な操作は「PDF にして共有」の 1 つ。共有か保存が終わっても閉じず、閉じるで終える（design-spec §2）。
+struct DocumentReviewScreen: View {
+    @Bindable var doc: DocumentSession
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var editing = false
+    @State private var confirmDiscard = false
+    @State private var making = false
+    @State private var shareURL: URL?
+    @State private var failed = false
+
+    private var dayText: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
+
+    private var title: String { "\(dayText) の書類" }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if editing {
+                    editList
+                } else {
+                    grid
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if !editing { bottomBar }
+            }
+            .navigationTitle("書類 \(doc.pages.count) ページ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        close()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("閉じる")
+                    .accessibilityHint("このまとめを終えて、ページを空にします")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editing ? "完了" : "編集") {
+                        withAnimation { editing.toggle() }
+                    }
+                    .disabled(doc.pages.isEmpty)
+                }
+            }
+            .confirmationDialog("PDF にしていないページがあります", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("破棄", role: .destructive) { finish() }
+                Button("キャンセル", role: .cancel) {}
+            } message: {
+                Text("閉じると、このまとめのページは空になります。撮ったページは写真アプリに残ります。")
+            }
+            .alert("PDF を作れませんでした", isPresented: $failed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("空き容量を確かめてください。")
+            }
+            .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url })) { target in
+                ActivitySheet(items: [target.url])
+            }
+        }
+    }
+
+    // MARK: - ページの一覧
+
+    private var columns: [GridItem] {
+        // 大きな文字では 1 列にする（design-spec §5）
+        let count = typeSize.isAccessibilitySize ? 1 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 16), count: count)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.title2.weight(.bold))
+                Text("撮った順に並んでいます。「編集」で並べ替え・削除ができます。")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.top, 8)
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(Array(doc.pages.enumerated()), id: \.element.id) { i, page in
+                    VStack(spacing: 6) {
+                        Image(uiImage: page.image)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)))
+                        Text("\(i + 1)")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(i + 1) ページ目")
+                }
+                Button {
+                    dismiss()
+                } label: {
+                    Label("ページを足す", systemImage: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Theme.secondaryText, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        )
+                }
+                .accessibilityHint("カメラに戻って続けて撮ります")
+            }
+            .padding()
+        }
+    }
+
+    /// 編集：並べ替えのつまみと削除の印（長押しのドラッグだけにしない。design-spec §2）
+    private var editList: some View {
+        List {
+            ForEach(Array(doc.pages.enumerated()), id: \.element.id) { i, page in
+                HStack(spacing: 12) {
+                    Image(uiImage: page.image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 44, height: 60)
+                    Text("\(i + 1) ページ目")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityActions {
+                    if i > 0 {
+                        Button("前へ移動") { doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i - 1) }
+                    }
+                    if i < doc.pages.count - 1 {
+                        Button("後ろへ移動") { doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i + 2) }
+                    }
+                }
+            }
+            .onMove { from, to in
+                doc.pages.move(fromOffsets: from, toOffset: to)
+                doc.exported = false
+            }
+            .onDelete { set in
+                doc.pages.remove(atOffsets: set)
+                doc.exported = false
+                if doc.pages.isEmpty { editing = false }
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            Text("写真アプリにも \(doc.pages.count) 枚を保存しています")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+            Button {
+                Task { await makePDF() }
+            } label: {
+                ZStack {
+                    Text("PDF にして共有").opacity(making ? 0 : 1)
+                    if making { ProgressView().tint(.white) }
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .disabled(doc.pages.isEmpty || making)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    // MARK: - 動き
+
+    private func makePDF() async {
+        making = true
+        defer { making = false }
+        let images = doc.pages.map(\.image)
+        let name = title
+        do {
+            let url = try await Task.detached(priority: .userInitiated) {
+                try DocumentSession.makePDF(images, name: name)
+            }.value
+            doc.exported = true
+            shareURL = url
+        } catch {
+            failed = true
+        }
+    }
+
+    private func close() {
+        if doc.exported || doc.pages.isEmpty {
+            finish()
+        } else {
+            confirmDiscard = true
+        }
+    }
+
+    private func finish() {
+        doc.clear()
+        dismiss()
+    }
+}
+
+private struct ShareTarget: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+private struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}

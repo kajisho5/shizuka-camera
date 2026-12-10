@@ -1,9 +1,26 @@
 import AVFoundation
 
-/// 撮影のモード（Phase 2 は写真とビデオ。書類などは後のフェーズで足す）
+/// 撮影のモード
 enum CaptureMode: String {
     case photo
     case video
+    /// 書類（F7）。紙の四隅を検出し、補正して PDF にまとめる
+    case document
+}
+
+/// 検出した紙の四隅。座標は縦持ちの画像に対する 0〜1 の割合で、原点は左下（Vision・Core Image と同じ）
+struct DocQuad: Equatable, Sendable {
+    var topLeft: CGPoint
+    var topRight: CGPoint
+    var bottomRight: CGPoint
+    var bottomLeft: CGPoint
+
+    var corners: [CGPoint] { [topLeft, topRight, bottomRight, bottomLeft] }
+
+    /// 前の検出からの四隅の動きの最大（割合）
+    func distance(to other: DocQuad) -> Double {
+        zip(corners, other.corners).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 1
+    }
 }
 
 /// 写真の解像度（F3）。背面カメラで、機種が対応するときだけ選べる。

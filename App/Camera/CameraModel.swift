@@ -12,6 +12,8 @@ final class CameraModel {
 
     let engine = CaptureEngine()
     let library = PhotoLibrary()
+    /// 書類モード（F7）
+    let doc = DocumentSession()
     let settings: AppSettings
 
     private(set) var cam = CameraState()
@@ -69,6 +71,14 @@ final class CameraModel {
         engine.onState = { [weak self] s in
             self?.apply(s)
         }
+        engine.onDocument = { [weak self] q in
+            guard let self else { return }
+            self.doc.update(q, auto: self.settings.docAuto && self.settings.mode == .document && !self.reviewingDocument,
+                            canCapture: self.shutterEnabled)
+        }
+        doc.onAutoCapture = { [weak self] in
+            self?.takeDocument()
+        }
     }
 
     private func apply(_ s: CameraState) {
@@ -107,8 +117,14 @@ final class CameraModel {
         guard m != settings.mode, !cam.recording else { return }
         cancelCountdown()
         focusPoint = nil
+        doc.reset()
         settings.mode = m
-        applyConfig()
+        // 書類は 1 倍で（超広角の歪みで四隅がずれないように）
+        if m == .document {
+            engine.apply(config: config, zoom: 1)
+        } else {
+            applyConfig()
+        }
     }
 
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
@@ -130,6 +146,12 @@ final class CameraModel {
     // MARK: - 撮影（F1・F6 のタイマー）
 
     func shutterPressed() {
+        if settings.mode == .document {
+            guard shutterEnabled else { return }
+            doc.markCaptured()
+            takeDocument()
+            return
+        }
         if countdown != nil {
             cancelCountdown()
             return
@@ -173,6 +195,40 @@ final class CameraModel {
             switch result {
             case .success(let photo):
                 Task { await self.finish(photo) }
+            case .failure(let text):
+                self.inFlight -= 1
+                self.show(notice: text)
+            }
+        })
+    }
+
+    // MARK: - 書類（F7）
+
+    /// S-05（書類のまとめ）を開いているあいだは自動で撮らない
+    var reviewingDocument = false
+
+    /// 書類を 1 枚撮って補正し、ページに足す。補正したページは写真アプリにも保存する（S-05 の注記）
+    private func takeDocument() {
+        let quad = doc.quad
+        inFlight += 1
+        engine.capturePhoto(willCapture: { [weak self] in
+            self?.signalCaptured()
+        }, done: { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let photo):
+                Task {
+                    if let page = await self.doc.add(photoData: photo.data, fallback: quad) {
+                        do {
+                            try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false))
+                        } catch {
+                            self.show(notice: error.localizedDescription)
+                        }
+                    } else {
+                        self.show(notice: "書類の画像を仕上げられませんでした")
+                    }
+                    self.inFlight -= 1
+                }
             case .failure(let text):
                 self.inFlight -= 1
                 self.show(notice: text)
