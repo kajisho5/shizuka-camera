@@ -10,7 +10,7 @@
 - Phase 1（写真の MVP）：TestFlight の 0.0.1 ビルド 14。利用者が iPhone で「問題なし」と報告（項目ごとの結果は未受領）。
 - Phase 2（ビデオと 24MP／48MP）：実装して TestFlight に送った（0.0.1 ビルド 15、F18 を足して 16）。実機での確認待ち。
   - F18（設定の「ビデオ」→「SNS の目安を表示」）：ビデオのプレビューに TikTok・YouTube ショート・Instagram リールの隠れやすい場所を重ねる。値と出典は docs/02 F18。
-- Phase 3（書類モード）：実装して TestFlight に送った（ビルド 17 の見込み）。実機での確認待ち。
+- Phase 3（書類モード）：実装して TestFlight に送った（ビルド 17）。実機での確認待ち。
   - 四隅の検出は Vision（プレビューのフレームを 0.12 秒ごとに間引く）。自動撮影の閾値・時間は DocumentSession の定数。
   - 撮った写真で四隅を探し直して Core Image で透視補正。補正したページは写真アプリにも保存。PDF は幅 A4。
   - 利用者の方針（2026-12-10）：「どんどん進めてよい」。止まらずに実装・TestFlight まで進める。
@@ -21,6 +21,10 @@
   - ビルドの確認は Actions「build」（push で動く、署名なし）。TestFlight は Actions「testflight」を手動実行（このブランチでも可）。
   - iOS 27 SDK（Xcode 27.2、Actions のランナー xcode-27）でビルドし、対応 OS は iOS 27 以降。
 
+- Phase 4（QR・文字・起動導線・音量ボタン）：実装して TestFlight に送った（ビルド 18、起動導線はビルド 19）。実機での確認待ち。
+  - ロック中のカメラは Capture/（拡張）、コントロールは Widgets/、共有の CameraCaptureIntent は Shared/。
+  - 拡張の Bundle ID は testflight の pre_build（scripts/preload-profiles.py）で登録する。登録しないと archive が止まる。
+
 ## 次にやること
 
 1. 利用者が TestFlight の最新ビルドで Phase 2 を試す。確かめること：
@@ -30,7 +34,9 @@
    - マイクの許可を断ったとき「マイクなし」が出て、音なしで録れるか
    結果は docs/03 に書く。
 2. Phase 3 の確認：紙の四隅に枠が追従するか、止めると自動で撮れるか、補正でまっすぐになるか、PDF を共有できるか。
-3. Phase 4（QR・文字・起動導線・音量ボタン）。docs/04 の Phase 4 のプロンプトどおり。
+3. Phase 4 の確認（ビルド 18・19。詳細は docs/03 の「Phase 4」）：QR、写真の文字、音量ボタン、
+   ロック画面・コントロールセンター・カメラコントロールから開いて撮れるか、ロック中に撮った分がアプリを開くと写真アプリに入るか。
+4. Phase 5（仕上げと提出の準備）。docs/04 の Phase 5 のプロンプトどおり。
 
 ## 守ること（利用者の決まり）
 

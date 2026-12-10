@@ -241,3 +241,23 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - 項目ごとの確認（シャッター音、アルバムの並び、ピントの枠とロック、倍率の一致、削除の反映、設定の復元）は、
   一つずつの報告は受けていない。問題の報告がなかった、として扱う。
 
+### Phase 4（2026-12-10、0.0.1 ビルド 18・19）
+
+- ビルド 18：QR（写真モードで AVCaptureMetadataOutput）、写真の文字（VisionKit の ImageAnalysisInteraction）、
+  音量ボタン・カメラコントロールで撮る（SwiftUI の onCameraCaptureEvent）。
+- ビルド 19：ロック画面・コントロールセンター・カメラコントロールから開く（F10）。
+  - ロック中に開くカメラは LockedCameraCapture の拡張（Capture/、ExtensionKit、拡張点 com.apple.securecapture）。
+    画面はアプリのカメラ画面と同じコード（App/Camera・Library・Screens・Support を拡張にも入れる）。
+    設定は Apple の見本 AVCam の拡張と同じ（Info.plist は EXAppExtensionAttributes だけ、権限の設定ファイルなし）。
+  - コントロールは ControlWidgetButton（Widgets/）。CameraCaptureIntent（Shared/）はアプリ・拡張・コントロールの 3 つに入れる。
+  - 拡張はアプリの UserDefaults を読めないので、アプリが設定を変えるたびに CameraCaptureIntent.updateAppContext で渡す。
+  - ロック中は UIApplication が使えない。URL・設定アプリ・アプリの設定画面は、ロックを外してアプリを開いてから続ける
+    （openApplication に NSUserActivityTypeLockedCameraCapture。続けてする事は userInfo の LockedRequest）。
+  - 保存：写真アプリに入れられればそのまま入れ、識別子を置き場（sessionContentURL）に書く。入れられなければデータを置き場に書く。
+    次にアプリを開いたとき LockedImport が写真アプリへ移してアルバムに入れ、置き場を消す（移せなかったら残して次回やり直す）。
+  - ロック中はビューアは今回撮った分だけ、書類モードは出さない。
+- TestFlight で分かったこと：拡張の Bundle ID が未登録のまま Xcode 27.2 の自動署名に任せると、
+  拡張の署名用の設定ファイルを毎回作り、そのファイルを見つけられずに archive が止まった。
+  Bundle ID を先に App Store Connect API で登録すると通った（scripts/preload-profiles.py を testflight の pre_build で実行）。
+- 未確認（実機）：ロック中に開けるか、撮れて写真アプリに入るか、置き場からの移しが働くか、拡張でのメモリ（48MP・4K60）、
+  音量ボタンで撮れるか、QR・文字。
