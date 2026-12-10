@@ -544,7 +544,7 @@ def camera_video(state=""):
         b += top_row(fmt, right=("pip_on" if dual else "pip", "torch", "gear"))
     if dual:
         # 小窓は左上が既定。押すと置き場所のメニュー（4 隅）。録画中も動かせ、動かした位置がそのまま記録される
-        b += front_inset(24, VY + 52 if not rec else VY + 20)
+        b += front_inset(24, VY + 20)   # 待機中と録画中で同じ位置（跳ばない）
     if hud:
         b += hud_top(VY if not state == "warn" else 160, [("ISO", "200"), ("SS", "1/120"), ("WB", "4200K"), ("記録", "HEVC")])
     if state == "warn":
