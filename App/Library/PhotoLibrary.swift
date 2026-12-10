@@ -91,16 +91,14 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// 追加のみのあいだに保存した写真をアルバムに入れる
     func flushPending() async {
-        lock.lock()
-        let ids = defaults.stringArray(forKey: pendingKey) ?? []
-        lock.unlock()
+        let ids = lock.withLock { defaults.stringArray(forKey: pendingKey) ?? [] }
         guard !ids.isEmpty, canReadWrite else { return }
         do {
             try await addToAlbum(ids)
-            lock.lock()
-            let now = defaults.stringArray(forKey: pendingKey) ?? []
-            defaults.set(now.filter { !ids.contains($0) }, forKey: pendingKey)
-            lock.unlock()
+            lock.withLock {
+                let now = defaults.stringArray(forKey: pendingKey) ?? []
+                defaults.set(now.filter { !ids.contains($0) }, forKey: pendingKey)
+            }
         } catch {
             // 次の機会に入れ直す
         }
