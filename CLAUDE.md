@@ -4,17 +4,18 @@
 
 ## 今どこか（2026-12-10）
 
-- Phase 0（無音化の検証）：**完了**。写真は「写真出力＋撮影直前に AudioServicesDisposeSystemSoundID(1108)」で無音（12MP／48MP／ProRAW／連写）。録画はもともと無音。Live Photos は無音にできず不採用。ProRes 4K60 は本体記録で落ちる（4K30 まで）。詳細は docs/03 §2.2、採否は docs/02 F13。
-- Phase 0.5（デザイン）：**カメラ画面の方向を決定**（DESIGN.md）。残りの作業は下の「次にやること」。
-- Phase 1 以降（実装）：**未着手。承認前に実装しない。**
+- Phase 0（無音化の検証）：完了。詳細は docs/03 §2.2、採否は docs/02 F13。
+- Phase 0.5（デザイン）：完了・承認済み。設計書 design/design-spec.md、モック design/mocks/、一覧 design/overview/。
+  追加の機能 F14（縦横比）・F15（LUT）・F16（前後同時）・F17（マイク）も設計済み。配信用（NDI など）は別アプリにすると決定（docs/02 末尾）。
+- Phase 1（写真の MVP）：実装して TestFlight に送った（0.0.1 ビルド 13）。本体は App/。実機での確認待ち。
+  - 写真は 12MP（4032×3024）。24MP／48MP の切り替えは Phase 2（F3）。
+  - ビルドの確認は Actions「build」（push で動く、署名なし）。TestFlight は Actions「testflight」を手動実行（このブランチでも可）。
+  - 注意：App Store Connect から「2027 年 4 月からは iOS 27 SDK が必要」と警告が出ている（今は Xcode 26 の iOS 26.5 SDK）。
 
-## 次にやること（Phase 0.5 の続き）
+## 次にやること
 
-1. hig-design-skill で案 A を仕上げる（数値の帯オン・オフの両方、録画中、注意）。生成スクリプトは `design/options/build.py` を土台にする。
-2. ビューア・設定・初回案内・書類モード・各モード切り替えの画面を描く。
-3. iPhone Duo（外側・内側の横向き、半分折り）、iPad、文字の最大サイズ（AX5）、空状態、権限なし。
-4. export_png.py → check_mocks.py → 目視 → design-check-skill で監査（新規の抜けゼロが 3 回連続）。
-5. 設計書とPNGを利用者に見せて **止まる**（承認待ち）。承認（「GO」）が出たら Phase 1。
+1. 利用者が TestFlight で Phase 1 を試す（音が鳴らないか、ピント・倍率・保存・ビューア）。結果を docs/03 に書く。
+2. Phase 2（ビデオと 24MP／48MP）。docs/04 の Phase 2 のプロンプトどおり。
 
 ## 守ること（利用者の決まり）
 
