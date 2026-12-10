@@ -87,6 +87,40 @@ final class AppSettings {
         )
     }
 
+    /// ロック中の拡張へ渡す設定（F10）
+    var context: CaptureContext {
+        CaptureContext(mode: mode.rawValue, front: front, zoom: zoom, timer: timer, grid: grid, level: level,
+                       haptic: haptic, dim: dim, photoResolution: photoResolution.rawValue,
+                       videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
+                       safeZone: safeZone.rawValue, docAuto: docAuto)
+    }
+
+    /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
+    static var lockedDefault: CaptureContext {
+        AppSettings(defaults: UserDefaults(suiteName: "locked-default") ?? .standard).context
+    }
+
+    /// ロック中の拡張で、アプリから渡された設定を当てる。書類モードはロック中に使わないので写真にする
+    func apply(_ c: CaptureContext) {
+        let m = CaptureMode(rawValue: c.mode) ?? .photo
+        mode = m == .document ? .photo : m
+        front = c.front
+        zoom = c.zoom
+        timer = [0, 3, 10].contains(c.timer) ? c.timer : 0
+        grid = c.grid
+        level = c.level
+        haptic = c.haptic
+        dim = c.dim
+        photoResolution = PhotoResolution(rawValue: c.photoResolution) ?? .mp48
+        video = VideoSpec(resolution: VideoResolution(rawValue: c.videoResolution) ?? .uhd,
+                          fps: VideoSpec.frameRates.contains(c.videoFps) ? c.videoFps : 60,
+                          hdr: c.videoHDR)
+        safeZone = SafeZone(rawValue: c.safeZone) ?? .off
+        docAuto = c.docAuto
+        torch = false
+        onboarded = true
+    }
+
     /// タイマーを オフ → 3 秒 → 10 秒 → オフ の順に進める
     func nextTimer() {
         switch timer {

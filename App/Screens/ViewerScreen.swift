@@ -7,6 +7,7 @@ import VisionKit
 /// 初めて開くときに写真の読み書きの許可を求める（design-spec §2）。
 struct ViewerScreen: View {
     let library: PhotoLibrary
+    let host: HostActions
     @Environment(\.dismiss) private var dismiss
     @State private var status: PHAuthorizationStatus = .notDetermined
     @State private var assets: [PHAsset] = []
@@ -58,15 +59,23 @@ struct ViewerScreen: View {
     private var content: some View {
         if !loaded {
             Color.clear
+        } else if host.locked && !(status == .authorized || status == .limited) {
+            // ロック中は写真の許可を尋ねられない（F10）
+            emptyState(title: "ロック中は写真を表示できません",
+                       body: "撮った写真は保存されています。ロックを外してアプリを開くと見られます。",
+                       button: "アプリを開く") {
+                host.openApp?(.viewer)
+            }
         } else if !(status == .authorized || status == .limited) {
             emptyState(title: "写真を表示する許可がありません",
                        body: "設定アプリで、しずかカメラに写真へのアクセスを許可してください。",
                        button: "設定アプリを開く") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                host.openSystemSettings()
             }
         } else if assets.isEmpty {
-            emptyState(title: "まだ写真はありません",
-                       body: "撮った写真とビデオはここと、写真アプリの「しずかカメラ」に入ります。",
+            emptyState(title: host.locked ? "今回撮った写真はまだありません" : "まだ写真はありません",
+                       body: host.locked ? "ロック中は、今回撮った写真とビデオだけがここに出ます。"
+                                         : "撮った写真とビデオはここと、写真アプリの「しずかカメラ」に入ります。",
                        button: "カメラに戻る") { dismiss() }
         } else {
             VStack(spacing: 0) {
@@ -170,7 +179,8 @@ struct ViewerScreen: View {
     // MARK: - 動き
 
     private func load() async {
-        status = await library.requestReadWrite()
+        // ロック中は許可を尋ねず、今の許可のまま今回撮った分を見せる（F10）
+        status = host.locked ? library.readWriteStatus : await library.requestReadWrite()
         reload()
         loaded = true
     }

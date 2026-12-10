@@ -15,6 +15,12 @@ final class CameraModel {
     /// 書類モード（F7）
     let doc = DocumentSession()
     let settings: AppSettings
+    /// アプリ本体か、ロック中の拡張か（F10）
+    let host: HostActions
+    /// ロック中の拡張から開いたアプリで、設定画面を出してほしいとき true
+    var wantsSettings = false
+    /// ロック中の拡張から開いたアプリで、ビューアを出してほしいとき true
+    var wantsViewer = false
 
     private(set) var cam = CameraState()
     private(set) var permission: Permission = .unknown
@@ -66,8 +72,10 @@ final class CameraModel {
         CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: settings.photoResolution, video: settings.video)
     }
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, host: HostActions, lockedStore: LockedStore? = nil) {
         self.settings = settings
+        self.host = host
+        library.lockedStore = lockedStore
         engine.onState = { [weak self] s in
             self?.apply(s)
         }
@@ -247,7 +255,7 @@ final class CameraModel {
 
     func openQR() {
         guard let u = qrURL else { return }
-        UIApplication.shared.open(u)
+        host.openURL(u)
     }
 
     // MARK: - ボタンで撮る（F10）
@@ -343,7 +351,7 @@ final class CameraModel {
 
     private func beginRecording() async {
         // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる
-        guard await library.ensureAddPermission() else {
+        guard await library.canStore() else {
             recordBusy = false
             show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
             return
@@ -508,8 +516,6 @@ final class CameraModel {
     }
 
     func openSystemSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
-        }
+        host.openSystemSettings()
     }
 }

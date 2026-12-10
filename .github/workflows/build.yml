@@ -3,7 +3,7 @@ name: build
 
 on:
   push:
-    paths: [App/**, project.yml, .github/workflows/build.yml]
+    paths: [App/**, Shared/**, Capture/**, Widgets/**, project.yml, .github/workflows/build.yml]
   workflow_dispatch:
 
 permissions:

@@ -12,6 +12,13 @@ final class PhotoLibrary: @unchecked Sendable {
     private let pendingKey = "library.pendingAssetIDs"
     private let lock = NSLock()
 
+    /// ロック中の拡張（F10）で使うときの置き場。nil ならアプリ本体。
+    /// ロック中は写真アプリに入れられたものだけを今回の分として覚え、入れられなかったものはここに書いて、
+    /// 次にアプリを開いたときにアプリが写真アプリへ移す（LockedImport）。
+    var lockedStore: LockedStore?
+    /// ロック中に写真アプリへ入れたものの識別子（ビューアは今回撮った分だけを見せる。design-spec の F10）
+    private var sessionIDs: [String] = []
+
     enum SaveError: LocalizedError {
         case notAllowed
         case failed(String)
@@ -55,11 +62,21 @@ final class PhotoLibrary: @unchecked Sendable {
         return readWriteStatus
     }
 
+    /// 保存できる見込みがあるか。ロック中は置き場に書けるので常に保存できる。
+    func canStore() async -> Bool {
+        if lockedStore != nil { return true }
+        return await ensureAddPermission()
+    }
+
     // MARK: - 保存
 
     /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「しずかカメラ」に入れる。
     /// 後から仕上げる方式（24MP）の仮の画像は photoProxy として渡し、写真アプリに仕上げてもらう。
     func savePhoto(_ photo: CapturedPhoto) async throws {
+        if let store = lockedStore {
+            try await saveLocked(photo, store: store)
+            return
+        }
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
         do {
@@ -78,6 +95,10 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
     /// 保存できたら一時ファイルは写真アプリに移る（残らない）。失敗したときは一時ファイルを消す。
     func saveVideo(_ url: URL) async throws {
+        if let store = lockedStore {
+            try await saveLocked(video: url, store: store)
+            return
+        }
         defer { try? FileManager.default.removeItem(at: url) }
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
@@ -94,6 +115,71 @@ final class PhotoLibrary: @unchecked Sendable {
         }
         guard let id = box.value else { return }
         await putInAlbum(id)
+    }
+
+    // MARK: - ロック中（F10）
+
+    /// 写真アプリに入れられれば入れて識別子を置き場に残す（アルバムへはアプリが入れる）。
+    /// 入れられなければ（許可がない・失敗）データを置き場に書く。
+    private func saveLocked(_ photo: CapturedPhoto, store: LockedStore) async throws {
+        if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized || canReadWrite {
+            let box = IDBox()
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    let req = PHAssetCreationRequest.forAsset()
+                    req.addResource(with: photo.isProxy ? .photoProxy : .photo, data: photo.data, options: nil)
+                    box.value = req.placeholderForCreatedAsset?.localIdentifier
+                }
+                if let id = box.value { rememberLocked(id, store: store) }
+                return
+            } catch {
+                // 置き場に書く（下）
+            }
+        }
+        do {
+            try store.write(photo: photo.data, proxy: photo.isProxy)
+        } catch {
+            throw SaveError.failed("写真を保存できませんでした（\(error.localizedDescription)）")
+        }
+    }
+
+    private func saveLocked(video url: URL, store: LockedStore) async throws {
+        if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized || canReadWrite {
+            let box = IDBox()
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    let req = PHAssetCreationRequest.forAsset()
+                    let opts = PHAssetResourceCreationOptions()
+                    opts.shouldMoveFile = true
+                    req.addResource(with: .video, fileURL: url, options: opts)
+                    box.value = req.placeholderForCreatedAsset?.localIdentifier
+                }
+                if let id = box.value { rememberLocked(id, store: store) }
+                try? FileManager.default.removeItem(at: url)
+                return
+            } catch {
+                // 置き場に移す（下）
+            }
+        }
+        do {
+            try store.move(video: url)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw SaveError.failed("ビデオを保存できませんでした（\(error.localizedDescription)）")
+        }
+    }
+
+    private func rememberLocked(_ id: String, store: LockedStore) {
+        lock.withLock { sessionIDs.append(id) }
+        // アルバムに入れるのは次にアプリを開いたとき。書けなくても写真アプリには入っている
+        try? store.append(assetID: id)
+    }
+
+    /// アプリを開いたとき、ロック中に写真アプリへ入れたものをアルバムに入れる（LockedImport から）
+    func adoptLocked(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        for id in ids { addPending(id) }
+        await flushPending()
     }
 
     private func putInAlbum(_ id: String) async {
@@ -175,11 +261,19 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// アルバムの写真とビデオ（新しい順）。読み書きの許可が無ければ空。
     func albumAssets() -> [PHAsset] {
-        guard let album = existingAlbum() else { return [] }
         let opts = PHFetchOptions()
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         opts.predicate = NSPredicate(format: "mediaType = %d OR mediaType = %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
-        let result = PHAsset.fetchAssets(in: album, options: opts)
+        let result: PHFetchResult<PHAsset>
+        if lockedStore != nil {
+            // ロック中は今回撮った分だけ（design-spec の F10）
+            let ids = lock.withLock { sessionIDs }
+            guard !ids.isEmpty, canReadWrite else { return [] }
+            result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: opts)
+        } else {
+            guard let album = existingAlbum() else { return [] }
+            result = PHAsset.fetchAssets(in: album, options: opts)
+        }
         var list: [PHAsset] = []
         list.reserveCapacity(result.count)
         result.enumerateObjects { a, _, _ in list.append(a) }

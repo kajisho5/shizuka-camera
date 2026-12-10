@@ -1,0 +1,36 @@
+import AppIntents
+
+/// ロック画面・コントロールセンター・カメラコントロールから、しずかカメラを開く（F10）。
+/// Apple の決まりで、アプリ・コントロール（ウィジェットの拡張）・ロック中の拡張の 3 つすべてに入れる。
+/// https://developer.apple.com/documentation/appintents/cameracaptureintent
+struct ShizukaCaptureIntent: CameraCaptureIntent {
+    typealias AppContext = CaptureContext
+
+    static let title: LocalizedStringResource = "しずかカメラで撮る"
+    static let description = IntentDescription("ロックを外さずに、音の出ないカメラを開きます。")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        // 開く先はカメラ画面そのもの（起動したら最初にカメラ画面が出る）なので、ここでする事はない
+        .result()
+    }
+}
+
+/// アプリからロック中の拡張へ渡す設定（4KB まで。CameraCaptureIntent.appContext）。
+/// ロック中の拡張はアプリの設定（UserDefaults）を読めないので、アプリが設定を変えるたびに書き直す。
+struct CaptureContext: Codable, Sendable, Equatable {
+    var mode: String
+    var front: Bool
+    var zoom: Double
+    var timer: Int
+    var grid: Bool
+    var level: Bool
+    var haptic: Bool
+    var dim: Bool
+    var photoResolution: Int
+    var videoResolution: String
+    var videoFps: Int
+    var videoHDR: Bool
+    var safeZone: String
+    var docAuto: Bool
+}

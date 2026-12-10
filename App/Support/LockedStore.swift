@@ -1,0 +1,60 @@
+import Foundation
+
+/// ロック中の拡張（F10）が、写真アプリに入れられなかった写真・ビデオと、入れられたものの識別子を書く置き場。
+/// 場所は LockedCameraCaptureSession.sessionContentURL（拡張の入れ物の中）。
+/// アプリは次に開いたとき LockedCameraCaptureManager から同じ場所を受け取り、写真アプリに移してから消す。
+struct LockedStore: Sendable {
+    let directory: URL
+
+    static let photoExtension = "photo"
+    static let proxyExtension = "proxy"
+    static let videoExtension = "mov"
+    static let idsFile = "assets.txt"
+
+    func write(photo data: Data, proxy: Bool) throws {
+        try ensureDirectory()
+        let url = directory.appendingPathComponent(Self.newName(proxy ? Self.proxyExtension : Self.photoExtension))
+        try data.write(to: url, options: .atomic)
+    }
+
+    func move(video url: URL) throws {
+        try ensureDirectory()
+        try FileManager.default.moveItem(at: url, to: directory.appendingPathComponent(Self.newName(Self.videoExtension)))
+    }
+
+    /// 写真アプリに入れたものの識別子を 1 行ずつ足す
+    func append(assetID: String) throws {
+        try ensureDirectory()
+        let url = directory.appendingPathComponent(Self.idsFile)
+        let line = Data((assetID + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: url) {
+            defer { try? h.close() }
+            try h.seekToEnd()
+            try h.write(contentsOf: line)
+        } else {
+            try line.write(to: url, options: .atomic)
+        }
+    }
+
+    func assetIDs() -> [String] {
+        let url = directory.appendingPathComponent(Self.idsFile)
+        guard let s = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return s.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    /// 撮った順（名前の先頭が時刻）のファイル
+    func files() -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let kinds: Set<String> = [Self.photoExtension, Self.proxyExtension, Self.videoExtension]
+        return names.filter { kinds.contains($0.pathExtension) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func ensureDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private static func newName(_ ext: String) -> String {
+        let ms = Int64(Date().timeIntervalSince1970 * 1000)
+        return String(format: "%015lld-%@.%@", ms, UUID().uuidString, ext)
+    }
+}

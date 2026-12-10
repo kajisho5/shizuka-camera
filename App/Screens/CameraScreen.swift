@@ -88,9 +88,16 @@ struct CameraScreen: View {
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
-            ViewerScreen(library: model.library)
+            ViewerScreen(library: model.library, host: model.host)
         }
         .onChange(of: model.flashCount) { _, _ in flash() }
+        .onChange(of: model.wantsSettings, initial: true) { _, want in
+            // ロック中の拡張から「設定」でアプリを開いたとき
+            if want { showSettings = true; model.wantsSettings = false }
+        }
+        .onChange(of: model.wantsViewer, initial: true) { _, want in
+            if want { showViewer = true; model.wantsViewer = false }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: Task { await model.start() }
@@ -198,7 +205,8 @@ struct CameraScreen: View {
             }
             if !model.cam.recording {
                 roundButton(symbol: "gearshape", on: false, label: "設定", value: nil) {
-                    showSettings = true
+                    // ロック中はアプリの設定を変えられないので、ロックを外してアプリで開く（F10）
+                    if model.host.locked { model.host.openApp?(.settings) } else { showSettings = true }
                 }
             }
         }
@@ -360,7 +368,8 @@ struct CameraScreen: View {
     /// モードの列（写真・ビデオ）。機種が対応するモードだけを並べる（F13）
     private var modeRow: some View {
         HStack(spacing: 8) {
-            modeButton("書類", .document)
+            // 書類（PDF の共有）はロック中は使わない（F10）
+            if !model.host.locked { modeButton("書類", .document) }
             modeButton("写真", .photo)
             modeButton("ビデオ", .video)
         }
