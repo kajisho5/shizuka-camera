@@ -1,6 +1,6 @@
 # XcodeGen 2.46.0（https://github.com/yonaskolb/XcodeGen）: `xcodegen generate` で ShizukaCamera.xcodeproj を作る。
 # プロジェクトファイルは CI の上で作るので、Mac なしで編集できる。
-# いまは Phase 0 の実験アプリ（Spike/）だけ。本実装は Phase 0.5 のデザイン承認のあとで足す。
+# 本体は App/。Phase 0 の実験アプリ（Spike/）は参考に残し、ビルドには入れない。
 name: ShizukaCamera
 options:
   bundleIdPrefix: com.seventhwell
@@ -17,9 +17,9 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Spike
+      - path: App
     info:
-      path: Spike/Info.plist
+      path: App/Info.plist
       properties:
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
@@ -35,8 +35,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
-        NSCameraUsageDescription: シャッター音と画質を確かめるためにカメラを使います。
-        NSPhotoLibraryAddUsageDescription: 撮った写真と動画の寸法を確かめるため、写真アプリに保存します。
+        NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
+        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「しずかカメラ」アルバムに保存します。
+        NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera

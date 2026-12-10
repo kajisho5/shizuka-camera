@@ -1,0 +1,37 @@
+# 署名なしでビルドだけ確かめる（TestFlight には送らない）。コードを変えて push するたびに動く。
+name: build
+
+on:
+  push:
+    paths: [App/**, project.yml, .github/workflows/build.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Generate project
+        run: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
+      - name: Build (generic iOS, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ShizukaCamera.xcodeproj -scheme ShizukaCamera \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log

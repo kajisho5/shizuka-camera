@@ -1,0 +1,215 @@
+import Photos
+import UIKit
+
+/// 写真アプリへの保存と、ビューア用の一覧・削除（docs/01 §5 の Library、F11）。
+/// 写真・動画のアプリ内の複製は持たず、写真ライブラリを正とする。
+final class PhotoLibrary: @unchecked Sendable {
+    static let albumTitle = "しずかカメラ"
+    private let defaults = UserDefaults.standard
+    private let albumKey = "library.albumID"
+    /// 追加のみの許可のあいだに保存した写真（読み書きの許可が出たらアルバムへ入れる）
+    private let pendingKey = "library.pendingAssetIDs"
+    private let lock = NSLock()
+
+    enum SaveError: LocalizedError {
+        case notAllowed
+        case failed(String)
+        var errorDescription: String? {
+            switch self {
+            case .notAllowed: return "写真アプリに保存する許可がありません"
+            case .failed(let s): return s
+            }
+        }
+    }
+
+    // MARK: - 許可
+
+    var readWriteStatus: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    private var canReadWrite: Bool {
+        let s = readWriteStatus
+        return s == .authorized || s == .limited
+    }
+
+    /// 保存の前に、追加の許可を（まだなら）求める。読み書きが許可済みならそれで足りる。
+    func ensureAddPermission() async -> Bool {
+        if canReadWrite { return true }
+        switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {
+        case .authorized, .limited: return true
+        case .notDetermined:
+            let s = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            return s == .authorized || s == .limited
+        default: return false
+        }
+    }
+
+    /// ビューアを初めて開くときに読み書きの許可を求める（design-spec §2）
+    func requestReadWrite() async -> PHAuthorizationStatus {
+        if readWriteStatus == .notDetermined {
+            let s = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            if s == .authorized || s == .limited { await flushPending() }
+            return s
+        }
+        if canReadWrite { await flushPending() }
+        return readWriteStatus
+    }
+
+    // MARK: - 保存
+
+    /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「しずかカメラ」に入れる。
+    func savePhoto(_ data: Data) async throws {
+        guard await ensureAddPermission() else { throw SaveError.notAllowed }
+        let box = IDBox()
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .photo, data: data, options: nil)
+                box.value = req.placeholderForCreatedAsset?.localIdentifier
+            }
+        } catch {
+            throw SaveError.failed("写真アプリに保存できませんでした（\(error.localizedDescription)）")
+        }
+        guard let id = box.value else { return }
+        if canReadWrite {
+            do {
+                try await addToAlbum([id])
+            } catch {
+                // アルバムに入れられなかった分は覚えておき、次の機会に入れ直す
+                addPending(id)
+            }
+        } else {
+            addPending(id)
+        }
+    }
+
+    private func addPending(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        var ids = defaults.stringArray(forKey: pendingKey) ?? []
+        ids.append(id)
+        defaults.set(ids, forKey: pendingKey)
+    }
+
+    /// 追加のみのあいだに保存した写真をアルバムに入れる
+    func flushPending() async {
+        lock.lock()
+        let ids = defaults.stringArray(forKey: pendingKey) ?? []
+        lock.unlock()
+        guard !ids.isEmpty, canReadWrite else { return }
+        do {
+            try await addToAlbum(ids)
+            lock.lock()
+            let now = defaults.stringArray(forKey: pendingKey) ?? []
+            defaults.set(now.filter { !ids.contains($0) }, forKey: pendingKey)
+            lock.unlock()
+        } catch {
+            // 次の機会に入れ直す
+        }
+    }
+
+    private func addToAlbum(_ ids: [String]) async throws {
+        let album = try await albumCollection()
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        guard assets.count > 0 else { return }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCollectionChangeRequest(for: album)?.addAssets(assets)
+        }
+    }
+
+    /// アルバム「しずかカメラ」。名前を変えられても見つけられるよう、作ったときの識別子を覚える。
+    func albumCollection() async throws -> PHAssetCollection {
+        if let found = existingAlbum() { return found }
+        let box = IDBox()
+        try await PHPhotoLibrary.shared().performChanges {
+            let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
+            box.value = req.placeholderForCreatedAssetCollection.localIdentifier
+        }
+        guard let id = box.value,
+              let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else {
+            throw SaveError.failed("アルバム「\(Self.albumTitle)」を作れませんでした")
+        }
+        defaults.set(id, forKey: albumKey)
+        return c
+    }
+
+    func existingAlbum() -> PHAssetCollection? {
+        guard canReadWrite else { return nil }
+        if let id = defaults.string(forKey: albumKey),
+           let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject {
+            return c
+        }
+        let opts = PHFetchOptions()
+        opts.predicate = NSPredicate(format: "title = %@", Self.albumTitle)
+        if let c = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: opts).firstObject {
+            defaults.set(c.localIdentifier, forKey: albumKey)
+            return c
+        }
+        return nil
+    }
+
+    // MARK: - 一覧・削除
+
+    /// アルバムの写真（新しい順）。読み書きの許可が無ければ空。
+    func albumAssets() -> [PHAsset] {
+        guard let album = existingAlbum() else { return [] }
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.predicate = NSPredicate(format: "mediaType = %d", PHAssetMediaType.image.rawValue)
+        let result = PHAsset.fetchAssets(in: album, options: opts)
+        var list: [PHAsset] = []
+        list.reserveCapacity(result.count)
+        result.enumerateObjects { a, _, _ in list.append(a) }
+        return list
+    }
+
+    /// 写真ライブラリから消す（システムの確認ダイアログが出る）。消したら true。
+    func delete(_ asset: PHAsset) async -> Bool {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets([asset] as NSArray)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - 画像
+
+    func thumbnail(for asset: PHAsset, size: CGSize) async -> UIImage? {
+        await requestImage(asset, size: size, mode: .aspectFill)
+    }
+
+    func displayImage(for asset: PHAsset, size: CGSize) async -> UIImage? {
+        await requestImage(asset, size: size, mode: .aspectFit)
+    }
+
+    /// highQualityFormat は結果を 1 回だけ返すので、continuation を 1 回で閉じられる
+    private func requestImage(_ asset: PHAsset, size: CGSize, mode: PHImageContentMode) async -> UIImage? {
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .highQualityFormat
+        opts.isNetworkAccessAllowed = false
+        opts.resizeMode = .fast
+        return await withCheckedContinuation { cont in
+            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: mode, options: opts) { image, _ in
+                cont.resume(returning: image)
+            }
+        }
+    }
+
+    /// 共有用に元のデータを読む
+    func originalData(for asset: PHAsset) async -> Data? {
+        let opts = PHImageRequestOptions()
+        opts.isNetworkAccessAllowed = false
+        opts.version = .current
+        return await withCheckedContinuation { cont in
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
+                cont.resume(returning: data)
+            }
+        }
+    }
+}
+
+/// performChanges の中で作った識別子を外に出すための入れ物
+private final class IDBox: @unchecked Sendable {
+    var value: String?
+}
