@@ -647,7 +647,7 @@ def format_sheet(kind):
         b += T(32, top + 550, "シャッター", 13, DIM, 600, bg=SHEET)
         b += seg(top + 562, ["1 枚", "連写"], "1 枚")
     else:
-        top = 330
+        top = 250
         b += sheet_frame(top, "ビデオの記録形式")
         y = top + 92
         for lab, items, sel in (("解像度", ["4K", "1080p"], "4K"), ("フレームレート", ["24", "30", "60", "120"], "60"),
@@ -658,7 +658,37 @@ def format_sheet(kind):
         b += T(32, y + 4, "HDR は Dolby Vision で記録します。", 13, DIM, 400, bg=SHEET)
         b += T(32, y + 24, "ProRes・Log は 4K 30fps までです。", 13, DIM, 400, bg=SHEET)
         b += T(32, y + 44, "1080p では 30fps まで、スローは 240fps です。", 13, DIM, 400, bg=SHEET)
-        b += T(32, y + 84, "残り 1 時間 52 分（4K 60 HDR）", 15, INK, 600, bg=SHEET, font=NUM)
+        # マイク（F17）。押すとシートの中でマイクの一覧（S-03-mic）へ進む
+        my = y + 66
+        b += f'<rect x="16" y="{my}" width="408" height="52" rx="14" fill="{SHEET_ROW}"/>'
+        b += T(32, my + 33, "マイク", 17, INK, 400, bg=SHEET_ROW)
+        b += T(384, my + 33, "USB-C マイク", 17, DIM, 400, "end", bg=SHEET_ROW)
+        b += f'<path d="M398 {my+20} l6 6 l-6 6" fill="none" stroke="{DIM}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+        b += T(32, my + 96, "残り 1 時間 52 分（4K 60 HDR）", 15, INK, 600, bg=SHEET, font=NUM)
+    return b
+
+
+def mic_sheet():
+    """S-03-mic マイクを選ぶ（記録形式のシートの中で進む画面。F17）。"""
+    b = camera_video()
+    top = 250
+    b += f'<rect x="0" y="0" width="{W}" height="{H}" fill="#000" fill-opacity="0.5"/>'
+    b += f'<rect x="0" y="{top}" width="{W}" height="{H-top+40}" rx="34" fill="{SHEET}"/>'
+    b += f'<rect x="200" y="{top+7}" width="40" height="5" rx="2.5" fill="{FAINT}"/>'
+    b += round_btn(44, top + 44, ic_chev_left(40, top + 44, INK), r=22, fill=SHEET_ROW)
+    b += T(220, top + 50, "マイク", 17, INK, 600, "middle", bg=SHEET)
+    y = top + 84
+    b += option_rows(y, [
+        ("内蔵マイク（自動）", "向きに合わせて端末が選びます", False),
+        ("内蔵マイク・画面側", "自分の声を録るとき", False),
+        ("内蔵マイク・カメラ側", "撮っている先の音を録るとき", False),
+        ("USB-C マイク", "接続中", True),
+        ("Bluetooth マイク", "音質が下がることがあります", False),
+        ("音声なし", "音を記録しません", False),
+    ])
+    y += 6 * 62 + 28
+    for k, ln in enumerate(["選んだマイクが外れたら内蔵マイク（自動）に戻し、", "画面の上で知らせます。録画中は切り替えられません。"]):
+        b += T(32, y + k * 20, ln, 13, DIM, 400, bg=SHEET)
     return b
 
 
@@ -1122,6 +1152,7 @@ if __name__ == "__main__":
         cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
     cam("S-03-photo", format_sheet("photo"))
     cam("S-03-video", format_sheet("video"))
+    cam("S-03-mic", mic_sheet())
     cam("S-04", camera_document("auto"))
     cam("S-04-manual", camera_document("manual"))
     sys_screen("S-05", pages_screen)

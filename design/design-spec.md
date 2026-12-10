@@ -229,6 +229,7 @@
 | 書類の撮ったページ | （記号なし。最後のページの縮小画像＋枚数の数字） | S-04 の左下。画像なので独自の記号は作らない |
 | LUT のボタン | （記号なし。文字のカプセル「LUT」、当てている間は「LUT しずか」） | S-01・S-02。色だけで状態を伝えない（F15） |
 | LUT を読み込む | plus | S-01-lut の帯の最後 |
+| マイク | （記号なし。S-03-video の行「マイク」→ S-03-mic） | F17。戻るは chevron.left |
 | 同時撮影 | pip（オンは白地） | S-02・S-02-dual（F16） |
 | 前後の入れ替え | rectangle.2.swap（モックは近似。SF Symbols で名前を確かめてから決める） | S-02-dual・S-02-dual-rec |
 | LUT の見本 | （記号なし。色見本の角丸の四角） | S-01-lut・S-09。選んだものは白い枠＋名前を太字（色だけにしない） |
@@ -327,6 +328,7 @@
 | iphone-large-S-02-rec／-rec-hud／-warn | 録画中（帯オフ／オン）、録画中の注意（空き容量） | 同上 | |
 | iphone-large-S-02-slow／-spatial | スロー、空間ビデオ | 同上 | |
 | iphone-large-S-01-lut／-luton、S-02-luton | LUT を選ぶ帯、LUT を当てた写真・ビデオ（F15） | 同上 | |
+| iphone-large-S-03-mic | マイクを選ぶ（記録形式のシートの中で進む画面、F17）。S-03-video の下に「マイク」の行 | 同上 | |
 | iphone-large-S-02-dual／-dual-rec | 前と後ろを同時に撮る：待機、録画中（F16）。Duo・iPad も小窓を同じ形で角に置く（モックなし） | 同上 | |
 | iphone-large-S-03-photo／-video | 記録形式のシート | 同上 | |
 | iphone-large-S-04／-manual | 書類（自動／手動） | 同上 | |
