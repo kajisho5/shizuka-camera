@@ -220,11 +220,12 @@ def zoom_pill(cx, cy, items, sel, bg=PILL):
     return b
 
 
-MODES = ["書類", "ポートレート", "写真", "ビデオ", "スロー", "空間ビデオ"]
+MODES_ALL = ["書類", "ポートレート", "写真", "ビデオ", "スロー", "空間ビデオ"]
 
 
-def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15):
+def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None):
     """選んでいるモードを中央に置いた横の列（はみ出す項目は描かない＝横にスクロールして出す）。"""
+    MODES = modes or MODES_ALL
     gap = 26
     ws = [len(m) * size * 1.0 + (0 if m.isascii() else 0) for m in MODES]
     i0 = MODES.index(sel)
@@ -293,12 +294,12 @@ def top_row(fmt, right=("timer", "torch", "gear"), torch_on=False, timer_on=Fals
     右に小さなボタン。"""
     bg = "#2B2420" if over_preview else GROUND
     b = ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600, bg=bg)
-    fw = len(fmt) * 8.6 + 30
-    b += chip(102 + fw / 2, 79, fmt, w=fw)
+    fw = len(fmt) * 8.6 + 24
+    b += chip(96 + fw / 2, 79, fmt, w=fw)
     if ratio:
-        rw = len(ratio) * 8.6 + 30
-        b += chip(102 + fw + 8 + rw / 2, 79, ratio, w=rw)
-    xs = {3: (316, 360, 404), 2: (360, 404), 1: (404,)}[len(right)]
+        rw = len(ratio) * 8.6 + 24
+        b += chip(96 + fw + 8 + rw / 2, 79, ratio, w=rw)
+    xs = {3: (300, 352, 404), 2: (352, 404), 1: (404,)}[len(right)]  # 見た目 40pt、間 12pt
     for kind, x in zip(right, xs):
         if kind == "timer":
             b += round_btn(x, 79, ic_timer(x, 78, "#000" if timer_on else INK), fill=INK if timer_on else SURF)
@@ -422,8 +423,8 @@ def camera_noperm():
     b += T(220, 410, "カメラを使えません", 22, INK, 700, "middle", bg=SURF)
     b += T(220, 444, "設定アプリで、しずかカメラに", 15, DIM, 400, "middle", bg=SURF)
     b += T(220, 466, "カメラの使用を許可してください。", 15, DIM, 400, "middle", bg=SURF)
-    b += f'<rect x="130" y="496" width="180" height="50" rx="25" fill="{INK}"/>'
-    b += T(220, 527, "設定を開く", 17, "#000", 600, "middle", bg=INK)
+    b += f'<rect x="115" y="496" width="210" height="50" rx="25" fill="{INK}"/>'
+    b += T(220, 527, "設定アプリを開く", 17, "#000", 600, "middle", bg=INK)
     b += mode_row(760, "写真")
     b += thumb(40, 812, uid="n") + shutter(220, 836, dim=True) + round_btn(376, 836, ic_flip(376, 836), r=24)
     return b
@@ -650,15 +651,32 @@ def viewer(mode, state=""):
     return b
 
 
-def pages_screen(mode):
+def pages_screen(mode, ax5=False):
     """S-05 書類のまとめ（PDF を作る前の確認）"""
     p = PAL[mode]
     b = status_bar(p)
+    if ax5:
+        # 最大の文字サイズ（AX5）：題名 Title 1 は 58pt、注記 Footnote は 44pt、ボタン Body は 53pt（hig-specs.md の値。
+        # Title 1・Footnote の AX5 の値は Apple の Dynamic Type の表による）。ページは 1 列。バーの文字は大きくしない。
+        b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
+        b += T(220, 90, "書類 3 ページ", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+        b += f'<rect x="346" y="64" width="78" height="40" rx="20" fill="{p["CHIP"]}"/>' + T(385, 90, "編集", 17, p["LABEL"], 400, "middle", bg=p["CHIP"])
+        b += T(24, 176, "2026-12-10", 58, p["LABEL"], 700, bg=p["BG"], font=NUM)
+        b += T(24, 244, "の書類", 58, p["LABEL"], 700, bg=p["BG"])
+        b += T(24, 306, "撮った順に", 44, p["SUB"], 400, bg=p["BG"])
+        b += T(24, 362, "並んでいます。", 44, p["SUB"], 400, bg=p["BG"])
+        b += f'<rect x="90" y="392" width="260" height="346" rx="6" fill="#E4DED3" stroke="{p["SEP"]}"/>'
+        for j in range(12):
+            b += f'<rect x="114" y="{424 + j*24}" width="{100 if not j else 200 - (60 if j % 4 == 3 else 0)}" height="{6 if not j else 4}" rx="2" fill="{"#6E665C" if not j else "#A39B90"}"/>'
+        b += f'<rect x="24" y="772" width="392" height="150" rx="40" fill="{p["ACC"]}"/>'
+        b += T(220, 836, "PDF にして", 53, "#FFFFFF", 600, "middle", bg=p["ACC"])
+        b += T(220, 898, "共有", 53, "#FFFFFF", 600, "middle", bg=p["ACC"])
+        return b
     b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
     b += T(220, 90, "書類 3 ページ", 17, p["LABEL"], 600, "middle", bg=p["BG"])
-    b += f'<circle cx="400" cy="84" r="22" fill="{p["ACC"]}"/>' + ic_check(400, 84, "#FFFFFF")
+    b += f'<rect x="346" y="64" width="78" height="40" rx="20" fill="{p["CHIP"]}"/>' + T(385, 90, "編集", 17, p["LABEL"], 400, "middle", bg=p["CHIP"])
     b += T(24, 150, "2026-12-10 の書類", 28, p["LABEL"], 700, bg=p["BG"], font=NUM)
-    b += T(24, 176, "撮った順に並んでいます。長押しで並べ替えられます。", 13, p["SUB"], 400, bg=p["BG"])
+    b += T(24, 176, "撮った順に並んでいます。「編集」で並べ替え・削除ができます。", 13, p["SUB"], 400, bg=p["BG"])
     for i in range(3):
         cx = 24 + (i % 2) * 204
         cy = 200 + (i // 2) * 290
@@ -670,7 +688,7 @@ def pages_screen(mode):
     # 追加のページ（空き枠）
     cx, cy = 228, 490
     b += f'<rect x="{cx}" y="{cy}" width="188" height="250" rx="6" fill="none" stroke="{p["SUB"]}" stroke-dasharray="6 6"/>'
-    b += T(cx + 94, cy + 132, "＋ ページを足す", 15, p["ACC"], 600, "middle", bg=p["BG"])
+    b += T(cx + 94, cy + 132, "＋ ページを足す", 17, p["ACC"], 600, "middle", bg=p["BG"])
     # 下：PDF を作る（主な操作は 1 つ）
     b += f'<rect x="24" y="852" width="392" height="52" rx="26" fill="{p["ACC"]}"/>'
     b += T(220, 884, "PDF にして共有", 17, "#FFFFFF", 600, "middle", bg=p["ACC"])
@@ -678,9 +696,17 @@ def pages_screen(mode):
     return b
 
 
+def sheet_pal(mode):
+    """シートの色。ダークでは手前の面（高階調）の色にする。"""
+    p = PAL[mode]
+    if mode == "dark":
+        p = dict(p, BG="#1C1C1E", CELL="#2C2C2E", SEP="#48484A", OFFT="#48484A", CHIP="#3A3A3C")
+    return p
+
+
 def settings(mode, ax5=False):
     """S-07 設定（カメラから開くシート。閉じるボタンだけ。変えた設定はすぐに効く）"""
-    p = PAL[mode]
+    p = sheet_pal(mode)
     b = status_bar(p)
     b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
     b += T(220, 90, "設定", 17, p["LABEL"], 600, "middle", bg=p["BG"])
@@ -705,7 +731,7 @@ def settings(mode, ax5=False):
         b += T(24, 900, "（下へスクロールすると続きの項目）", 13, p["SUB"], 400, bg=p["BG"])
         return b
     groups = [
-        ("撮影", [("写真の解像度", "48MP", "chev"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
+        ("撮影", [("写真の解像度", "48MP", "menu"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
          ["数値の帯には ISO・シャッター速度・ホワイトバランス・", "残り枚数・水平の角度を出します。"]),
         ("撮れたときの合図", [("振動", True, "tog"), ("画面を一瞬暗くする", True, "tog")],
          ["音は鳴らしません。どちらも切ると、撮れたことは", "サムネイルが変わることだけで分かります。"]),
@@ -725,6 +751,10 @@ def settings(mode, ax5=False):
             b += T(32, ry + 32, lab, 17, p["LABEL"], 400, bg=p["CELL"])
             if kind == "tog":
                 b += toggle(345, ry + 12, val, p)
+            elif kind == "menu":  # プルダウン（値と上下の矢印 chevron.up.chevron.down）
+                b += T(382, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
+                b += (f'<path d="M392 {ry+22} l5 -5 l5 5 M392 {ry+30} l5 5 l5 -5" fill="none" stroke="{p["SUB"]}" '
+                      f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>')
             elif kind == "chev":
                 if val:
                     b += T(388, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
@@ -763,7 +793,7 @@ def onboarding(mode, ax5=False):
     b += T(220, 202, "音を鳴らさずに撮るカメラです", 17, p["SUB"], 400, "middle", bg=bg)
     items = [
         (lambda x, y: ic_silent(x - 11, y - 9, p["LABEL"]), "シャッター音が鳴りません",
-         ["写真もビデオも、撮れたことは振動と", "画面の明滅でお知らせします。"]),
+         ["写真もビデオも、撮れたことは振動と", "画面を一瞬暗くしてお知らせします。"]),
         (lambda x, y: ic_lockphone(x, y, p["LABEL"]), "写真は端末の中だけ",
          ["アカウント登録も通信もありません。", "写真アプリの「しずかカメラ」に入ります。"]),
         (lambda x, y: ic_shield(x, y, p["LABEL"]), "人の迷惑になる撮影はしない",
@@ -825,6 +855,26 @@ def duo_outer():
     return doc(w, h, GROUND, b, "iPhone Duo 外側 S-01", home=True)
 
 
+def duo_inner_portrait(folded=False):
+    """内側・縦向き（669×951）。半分折ると折り目は横一文字（y 475.5）。上に見る内容、下に操作。"""
+    w, h = 669, 951
+    b = ic_silent(22, 26) + T(50, 41, "無音", 15, INK, 600)
+    b += chip(102 + 53.5, 35, "HEIF 48MP") + chip(102 + 107 + 8 + 28, 35, "4:3", w=56)
+    b += round_btn(525, 35, ic_timer(525, 34)) + round_btn(577, 35, ic_torch(577, 35)) + round_btn(629, 35, ic_gear(629, 35))
+    if not folded:
+        b += scene(64.5, 70, 540, 720, "dip") + grid(64.5, 70, 540, 720) + ic_level(334.5, 430)
+        b += zoom_pill(334.5, 750, ["0.5", "1", "2"], "1")
+        b += mode_row(824, "写真", cx=334.5, width=669)
+        b += thumb(80, 862, uid="dip") + shutter(334.5, 886) + round_btn(589, 886, ic_flip(589, 886), r=24)
+        return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 S-01", home=True)
+    b += scene(192, 72, 285, 380, "dipf") + grid(192, 72, 285, 380) + ic_level(334.5, 262)
+    b += f'<line x1="0" y1="475.5" x2="{w}" y2="475.5" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
+    b += zoom_pill(334.5, 540, ["0.5", "1", "2"], "1")
+    b += mode_row(616, "写真", cx=334.5, width=669)
+    b += thumb(96, 712, s=48, uid="dipf") + shutter(334.5, 736, r=44) + round_btn(573, 736, ic_flip(573, 736), r=24)
+    return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 半分折り S-01", home=True)
+
+
 def duo_inner(folded=False):
     w, h = 951, 669
     if not folded:
@@ -871,14 +921,14 @@ def ipad_landscape():
 
 def ipad_narrow():
     w, h = 600, 1032
-    b = scene(0, 110, 600, 800, "ipn") + grid(0, 110, 600, 800) + ic_level(300, 510)
-    b += ic_silent(22, 56) + T(50, 71, "無音", 15, INK, 600)
-    b += chip(260, 65, "HEIF 48MP") + chip(350, 65, "4:3", w=56)
-    b += round_btn(560, 65, ic_gear(560, 65)) + round_btn(514, 65, ic_torch(514, 65)) + round_btn(468, 65, ic_timer(468, 64))
-    b += zoom_pill(300, 870, ["0.5", "1", "2"], "1")
-    b += mode_row(940, "写真", cx=300, width=600)
-    b += thumb(60, 966, uid="ipn") + shutter(300, 990, r=34) + round_btn(540, 990, ic_flip(540, 990), r=22)
-    return doc(w, h, GROUND, b, "iPad 細いウィンドウ S-01", home=False)
+    b = scene(0, 80, 600, 800, "ipn") + grid(0, 80, 600, 800) + ic_level(300, 480)
+    b += ic_silent(22, 33) + T(50, 48, "無音", 15, INK, 600)
+    b += chip(250, 42, "HEIF 48MP") + chip(340, 42, "4:3", w=56)
+    b += round_btn(560, 42, ic_gear(560, 42)) + round_btn(508, 42, ic_torch(508, 42)) + round_btn(456, 42, ic_timer(456, 41))
+    b += zoom_pill(300, 840, ["0.5", "1", "2"], "1")
+    b += mode_row(912, "写真", cx=300, width=600, modes=["書類", "ポートレート", "写真", "ビデオ", "スロー"])
+    b += thumb(60, 942, uid="ipn") + shutter(300, 966, r=34) + round_btn(540, 966, ic_flip(540, 966), r=22)
+    return doc(w, h, GROUND, b, "iPad 細いウィンドウ S-01", home=True)
 
 
 # ============================================================
@@ -897,7 +947,7 @@ def cam(name, body):
 def sys_screen(name, fn, **kw):
     for m in ("light", "dark"):
         p = PAL[m]
-        bg = p["PHOTO_BG"] if name.startswith("S-06") else p["BG"]
+        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith("S-07") else p["BG"]
         write(f"iphone-large-{name}-{m}.svg", doc(W, H, bg, fn(m, **kw), name, island=ISLAND, home_fill=p["LABEL"]))
 
 
@@ -914,6 +964,7 @@ if __name__ == "__main__":
     cam("S-04", camera_document("auto"))
     cam("S-04-manual", camera_document("manual"))
     sys_screen("S-05", pages_screen)
+    sys_screen("S-05-ax5", pages_screen, ax5=True)
     sys_screen("S-06", viewer)
     sys_screen("S-06-text", viewer, state="text")
     sys_screen("S-06-empty", viewer, state="empty")
@@ -923,6 +974,8 @@ if __name__ == "__main__":
     sys_screen("S-08-ax5", onboarding, ax5=True)
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
+    write("iphone-duo-inner-S-01.svg", duo_inner_portrait())
+    write("iphone-duo-inner-S-01-folded.svg", duo_inner_portrait(True))
     write("iphone-duo-inner-landscape-S-01-folded.svg", duo_inner(True))
     write("ipad-landscape-S-01.svg", ipad_landscape())
     write("ipad-narrow-S-01.svg", ipad_narrow())
