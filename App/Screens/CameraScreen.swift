@@ -604,7 +604,7 @@ struct CameraScreen: View {
                 Button {
                     model.swapDual()
                 } label: {
-                    Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                    Image(systemName: "rectangle.2.swap")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .frame(width: 48, height: 48)

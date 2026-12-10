@@ -54,7 +54,12 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let (cube, strength) = current()
-        let input = CIImage(cvPixelBuffer: pb)
+        var input = CIImage(cvPixelBuffer: pb)
+        // 録画していないときは、画面の大きさに縮めてから当てる（48MP の写真のフォーマットでもプレビューを軽くする）
+        if writer == nil {
+            let s = presenter.fillScale(for: input.extent)
+            if s < 1 { input = input.transformed(by: CGAffineTransform(scaleX: s, y: s)) }
+        }
         let image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
         if let writer {
             writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context)
@@ -290,6 +295,15 @@ final class FramePresenter: @unchecked Sendable {
         lock.lock()
         self.size = size
         lock.unlock()
+    }
+
+    /// 画像を層いっぱい（aspect fill）に描くときの倍率。層の大きさがまだ分からなければ 1
+    func fillScale(for ext: CGRect) -> CGFloat {
+        lock.lock()
+        let size = self.size
+        lock.unlock()
+        guard size.width > 0, size.height > 0, ext.width > 0, ext.height > 0 else { return 1 }
+        return max(size.width / ext.width, size.height / ext.height)
     }
 
     /// 1 コマ描く（どのスレッドからでもよい）
