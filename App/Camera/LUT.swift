@@ -342,7 +342,7 @@ final class LUTStore {
 /// 撮った写真に LUT を当てて、同じ形式（HEIF など）で書き直す（F15）。撮影情報と向きの情報は引き継ぐ。
 /// 当てた画素だけを保存するので、深度・HDR の補助データは引き継がない（色が合わなくなるため）
 enum PhotoLUT {
-    nonisolated(unsafe) private static let context = CIContext()
+    private static let context = CIContext()
 
     static func apply(_ data: Data, cube: LUTCube, strength: Double) -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),

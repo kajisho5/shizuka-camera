@@ -373,7 +373,6 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         } else if session.outputs.contains(lut.videoOutput) {
             session.removeOutput(lut.videoOutput)
-            lut.clearPreview()
         }
         if wantsLUT && c.mode == .video {
             if !session.outputs.contains(lut.audioOutput), session.canAddOutput(lut.audioOutput) {

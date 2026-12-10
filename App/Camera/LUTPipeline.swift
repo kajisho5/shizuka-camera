@@ -1,11 +1,12 @@
 import AVFoundation
 import CoreImage
+import Metal
 import SwiftUI
 import UIKit
 
 /// LUT を当てたプレビューと録画（F15）。
 /// カメラのフレームを AVCaptureVideoDataOutput で受け取り、Core Image で LUT を当てて
-/// ・プレビュー：縮めて AVSampleBufferDisplayLayer に出す（カメラのプレビューの上に同じ大きさで重ねる）
+/// ・プレビュー：Metal の層に Core Image で描く（カメラのプレビューの上に同じ大きさで重ねる）
 /// ・録画：AVAssetWriter で 1 コマずつ書く（MovieFileOutput は色を加工できないため。AVAssetWriter の録画が無音なのは Phase 0 の T4b）
 /// フレームは縦持ちの向き（回転 90 度）で受け取る。
 final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
@@ -16,16 +17,17 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private let lock = NSLock()
     private var cube: LUTCube?
     private var strength: Double = 1
-    private weak var display: AVSampleBufferDisplayLayer?
-    private let context = CIContext(options: [.cacheIntermediates: false])
-    private var previewPool: CVPixelBufferPool?
-    private var previewSize: CGSize = .zero
-    private var formatDescription: CMVideoFormatDescription?
+    private let device = MTLCreateSystemDefaultDevice()
+    private lazy var commandQueue = device?.makeCommandQueue()
+    private lazy var context: CIContext = device.map { CIContext(mtlDevice: $0, options: [.cacheIntermediates: false]) }
+        ?? CIContext(options: [.cacheIntermediates: false])
+    /// プレビューを描く層と、その画素の大きさ（このキューの上で触る）
+    private weak var display: CAMetalLayer?
+    private var displaySize: CGSize = .zero
+    /// GPU に渡したまま終わっていないプレビューのコマの数の上限（超えたらそのコマのプレビューは描かない）
+    private let inFlight = DispatchSemaphore(value: 3)
     /// 録画中（このキューの上だけで触る）
     private var writer: LUTMovieWriter?
-
-    /// プレビューの長い辺の上限（画面に出すだけなので縮めて軽くする）
-    private static let previewLongSide: CGFloat = 1920
 
     override init() {
         super.init()
@@ -42,13 +44,18 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         lock.unlock()
     }
 
-    func attach(display layer: AVSampleBufferDisplayLayer) {
+    /// プレビューの層を受け取る（メインスレッドから）
+    func attach(display layer: CAMetalLayer) {
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = false
+        layer.colorspace = LUTApply.colorSpace
         queue.async { self.display = layer }
     }
 
-    /// LUT をやめたときなどに、前のコマを消す
-    func clearPreview() {
-        queue.async { self.display?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil) }
+    /// 層の画素の大きさが変わったとき（メインスレッドから）
+    func displayResized(_ size: CGSize) {
+        queue.async { self.displaySize = size }
     }
 
     private func current() -> (LUTCube?, Double) {
@@ -72,47 +79,34 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         if let writer {
             writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context)
         }
-        showPreview(image, at: pts)
+        showPreview(image)
     }
 
-    private func showPreview(_ image: CIImage, at pts: CMTime) {
-        guard let display else { return }
+    /// カメラのプレビューと同じ切り取り（aspect fill）で、層いっぱいに描く
+    private func showPreview(_ image: CIImage) {
+        let size = displaySize
+        guard let layer = display, size.width > 0, size.height > 0, let commandQueue else { return }
+        guard inFlight.wait(timeout: .now()) == .success else { return }
+        guard let drawable = layer.nextDrawable(), let cb = commandQueue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        let sem = inFlight
+        cb.addCompletedHandler { _ in sem.signal() }
         let ext = image.extent
-        let scale = min(1, Self.previewLongSide / max(ext.width, ext.height))
-        let size = CGSize(width: (ext.width * scale).rounded(), height: (ext.height * scale).rounded())
-        if size != previewSize || previewPool == nil {
-            previewSize = size
-            formatDescription = nil
-            let attrs: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(size.width),
-                kCVPixelBufferHeightKey as String: Int(size.height),
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
-            ]
-            var pool: CVPixelBufferPool?
-            CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
-            previewPool = pool
+        let scale = max(size.width / ext.width, size.height / ext.height)
+        let tx = (size.width - ext.width * scale) / 2
+        let ty = (size.height - ext.height * scale) / 2
+        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+        let dest = CIRenderDestination(width: Int(size.width), height: Int(size.height), pixelFormat: layer.pixelFormat,
+                                       commandBuffer: cb, mtlTextureProvider: { drawable.texture })
+        do {
+            _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size), to: dest, at: .zero)
+            cb.present(drawable)
+        } catch {
+            // このコマのプレビューは描けなかった（次のコマで描き直す）
         }
-        guard let pool = previewPool else { return }
-        var out: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        context.render(scaled, to: out, bounds: CGRect(origin: .zero, size: size), colorSpace: LUTApply.colorSpace)
-        if formatDescription == nil {
-            CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: out, formatDescriptionOut: &formatDescription)
-        }
-        guard let fd = formatDescription else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
-        var sb: CMSampleBuffer?
-        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: out, formatDescription: fd,
-                                                       sampleTiming: &timing, sampleBufferOut: &sb) == noErr, let sb else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true) as? [NSMutableDictionary],
-           let first = attachments.first {
-            first[kCMSampleAttachmentKey_DisplayImmediately] = true
-        }
-        let renderer = display.sampleBufferRenderer
-        if renderer.status == .failed { renderer.flush() }
-        renderer.enqueue(sb)
+        cb.commit()
     }
 
     // MARK: - 録画
@@ -142,7 +136,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }
 }
 
-/// AVAssetWriter で LUT を当てたコマを書く（LUTPipeline のキューの上だけで使う）
+/// AVAssetWriter で LUT を当てたコマを書く（LUTPipeline のキューの上だけで使う）。
+/// iOS 27 の書き込みの受け口（inputPixelBufferReceiver・inputReceiver）を使う
 final class LUTMovieWriter {
     private let url: URL
     private let rotation: CGFloat
@@ -151,9 +146,9 @@ final class LUTMovieWriter {
     private let finished: (RecordingResult) -> Void
 
     private var writer: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var audioInput: AVAssetWriterInput?
-    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var video: AVAssetWriterInput.PixelBufferReceiver?
+    private var audio: AVAssetWriterInput.SampleBufferReceiver?
+    private var pool: CVPixelBufferPool?
     private var startTime: CMTime?
     private var lastTime: CMTime?
     private var finishing = false
@@ -193,28 +188,27 @@ final class LUTMovieWriter {
                 ],
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-            v.expectsMediaDataInRealTime = true
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
-            let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [
+            guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
+            video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
+            if let audioSettings {
+                let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+                if w.canAdd(ai) { audio = w.inputReceiver(for: ai) }
+            }
+            let attrs: [String: Any] = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
-            ])
-            guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
-            w.add(v)
-            if let audioSettings {
-                let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-                ai.expectsMediaDataInRealTime = true
-                if w.canAdd(ai) {
-                    w.add(ai)
-                    audioInput = ai
-                }
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+            ]
+            var p: CVPixelBufferPool?
+            guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &p) == kCVReturnSuccess, let p else {
+                return fail("録画の準備ができませんでした")
             }
-            guard w.startWriting() else { return fail("録画を始められませんでした（\(w.error?.localizedDescription ?? "")）") }
+            pool = p
+            try w.start()
             w.startSession(atSourceTime: time)
             writer = w
-            videoInput = v
-            adaptor = a
             startTime = time
             started()
         } catch {
@@ -225,12 +219,8 @@ final class LUTMovieWriter {
     func appendVideo(_ image: CIImage, width: Int, height: Int, at time: CMTime, context: CIContext) {
         guard !finishing, !failed else { return }
         if writer == nil { begin(width: width, height: height, at: time) }
-        guard let w = writer, let v = videoInput, let a = adaptor else { return }
+        guard let w = writer, let video, let pool else { return }
         if w.status == .failed { return fail(stoppedMessage(w.error)) }
-        guard v.isReadyForMoreMediaData, let pool = a.pixelBufferPool else {
-            dropped += 1
-            return
-        }
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else {
             dropped += 1
@@ -238,39 +228,54 @@ final class LUTMovieWriter {
         }
         context.render(image, to: pb, bounds: CGRect(x: 0, y: 0, width: width, height: height),
                        colorSpace: CGColorSpace(name: CGColorSpace.itur_709))
-        if a.append(pb, withPresentationTime: time) {
-            lastTime = time
-        } else if w.status == .failed {
-            fail(stoppedMessage(w.error))
+        do {
+            // 受け口が詰まっているときは false（そのコマは落とす。カメラのコマは待たせられない）
+            if try video.appendImmediately(CVReadOnlyPixelBuffer(unsafeBuffer: pb), with: time) {
+                lastTime = time
+            } else {
+                dropped += 1
+            }
+        } catch {
+            fail(stoppedMessage(w.error ?? error))
         }
     }
 
     func appendAudio(_ sb: CMSampleBuffer) {
-        guard !finishing, !failed, let w = writer, w.status == .writing, let ai = audioInput, ai.isReadyForMoreMediaData,
+        guard !finishing, !failed, let w = writer, w.status == .writing, let audio,
               let s = startTime, CMSampleBufferGetPresentationTimeStamp(sb) >= s else { return }
-        ai.append(sb)
+        do {
+            // 詰まっているときに落とした音は戻せないが、映像の時刻は保たれる
+            _ = try audio.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sb))
+        } catch {
+            fail(stoppedMessage(w.error ?? error))
+        }
     }
 
     func finish() {
         guard !finishing, !failed else { return }
         finishing = true
-        guard let w = writer, w.status == .writing else {
-            // まだ 1 コマも書いていない
+        guard let w = writer, w.status == .writing, let last = lastTime else {
+            writer?.cancelWriting()
             try? FileManager.default.removeItem(at: url)
-            finished(.failure("録画できませんでした（コマを受け取る前に止まりました）"))
+            finished(.failure("録画できませんでした（コマを書く前に止まりました）"))
             return
         }
-        if let l = lastTime { w.endSession(atSourceTime: l) }
-        videoInput?.markAsFinished()
-        audioInput?.markAsFinished()
-        let dropped = dropped
-        w.finishWriting { [url, finished] in
-            if w.status == .completed {
+        close(w, at: last) { [url, finished, dropped] ok, error in
+            if ok {
                 finished(.recorded(url, note: dropped > 0 ? "LUT を当てる処理が追いつかず、\(dropped) コマを落としました。" : nil))
             } else {
                 try? FileManager.default.removeItem(at: url)
-                finished(.failure("録画を保存できませんでした（\(w.error?.localizedDescription ?? "")）"))
+                finished(.failure("録画を保存できませんでした（\(error?.localizedDescription ?? "")）"))
             }
+        }
+    }
+
+    private func close(_ w: AVAssetWriter, at last: CMTime, done: @escaping (Bool, Error?) -> Void) {
+        w.endSession(atSourceTime: last)
+        video?.finish()
+        audio?.finish()
+        w.finishWriting {
+            done(w.status == .completed, w.error)
         }
     }
 
@@ -281,12 +286,10 @@ final class LUTMovieWriter {
     private func fail(_ message: String) {
         guard !failed else { return }
         failed = true
-        // 途中まで書けていれば、そこまでを残す
-        if let w = writer, w.status == .writing, lastTime != nil {
-            videoInput?.markAsFinished()
-            audioInput?.markAsFinished()
-            w.finishWriting { [url, finished] in
-                if w.status == .completed {
+        // 途中まで書けていれば、そこまでを残す（黙って捨てない）
+        if let w = writer, w.status == .writing, let last = lastTime {
+            close(w, at: last) { [url, finished] ok, _ in
+                if ok {
                     finished(.recorded(url, note: message + "そこまでを保存しました。"))
                 } else {
                     try? FileManager.default.removeItem(at: url)
@@ -307,10 +310,11 @@ struct LUTPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> LUTDisplayView {
         let v = LUTDisplayView()
-        v.displayLayer.videoGravity = .resizeAspectFill
         v.isUserInteractionEnabled = false
         v.isAccessibilityElement = false
-        pipeline.attach(display: v.displayLayer)
+        v.isOpaque = false
+        pipeline.attach(display: v.metalLayer)
+        v.onSize = { [pipeline] in pipeline.displayResized($0) }
         return v
     }
 
@@ -318,9 +322,18 @@ struct LUTPreview: UIViewRepresentable {
 }
 
 final class LUTDisplayView: UIView {
-    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-    var displayLayer: AVSampleBufferDisplayLayer {
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    var metalLayer: CAMetalLayer {
         // layerClass で必ずこの型になる
-        layer as! AVSampleBufferDisplayLayer
+        layer as! CAMetalLayer
+    }
+    var onSize: ((CGSize) -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        metalLayer.drawableSize = size
+        onSize?(size)
     }
 }
