@@ -22,12 +22,10 @@ jobs:
       scheme: ShizukaCamera
       xcode: "27"
       runner: xcode-27
-      # 拡張 2 つの Bundle ID を登録し（登録済みなら何もしない。runway の asc bundle-id）、
-      # 署名用の設定ファイルを先に置く（scripts/preload-profiles.py の説明を参照）
+      # 拡張 2 つの Bundle ID を登録し（登録済みなら何もしない）、署名用の設定ファイルを先に置く
+      # （scripts/preload-profiles.py の説明を参照）
       pre_build: >-
         scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate &&
-        asc bundle-id com.seventhwell.ShizukaCamera.Capture "ShizukaCamera Capture" universal &&
-        asc bundle-id com.seventhwell.ShizukaCamera.Controls "ShizukaCamera Controls" universal &&
         "$RUNNER_TEMP/runway/venv/bin/python" scripts/preload-profiles.py
         com.seventhwell.ShizukaCamera com.seventhwell.ShizukaCamera.Capture com.seventhwell.ShizukaCamera.Controls
     secrets: inherit

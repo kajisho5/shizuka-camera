@@ -8,7 +8,7 @@ Xcode 27.2 の自動署名（-allowProvisioningUpdates）で、ロック中の�
 
 runway の apple-testflight の pre_build から呼ぶ。鍵は runway が $RUNNER_TEMP/keys に書いたものを読む（中身は表示しない）。
 """
-import base64, json, os, plistlib, subprocess, sys, time, urllib.parse, urllib.request
+import base64, json, os, plistlib, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 import jwt  # runway の venv にある pyjwt
 
@@ -21,13 +21,24 @@ DIRS = [os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Prof
         os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")]
 
 
-def get(path):
+def call(method, path, body=None):
     now = int(time.time())
     tok = jwt.encode({"iss": ISSUER, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}, KEY,
                      algorithm="ES256", headers={"kid": KEY_ID, "typ": "JWT"})
-    req = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {tok}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read())
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, method=method,
+                                 headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        print(f"{method} {path.split('?')[0]} -> HTTP {e.code}")
+        print(e.read().decode(errors="replace")[:3000])
+        sys.exit(1)
+
+
+def get(path):
+    return call("GET", path)
 
 
 def decode(content):
@@ -43,9 +54,13 @@ for bid in BUNDLE_IDS:
     q = urllib.parse.urlencode({"filter[identifier]": bid, "limit": 200})
     ids = [b for b in get(f"/v1/bundleIds?{q}")["data"] if b["attributes"]["identifier"] == bid]
     if not ids:
-        print(f"{bid}: Bundle ID が未登録（Xcode が登録する）")
-        continue
-    b = ids[0]
+        # 拡張の Bundle ID を登録する（runway の README「新しいアプリを足すとき」の 2 と同じ。名前は英数字と空白だけ）
+        name = "ShizukaCamera " + bid.rsplit(".", 1)[-1]
+        b = call("POST", "/v1/bundleIds", {"data": {"type": "bundleIds", "attributes": {
+            "identifier": bid, "name": name, "platform": "UNIVERSAL"}}})["data"]
+        print(f"{bid}: Bundle ID を登録した")
+    else:
+        b = ids[0]
     caps = get(f"/v1/bundleIds/{b['id']}/bundleIdCapabilities")["data"]
     print(f"{bid}: platform={b['attributes'].get('platform')} capabilities={[c['attributes'].get('capabilityType') for c in caps]}")
     profiles = get(f"/v1/bundleIds/{b['id']}/profiles?limit=200")["data"]
