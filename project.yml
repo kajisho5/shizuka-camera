@@ -18,6 +18,11 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - AppIcon.icon
+      - path: App/AppIcon.icon
+        type: file
+        buildPhase: resources
       - path: Shared
     dependencies:
       - target: ShizukaCameraCapture

@@ -1,0 +1,10 @@
+{
+  "background": "gradient:#E4E2DC,#CFCCC4",
+  "darkBackground": "gradient:#2A2A2C,#141415",
+  "groups": [
+    { "name": "Glass", "props": { "translucency": { "enabled": false, "value": 0.5 } },
+      "layers": [{ "file": "glass.png", "name": "Glass", "props": { "glass": false } }] },
+    { "name": "Body", "props": { "translucency": { "enabled": false, "value": 0.5 } },
+      "layers": [{ "file": "ring.png", "name": "Ring", "props": { "glass": false } }] }
+  ]
+}
