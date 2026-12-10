@@ -33,4 +33,8 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var videoHDR: Bool
     var safeZone: String
     var docAuto: Bool
+    // 後から足した項目。前のアプリが渡した設定にも無いので省略できる形にする
+    var aspect: String?
+    var raw: Bool?
+    var burst: Bool?
 }

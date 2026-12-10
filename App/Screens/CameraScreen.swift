@@ -40,7 +40,14 @@ struct CameraScreen: View {
                         .frame(height: Self.topBarHeight)
                     Spacer(minLength: 0)
                     VStack(spacing: 0) {
-                        if !model.cam.recording {
+                        if let n = model.burstCount {
+                            Text("連写 \(n)")
+                                .font(.headline.monospacedDigit())
+                                .foregroundStyle(Theme.ink)
+                                .frame(minHeight: 44)
+                                .padding(.vertical, 8)
+                                .accessibilityLabel("連写中、\(n) 枚")
+                        } else if !model.cam.recording {
                             modeRow
                                 .padding(.vertical, 8)
                         }
@@ -85,6 +92,8 @@ struct CameraScreen: View {
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
+        .onChange(of: settings.raw) { _, _ in model.applyConfig() }
+        .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
@@ -151,6 +160,7 @@ struct CameraScreen: View {
                 }
                 if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
                     formatChip
+                    if showsAspect { aspectChip }
                 }
                 Spacer()
                 topButtons
@@ -169,6 +179,37 @@ struct CameraScreen: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
+    private var showsAspect: Bool { settings.mode == .photo && !model.cam.raw }
+
+    /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9
+    private var aspectChip: some View {
+        Button {
+            settings.aspect = settings.aspect.next
+        } label: {
+            Text(settings.aspect.rawValue)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(Capsule().fill(Theme.surf))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("縦横比")
+        .accessibilityValue(settings.aspect.rawValue)
+        .accessibilityAdjustableAction { dir in
+            let all = AspectRatio.allCases
+            guard let i = all.firstIndex(of: settings.aspect) else { return }
+            switch dir {
+            case .increment: settings.aspect = all[(i + 1) % all.count]
+            case .decrement: settings.aspect = all[(i + all.count - 1) % all.count]
+            @unknown default: break
+            }
+        }
     }
 
     /// 記録形式のボタン（S-03 を開く）。録画中は出さない（変えられないため）
@@ -285,6 +326,9 @@ struct CameraScreen: View {
             ZStack {
                 if isVideo, let z = settings.safeZone.insets {
                     SafeZoneOverlay(insets: z, name: settings.safeZone.name)
+                }
+                if showsAspect && settings.aspect != .r4x3 {
+                    AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
                 if settings.grid && !isDocument { GridLines().allowsHitTesting(false) }
                 if isDocument, let q = model.doc.quad {
@@ -433,7 +477,9 @@ struct CameraScreen: View {
                     model.recordPressed()
                 }
             } else {
-                ShutterButton(enabled: model.shutterEnabled, counting: model.countdown != nil) {
+                ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
+                              burst: settings.burst && settings.timer == 0,
+                              burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() }) {
                     model.shutterPressed()
                 }
             }
@@ -844,27 +890,103 @@ private struct ShutterButton: View {
     let counting: Bool
     /// 書類の自動撮影のあいだ、外側に点線の輪を出す（S-04）
     var auto = false
+    /// 押し続けると連写する（F13）。押してすぐ離せば 1 枚
+    var burst = false
+    var burstBegin: () -> Void = {}
+    var burstEnd: () -> Void = {}
     let action: () -> Void
 
+    @State private var pressTask: Task<Void, Never>?
+    @State private var bursting = false
+    @State private var pressed = false
+    /// この時間より長く押したら連写を始める（秒）
+    private static let holdDelay = 0.35
+
     var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 78, height: 78)
-                Circle().fill(Theme.ink).frame(width: 64, height: 64)
-                if auto {
-                    Circle().strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [4, 4])).frame(width: 92, height: 92)
-                }
-                if counting {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.black).frame(width: 22, height: 22)
-                }
+        let face = ZStack {
+            Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 78, height: 78)
+            Circle().fill(Theme.ink).frame(width: bursting ? 56 : 64, height: bursting ? 56 : 64)
+            if auto {
+                Circle().strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [4, 4])).frame(width: 92, height: 92)
             }
-            .opacity(enabled || counting ? 1 : 0.4)
-            .frame(width: 84, height: 84)
-            .contentShape(Circle())
+            if counting {
+                RoundedRectangle(cornerRadius: 4).fill(Color.black).frame(width: 22, height: 22)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled && !counting)
-        .accessibilityLabel(counting ? "タイマーを止める" : "シャッター")
-        .accessibilityHint(auto ? "自動でも撮りますが、押してもすぐに撮れます" : "")
+        .opacity(enabled || counting ? 1 : 0.4)
+        .frame(width: 84, height: 84)
+        .contentShape(Circle())
+
+        if burst {
+            // 連写：押した瞬間ではなく、離したとき（短く押した）か、押し続けたときに撮る
+            face
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !pressed, enabled else { return }
+                            pressed = true
+                            pressTask = Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(Self.holdDelay))
+                                guard !Task.isCancelled, pressed else { return }
+                                bursting = true
+                                burstBegin()
+                            }
+                        }
+                        .onEnded { _ in
+                            pressTask?.cancel()
+                            pressTask = nil
+                            if bursting {
+                                bursting = false
+                                burstEnd()
+                            } else if pressed {
+                                action()
+                            }
+                            pressed = false
+                        }
+                )
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("シャッター")
+                .accessibilityHint("押し続けると連写します")
+                .accessibilityAction { action() }
+                .accessibilityAction(named: "10 枚連写") {
+                    burstBegin()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        burstEnd()
+                    }
+                }
+        } else {
+            Button(action: action) { face }
+                .buttonStyle(.plain)
+                .disabled(!enabled && !counting)
+                .accessibilityLabel(counting ? "タイマーを止める" : "シャッター")
+                .accessibilityHint(auto ? "自動でも撮りますが、押してもすぐに撮れます" : "")
+        }
+    }
+}
+
+/// 縦横比（F14）：4:3 のプレビューの上で、切り抜く枠の外を暗くする。縦持ちの形で描く
+private struct AspectMask: View {
+    let aspect: AspectRatio
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let r = aspect.shortOverLong
+            // 縦持ちの短い辺÷長い辺 = 幅÷高さ
+            let frame: CGSize = (w / h) <= r ? CGSize(width: w, height: w / r) : CGSize(width: h * r, height: h)
+            let rect = CGRect(x: (w - frame.width) / 2, y: (h - frame.height) / 2, width: frame.width, height: frame.height)
+            Path { p in
+                p.addRect(CGRect(origin: .zero, size: geo.size))
+                p.addRect(rect)
+            }
+            .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+            Rectangle()
+                .strokeBorder(Color.white.opacity(0.7), lineWidth: 1)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+        }
+        .accessibilityHidden(true)
     }
 }

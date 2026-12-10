@@ -71,6 +71,35 @@ struct CaptureConfig: Equatable {
     var front: Bool
     var photoResolution: PhotoResolution
     var video: VideoSpec
+    /// Apple ProRAW（DNG）で撮る（F13）。機種が対応しないときは HEIF のまま
+    var raw = false
+}
+
+/// 写真の縦横比（F14）。名前は「長い辺:短い辺」ではなく一般の呼び方。縦持ちでは縦長、横持ちでは横長になる。
+/// センサーは 4:3 なので、4:3 以外は撮ったあとで中央を切り抜いて保存する（切り抜いた画素だけを残す。利用者の決定）
+enum AspectRatio: String, CaseIterable, Identifiable {
+    case r4x3 = "4:3"
+    case r4x5 = "4:5"
+    case r1x1 = "1:1"
+    case r16x9 = "16:9"
+
+    var id: String { rawValue }
+
+    /// 短い辺 ÷ 長い辺
+    var shortOverLong: Double {
+        switch self {
+        case .r4x3: return 3.0 / 4.0
+        case .r4x5: return 4.0 / 5.0
+        case .r1x1: return 1
+        case .r16x9: return 9.0 / 16.0
+        }
+    }
+
+    /// 次の比（ボタンを押すたびに 4:3 → 4:5 → 1:1 → 16:9 → 4:3）
+    var next: AspectRatio {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
 }
 
 /// 縦の動画を SNS に載せたとき、アプリの文字やボタンに隠れやすい場所の目安（F18）。

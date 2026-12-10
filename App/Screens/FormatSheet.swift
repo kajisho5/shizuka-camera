@@ -2,7 +2,7 @@ import SwiftUI
 
 /// S-03 記録形式（シート）。選んだ瞬間に効くので「完了」は置かない（design-spec §2）。
 /// 機種が対応しない形式は行ごと出さない（F13：押せないのではなく出ない）。
-/// Phase 2 は HEIF 24MP／48MP とビデオの解像度・フレームレート・色。ProRAW・縦横比・連写・ProRes・マイクは後のフェーズで足す。
+/// 写真は解像度・形式（HEIF／ProRAW）・縦横比・撮り方（1 枚／連写）。ビデオは解像度・フレームレート・色。
 struct FormatSheet: View {
     @Bindable var model: CameraModel
     @Bindable var settings: AppSettings
@@ -56,7 +56,63 @@ struct FormatSheet: View {
                 Text(photoNote)
                     .foregroundStyle(Theme.secondaryText)
             }
+            if cam.rawAvailable || settings.raw {
+                Section {
+                    Picker("形式", selection: $settings.raw) {
+                        Text("HEIF").tag(false)
+                        Text("ProRAW").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("形式")
+                } footer: {
+                    Text(settings.raw
+                         ? "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。"
+                         : "ProRAW にすると、色を後で整えられる DNG で保存します。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            if !settings.raw {
+                Section {
+                    Picker("縦横比", selection: $settings.aspect) {
+                        ForEach(AspectRatio.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("縦横比")
+                } footer: {
+                    Text(aspectNote)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            Section {
+                Picker("撮り方", selection: $settings.burst) {
+                    Text("1 枚").tag(false)
+                    Text("連写").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            } header: {
+                Text("撮り方")
+            } footer: {
+                Text(settings.burst ? "シャッターを押し続けているあいだ連写します。短く押すと 1 枚です。タイマーを使うときは 1 枚です。"
+                                    : "連写にすると、シャッターを押し続けているあいだ続けて撮ります。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
         }
+    }
+
+    private var aspectNote: String {
+        if settings.aspect == .r4x3 {
+            return "4:3 以外は、撮った写真の中央を切り抜いて保存します（切り抜いた部分は残りません）。"
+        }
+        var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
+        if settings.photoResolution == .mp24 {
+            lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var photoNote: String {

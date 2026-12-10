@@ -32,6 +32,10 @@ struct CameraState: Equatable {
     var ultraWideIn48 = false
     /// 24MP で使える望遠の倍率（無ければ nil）。記録形式のシートの説明に使う
     var telephotoZoom: Double?
+    /// いまの構成で Apple ProRAW を使えるか（F13）
+    var rawAvailable = false
+    /// ProRAW（DNG）で撮っているか
+    var raw = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -50,8 +54,9 @@ struct CameraState: Equatable {
         case .document:
             return ""
         case .photo:
-            if let photoResolution { return photoResolution.label }
             let mp = (Double(photoWidth) * Double(photoHeight) / 1_000_000).rounded()
+            if raw { return photoWidth > 0 ? "RAW \(Int(mp))MP" : "RAW" }
+            if let photoResolution { return photoResolution.label }
             return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
         }
     }
@@ -61,6 +66,8 @@ struct CameraState: Equatable {
 struct CapturedPhoto {
     let data: Data
     let isProxy: Bool
+    /// Apple ProRAW の DNG（切り抜かない・色を変えない）
+    var isRAW = false
 }
 
 /// 撮影の結果
@@ -248,6 +255,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             } else {
                 // 選んだ解像度が使えない機種では、使えるほうにする（どちらも無ければ機種の標準）
                 photoRes = photoOptions.contains(c.photoResolution) ? c.photoResolution : photoOptions.last
+                // ProRAW は 48MP か機種の標準（12MP）。24MP（後から仕上げる方式）とは組み合わせられない
+                if c.raw && photoRes == .mp24 { photoRes = nil }
                 if photoRes == .mp48 {
                     let useUltra = zoom < 0.95 && ultraWide48Available()
                     target = useUltra ? ultraBack() : mainBack()
@@ -376,6 +385,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if let photoDims, device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
             photoOutput.maxPhotoDimensions = photoDims
         }
+        // Apple ProRAW（F13）。対応はフォーマットで変わるので、フォーマットを決めたあとで確かめる
+        let rawSupported = c.mode == .photo && photoOutput.isAppleProRAWSupported
+        if photoOutput.isAppleProRAWEnabled != (c.raw && rawSupported) {
+            photoOutput.isAppleProRAWEnabled = c.raw && rawSupported
+        }
+        state.rawAvailable = rawSupported
+        state.raw = photoOutput.isAppleProRAWEnabled
         // 24MP は後から仕上げる方式にしないと 24MP で返らない（docs/03 §2.2.2 の注）。
         // その方式が使えない構成なら 24MP を選べなくして組み直す（12MP を 24MP と偽らない）
         if photoRes == .mp24 {
@@ -807,7 +823,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 conn.videoRotationAngle = angle
             }
             let settings: AVCapturePhotoSettings
-            if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+            let rawType = self.photoOutput.isAppleProRAWEnabled
+                ? self.photoOutput.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+                : nil
+            if let rawType {
+                // Apple ProRAW（DNG）だけを撮る（Phase 0 の T6 で無音を確かめた形）
+                settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
+            } else if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
                 settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
             } else {
                 settings = AVCapturePhotoSettings()
@@ -856,7 +878,7 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         if let error {
             errorText = error.localizedDescription
         } else if let d = photo.fileDataRepresentation() {
-            self.photo = CapturedPhoto(data: d, isProxy: false)
+            self.photo = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto)
         } else {
             errorText = "画像のデータを取り出せませんでした"
         }

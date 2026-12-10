@@ -21,6 +21,9 @@ final class AppSettings {
         static let videoHDR = "camera.videoHDR"
         static let safeZone = "settings.safeZone"
         static let docAuto = "camera.docAuto"
+        static let aspect = "camera.aspect"
+        static let raw = "camera.raw"
+        static let burst = "camera.burst"
     }
 
     private let defaults: UserDefaults
@@ -47,6 +50,12 @@ final class AppSettings {
     var safeZone: SafeZone { didSet { defaults.set(safeZone.rawValue, forKey: Key.safeZone) } }
     /// 書類を自動で撮るか（F7）。既定はオン
     var docAuto: Bool { didSet { defaults.set(docAuto, forKey: Key.docAuto) } }
+    /// 写真の縦横比（F14）。既定は 4:3
+    var aspect: AspectRatio { didSet { defaults.set(aspect.rawValue, forKey: Key.aspect) } }
+    /// Apple ProRAW で撮る（F13）。既定はオフ
+    var raw: Bool { didSet { defaults.set(raw, forKey: Key.raw) } }
+    /// シャッターを押し続けると連写する（F13）。既定はオフ（押し続けても 1 枚）
+    var burst: Bool { didSet { defaults.set(burst, forKey: Key.burst) } }
     /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
     var video: VideoSpec {
         didSet {
@@ -64,6 +73,7 @@ final class AppSettings {
             Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
             Key.safeZone: SafeZone.off.rawValue, Key.docAuto: true,
+            Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -78,6 +88,9 @@ final class AppSettings {
         mode = CaptureMode(rawValue: defaults.string(forKey: Key.mode) ?? "") ?? .photo
         photoResolution = PhotoResolution(rawValue: defaults.integer(forKey: Key.photoResolution)) ?? .mp48
         docAuto = defaults.bool(forKey: Key.docAuto)
+        aspect = AspectRatio(rawValue: defaults.string(forKey: Key.aspect) ?? "") ?? .r4x3
+        raw = defaults.bool(forKey: Key.raw)
+        burst = defaults.bool(forKey: Key.burst)
         safeZone = SafeZone(rawValue: defaults.string(forKey: Key.safeZone) ?? "") ?? .off
         let fps = defaults.integer(forKey: Key.videoFps)
         video = VideoSpec(
@@ -92,7 +105,8 @@ final class AppSettings {
         CaptureContext(mode: mode.rawValue, front: front, zoom: zoom, timer: timer, grid: grid, level: level,
                        haptic: haptic, dim: dim, photoResolution: photoResolution.rawValue,
                        videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
-                       safeZone: safeZone.rawValue, docAuto: docAuto)
+                       safeZone: safeZone.rawValue, docAuto: docAuto,
+                       aspect: aspect.rawValue, raw: raw, burst: burst)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -117,6 +131,9 @@ final class AppSettings {
                           hdr: c.videoHDR)
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off
         docAuto = c.docAuto
+        aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3
+        raw = c.raw ?? false
+        burst = c.burst ?? false
         torch = false
         onboarded = true
     }

@@ -71,7 +71,10 @@ final class CameraModel {
 
     /// 画面の設定から作る、カメラに頼む構成
     var config: CaptureConfig {
-        CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: settings.photoResolution, video: settings.video)
+        // 4:3 以外の縦横比では 24MP（後から仕上げる方式）を切り抜けないので 48MP で撮る（F14。仮の画像は写真アプリが仕上げるため）
+        let res: PhotoResolution = (settings.aspect != .r4x3 && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
+        return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: settings.video,
+                             raw: settings.raw && settings.mode == .photo)
     }
 
     init(settings: AppSettings, host: HostActions, lockedStore: LockedStore? = nil) {
@@ -203,6 +206,38 @@ final class CameraModel {
         countdown = nil
     }
 
+    // MARK: - 連写（F13）
+
+    /// 連写で撮った枚数（連写中だけ）
+    private(set) var burstCount: Int?
+    private var burstTask: Task<Void, Never>?
+    /// 連写の間隔の下限（秒）。仕上げ中の枚数が上限に届いたら空くまで待つ（1 枚ずつ順に撮る。Phase 0 の T7c）
+    static let burstInterval = 0.12
+
+    /// シャッターを押し続けたとき（連写がオンのとき）
+    func burstBegin() {
+        guard settings.mode == .photo, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        burstCount = 0
+        burstTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.shutterEnabled {
+                    self.takePhoto()
+                    self.burstCount = (self.burstCount ?? 0) + 1
+                }
+                try? await Task.sleep(for: .seconds(Self.burstInterval))
+            }
+        }
+    }
+
+    /// 指を離したとき
+    func burstEnd() {
+        burstTask?.cancel()
+        burstTask = nil
+        if let n = burstCount, n > 0 { show(notice: "\(n) 枚撮りました") }
+        burstCount = nil
+    }
+
     private func takePhoto() {
         inFlight += 1
         engine.capturePhoto(willCapture: { [weak self] in
@@ -316,7 +351,18 @@ final class CameraModel {
         if settings.dim { flashCount += 1 }
     }
 
-    private func finish(_ photo: CapturedPhoto) async {
+    private func finish(_ original: CapturedPhoto) async {
+        var photo = original
+        // 縦横比（F14）：4:3 以外は中央を切り抜く。ProRAW と仮の画像（24MP）は切り抜かない
+        let aspect = settings.aspect
+        if aspect != .r4x3 && !photo.isRAW && !photo.isProxy {
+            let src = photo.data
+            if let cropped = await Task.detached(priority: .userInitiated, operation: { PhotoCrop.crop(src, to: aspect) }).value {
+                photo = CapturedPhoto(data: cropped, isProxy: false)
+            } else {
+                show(notice: "\(aspect.rawValue) に切り抜けなかったので、4:3 のまま保存します")
+            }
+        }
         // サムネイルは保存を待たずに出す（体感で待たせない。F1）
         let data = photo.data
         let thumb = await Task.detached(priority: .userInitiated) { Self.makeThumbnail(data) }.value
