@@ -1,0 +1,9 @@
+// しずかカメラのサポートとプライバシーポリシー（静的なページだけ）。
+// 公開は tower の deploy-workers（.github/workflows/site.yml）。DNS は tower の projects/shizuka-camera.toml で用意する。
+{
+  "name": "shizuka-camera-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "html_handling": "auto-trailing-slash", "not_found_handling": "404-page" },
+  "workers_dev": false,
+  "routes": [{ "pattern": "shizuka-camera.seventh-well.com/*", "zone_name": "seventh-well.com" }]
+}
