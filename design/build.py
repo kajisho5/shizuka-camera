@@ -88,6 +88,11 @@ def ic_torch(cx, cy, c=INK, on=False):  # flashlight.off.fill / flashlight.on.fi
             + (f'<circle cx="{cx}" cy="{cy+3}" r="1.5" fill="#000"/>' if on else f'<circle cx="{cx}" cy="{cy+3}" r="1.5" fill="{c}"/>'))
 
 
+def ic_pip(cx, cy, c=INK):  # pip（前後同時の切り替え。外の枠＝後ろ、内の塗り＝前）
+    return (f'<rect x="{cx-10}" y="{cy-8}" width="20" height="16" rx="3" fill="none" stroke="{c}" stroke-width="1.8"/>'
+            f'<rect x="{cx-7}" y="{cy-5}" width="8" height="7" rx="1.5" fill="{c}"/>')
+
+
 def ic_chev_left(x, y, c):  # chevron.left
     return f'<path d="M{x+7} {y-8} l-8 8 l8 8" fill="none" stroke="{c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
 
@@ -367,6 +372,9 @@ def top_row(fmt, right=("timer", "torch", "gear"), torch_on=False, timer_on=Fals
             b += round_btn(x, 79, ic_torch(x, 79, "#000" if torch_on else INK, on=torch_on), fill=INK if torch_on else SURF)
         elif kind == "gear":
             b += round_btn(x, 79, ic_gear(x, 79))
+        elif kind in ("pip", "pip_on"):
+            on = kind == "pip_on"
+            b += round_btn(x, 79, ic_pip(x, 79, "#000" if on else INK), fill=INK if on else SURF)
     return b
 
 
@@ -503,20 +511,40 @@ def camera_noperm():
 VY = 106  # ビデオのプレビュー（16:9 = 440×782、y 106〜888。下の操作はプレビューの上に重ねる）
 
 
+def front_inset(x, y, w=128, h=170):
+    """前面カメラの小窓（F16）。人の形は顔の描き込みのない抽象的な形（実在の人物ではない）。"""
+    return (f'<defs><clipPath id="pipc"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16"/></clipPath></defs>'
+            f'<g clip-path="url(#pipc)"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#3A3029"/>'
+            f'<circle cx="{x+w*0.5}" cy="{y+h*0.42}" r="{w*0.2}" fill="#8C7B6E"/>'
+            f'<ellipse cx="{x+w*0.5}" cy="{y+h*1.02}" rx="{w*0.42}" ry="{h*0.34}" fill="#6E6057"/></g>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="none" stroke="{INK}" stroke-width="2"/>')
+
+
+def ic_swap(cx, cy, c=INK):  # rectangle.2.swap の近似（2 つの枠と入れ替えの矢印）
+    return (f'<rect x="{cx-11}" y="{cy-9}" width="12" height="10" rx="2" fill="none" stroke="{c}" stroke-width="1.8"/>'
+            f'<rect x="{cx-1}" y="{cy-1}" width="12" height="10" rx="2" fill="{c}"/>')
+
+
 def camera_video(state=""):
     """S-02。state: '' / hud / rec / rec-hud / warn / slow / spatial"""
-    rec = state.startswith("rec") or state == "warn"
+    dual = state.startswith("dual")
+    rec = state.startswith("rec") or state == "warn" or state == "dual-rec"
     hud = state.endswith("hud") or state == "hud"
     b = scene(0, VY, 440, 782, "v")
     b += ic_level(220, 497)
-    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30", "luton": "4K 60 SDR"}.get(state, "4K 60 HDR")
+    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30", "luton": "4K 60 SDR", "dual": "同時 1080p 30"}.get(state, "4K 60 HDR")
     if rec:
         b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
         b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
         b += T(220, 85, "00:12:48", 17, INK, 600, "middle", bg=REC, font=NUM)
         b += round_btn(404, 79, ic_torch(404, 79))
+    elif state in ("slow", "spatial"):
+        b += top_row(fmt, right=("torch", "gear"))   # スロー・空間ビデオでは同時撮影は使えない（F16）
     else:
-        b += top_row(fmt, right=("torch", "gear"))
+        b += top_row(fmt, right=("pip_on" if dual else "pip", "torch", "gear"))
+    if dual:
+        # 小窓は左上が既定。押すと置き場所のメニュー（4 隅）。録画中も動かせ、動かした位置がそのまま記録される
+        b += front_inset(24, VY + 52 if not rec else VY + 20)
     if hud:
         b += hud_top(VY if not state == "warn" else 160, [("ISO", "200"), ("SS", "1/120"), ("WB", "4200K"), ("記録", "HEVC")])
     if state == "warn":
@@ -529,6 +557,8 @@ def camera_video(state=""):
         b += lut_tint(0, VY, 440, 782, "しずか")
     vl = "しずか" if state == "luton" else None
     vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
+    if dual:
+        vz = ["0.5", "1", "2"]   # 後ろのカメラだけ倍率を変える。選べる倍率は実機で確かめてから決める（F16）
     if not rec:   # 録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
         b += lut_chip(zy, vl)
     b += zoom_pill(zoom_cx(vz, vl) if not rec else 220, zy, vz, "1")
@@ -536,11 +566,14 @@ def camera_video(state=""):
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
         b += mode_row(768, {"slow": "スロー", "spatial": "空間ビデオ"}.get(state, "ビデオ"), bg=PILL)
-        b += thumb(40, 836 - 24, uid="v") + shutter(220, 836, "video") + round_btn(376, 836, ic_flip(376, 836), r=24)
+        # 同時撮影のあいだ、右のボタンはカメラの切り替えではなく「前後の入れ替え」（大きい画面と小窓を入れ替える）
+        b += thumb(40, 836 - 24, uid="v") + shutter(220, 836, "video") + round_btn(376, 836, ic_swap(376, 836) if dual else ic_flip(376, 836), r=24)
     else:
         # 録画中：左は静止画のボタン（録画中の静止画、10MP）、中央は停止、右は無し（録画中はカメラを切り替えない）
         b += f'<circle cx="64" cy="836" r="26" fill="{SURF}"/><circle cx="64" cy="836" r="16" fill="none" stroke="{INK}" stroke-width="2.5"/>'
         b += shutter(220, 836, "stop")
+        if dual:   # 録画中も前後を入れ替えられる（入れ替えた結果がそのまま記録される）
+            b += round_btn(376, 836, ic_swap(376, 836), r=24)
     return b
 
 
@@ -1076,7 +1109,7 @@ if __name__ == "__main__":
         f.unlink()
     for st in ["", "r45", "r11", "r169", "lut", "luton", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
         cam("S-01" + (f"-{st}" if st else ""), camera_photo(st))
-    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial", "luton"]:
+    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial", "luton", "dual", "dual-rec"]:
         cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
     cam("S-03-photo", format_sheet("photo"))
     cam("S-03-video", format_sheet("video"))
