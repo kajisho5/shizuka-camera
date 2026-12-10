@@ -288,11 +288,16 @@ def quad_overlay(q, label=None):
 PY, PH = 112, 587          # 4:3 のプレビュー（y 112〜699）
 
 
-def top_row(fmt, right=("timer", "torch", "gear"), torch_on=False, timer_on=False, over_preview=False):
-    """上の 1 行：左に無音の印（ボタンではない状態の表示）、中央に記録形式（押すと S-03）、右に小さなボタン。"""
+def top_row(fmt, right=("timer", "torch", "gear"), torch_on=False, timer_on=False, over_preview=False, ratio=None):
+    """上の 1 行：左に無音の印（ボタンではない状態の表示）、記録形式（押すと S-03）と縦横比（押すたびに次の比へ）、
+    右に小さなボタン。"""
     bg = "#2B2420" if over_preview else GROUND
     b = ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600, bg=bg)
-    b += chip(220, 79, fmt)
+    fw = len(fmt) * 8.6 + 30
+    b += chip(102 + fw / 2, 79, fmt, w=fw)
+    if ratio:
+        rw = len(ratio) * 8.6 + 30
+        b += chip(102 + fw + 8 + rw / 2, 79, ratio, w=rw)
     xs = {3: (316, 360, 404), 2: (360, 404), 1: (404,)}[len(right)]
     for kind, x in zip(right, xs):
         if kind == "timer":
@@ -334,12 +339,22 @@ def camera_photo(state=""):
         fmt, zooms, zsel = "HEIF・深度", ["1", "2"], "1"
     if state == "hud24":
         fmt, zooms = "HEIF 24MP", ["0.5", "1", "2", "4"]
+    ratio = {"r45": "4:5", "r11": "1:1", "r169": "16:9"}.get(state, "4:3")
     b += scene(0, PY, 440, PH, "p")
+    # 縦横比の切り抜き枠（縦持ち）。枠の外は暗くして、写らない範囲だと分かるようにする
+    cx0, cy0, cw, ch = {"4:3": (0, PY, 440, PH), "4:5": (0, PY + 18.5, 440, 550), "1:1": (0, PY + 73.5, 440, 440),
+                        "16:9": (54.9, PY, 330.2, PH)}[ratio]
+    if ratio != "4:3":
+        for mx, my, mw, mh in ((0, PY, 440, cy0 - PY), (0, cy0 + ch, 440, PY + PH - cy0 - ch),
+                               (0, PY, cx0, PH), (cx0 + cw, PY, 440 - cx0 - cw, PH)):
+            if mw > 0.5 and mh > 0.5:
+                b += f'<rect x="{mx:.1f}" y="{my:.1f}" width="{mw:.1f}" height="{mh:.1f}" fill="#000" fill-opacity="0.7"/>'
+        b += f'<rect x="{cx0:.1f}" y="{cy0:.1f}" width="{cw:.1f}" height="{ch:.1f}" fill="none" stroke="{INK}" stroke-opacity="0.6" stroke-width="1"/>'
     if state not in ("portrait", "qr", "lock"):
-        b += grid(0, PY, 440, PH)
+        b += grid(cx0, cy0, cw, ch)
     if state != "qr":
         b += ic_level(220, 405)
-    b += top_row(fmt, timer_on=(state == "timer"))
+    b += top_row(fmt, timer_on=(state == "timer"), ratio=ratio)
     hud = state in ("hud", "hud24")
     if hud:
         b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")])
@@ -495,7 +510,7 @@ def seg(y, items, sel, x=16, w=408, bg=SHEET_ROW):
 def format_sheet(kind):
     b = camera_photo() if kind == "photo" else camera_video()
     if kind == "photo":
-        top = 430
+        top = 300
         b += sheet_frame(top, "写真の記録形式")
         b += option_rows(top + 84, [
             ("HEIF 24MP", "5712 × 4284", False),
@@ -505,8 +520,12 @@ def format_sheet(kind):
         ])
         b += T(32, top + 360, "48MP のあいだ、倍率は 0.5・1・2 倍になります。", 13, DIM, 400, bg=SHEET)
         b += T(32, top + 380, "望遠（4 倍）を使うときは 24MP で記録します。", 13, DIM, 400, bg=SHEET)
-        b += T(32, top + 420, "シャッター", 13, DIM, 600, bg=SHEET)
-        b += seg(top + 432, ["1 枚", "連写"], "1 枚")
+        b += T(32, top + 420, "縦横比（縦持ちの形）", 13, DIM, 600, bg=SHEET)
+        b += seg(top + 432, ["4:3", "4:5", "1:1", "16:9"], "4:3")
+        b += T(32, top + 492, "4:5 は 6048 × 7560（約 46MP）で記録します。", 13, DIM, 400, bg=SHEET, font=NUM)
+        b += T(32, top + 512, "ProRAW は 4:3 だけです。", 13, DIM, 400, bg=SHEET)
+        b += T(32, top + 550, "シャッター", 13, DIM, 600, bg=SHEET)
+        b += seg(top + 562, ["1 枚", "連写"], "1 枚")
     else:
         top = 330
         b += sheet_frame(top, "ビデオの記録形式")
@@ -791,7 +810,7 @@ def duo_outer():
     # プレビュー 4:3（縦）380×507、左寄せ。右の列（後端）に操作。右上の角はカメラ（近似）。
     b = scene(0, 60, 380, 507, "do") + grid(0, 60, 380, 507) + ic_level(190, 314)
     b += ic_silent(16, 22) + T(44, 37, "無音", 15, INK, 600)
-    b += chip(190, 31, "HEIF 48MP")
+    b += chip(160, 31, "HEIF 48MP") + chip(250, 31, "4:3", w=56)
     b += zoom_pill(190, 530, ["0.5", "1", "2"], "1")
     b += T(190, 610, "書類　ポートレート", 15, DIM, 500, "end", bg=GROUND)
     b += T(222, 610, "写真", 15, INK, 700, "middle") + f'<circle cx="222" cy="622" r="2.5" fill="{INK}"/>'
@@ -813,14 +832,14 @@ def duo_inner(folded=False):
         b = scene(10, 22, 832, 624, "di") + grid(10, 22, 832, 624) + ic_level(426, 334, 90)
         b += f'<rect x="22" y="31" width="96" height="34" rx="17" fill="{PILL}"/>'
         b += ic_silent(34, 39) + T(62, 54, "無音", 15, INK, 600, bg=PILL)
-        b += chip(426, 48, "HEIF 48MP")
+        b += chip(396, 48, "HEIF 48MP") + chip(486, 48, "4:3", w=56)
         b += zoom_pill(426, 600, ["0.5", "1", "2"], "1")
         b += side_column(898, 60, 640)
         return doc(w, h, GROUND, b, "iPhone Duo 内側 横 S-01", home=False)
     # 半分折った：中央（x 475.5 ±13）に何も置かない。左はプレビュー、右は操作。
     b = scene(14, 162, 448, 336, "dif") + grid(14, 162, 448, 336) + ic_level(238, 330)
     b += ic_silent(24, 117) + T(52, 132, "無音", 15, INK, 600)
-    b += chip(400, 126, "HEIF 48MP")
+    b += chip(300, 126, "HEIF 48MP") + chip(394, 126, "4:3", w=56)
     b += zoom_pill(238, 560, ["0.5", "1", "2"], "1")
     b += f'<line x1="475.5" y1="0" x2="475.5" y2="{h}" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
     rx = 489
@@ -837,7 +856,7 @@ def ipad_landscape():
     b = scene(0, 0, w, h, "ip") + grid(0, 0, w, h) + ic_level(688, 516, 120)
     b += f'<rect x="1250" y="24" width="112" height="{h-48}" rx="56" fill="{PILL}"/>'
     b += f'<rect x="20" y="29" width="96" height="34" rx="17" fill="{PILL}"/>'
-    b += ic_silent(32, 37) + T(60, 52, "無音", 15, INK, 600, bg=PILL) + chip(618, 46, "HEIF 48MP", fill=PILL)
+    b += ic_silent(32, 37) + T(60, 52, "無音", 15, INK, 600, bg=PILL) + chip(588, 46, "HEIF 48MP", fill=PILL) + chip(678, 46, "4:3", fill=PILL, w=56)
     b += zoom_pill(618, 980, ["0.5", "1", "2"], "1")
     cx = 1306
     b += round_btn(cx, 60, ic_gear(cx, 60)) + round_btn(cx, 110, ic_torch(cx, 110)) + round_btn(cx, 160, ic_timer(cx, 159))
@@ -854,7 +873,7 @@ def ipad_narrow():
     w, h = 600, 1032
     b = scene(0, 110, 600, 800, "ipn") + grid(0, 110, 600, 800) + ic_level(300, 510)
     b += ic_silent(22, 56) + T(50, 71, "無音", 15, INK, 600)
-    b += chip(300, 65, "HEIF 48MP")
+    b += chip(260, 65, "HEIF 48MP") + chip(350, 65, "4:3", w=56)
     b += round_btn(560, 65, ic_gear(560, 65)) + round_btn(514, 65, ic_torch(514, 65)) + round_btn(468, 65, ic_timer(468, 64))
     b += zoom_pill(300, 870, ["0.5", "1", "2"], "1")
     b += mode_row(940, "写真", cx=300, width=600)
@@ -886,7 +905,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.svg"):
         f.unlink()
-    for st in ["", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
+    for st in ["", "r45", "r11", "r169", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
         cam("S-01" + (f"-{st}" if st else ""), camera_photo(st))
     for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial"]:
         cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
