@@ -33,7 +33,7 @@ def call(method, path, body=None, retry_ok=False):
     req = urllib.request.Request(API + path, data=data, method=method,
                                  headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=150) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         if retry_ok and e.code >= 500:
@@ -68,7 +68,7 @@ for d in DIRS:
     os.makedirs(d, exist_ok=True)
 
 for bid in BUNDLE_IDS:
-    q = urllib.parse.urlencode({"filter[identifier]": bid, "limit": 200})
+    q = urllib.parse.urlencode({"filter[identifier]": bid, "fields[bundleIds]": "identifier,platform,name", "limit": 20})
     ids = [b for b in get(f"/v1/bundleIds?{q}")["data"] if b["attributes"]["identifier"] == bid]
     if not ids:
         # 拡張の Bundle ID を登録する（runway の README「新しいアプリを足すとき」の 2 と同じ。名前は英数字と空白だけ）
