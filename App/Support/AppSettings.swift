@@ -27,6 +27,8 @@ final class AppSettings {
         static let videoLog = "camera.videoLog"
         static let videoKind = "camera.videoKind"
         static let mic = "camera.mic"
+        static let lut = "camera.lut"
+        static let lutStrengths = "camera.lutStrengths"
     }
 
     private let defaults: UserDefaults
@@ -72,6 +74,12 @@ final class AppSettings {
     var videoKind: VideoKind { didSet { defaults.set(videoKind.rawValue, forKey: Key.videoKind) } }
     /// 録音に使うマイク（F17）。MicChoice.id。既定は内蔵（自動）
     var mic: String { didSet { defaults.set(mic, forKey: Key.mic) } }
+    /// 当てている LUT（F15。LUTInfo.id）。nil は「なし」
+    var lut: String? { didSet { defaults.set(lut, forKey: Key.lut) } }
+    /// LUT ごとの強さ（0〜1）。初めて選んだ LUT は 1（2026-12-10 決定）
+    var lutStrengths: [String: Double] { didSet { defaults.set(lutStrengths, forKey: Key.lutStrengths) } }
+
+    func lutStrength(_ id: String) -> Double { lutStrengths[id] ?? 1 }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -105,6 +113,8 @@ final class AppSettings {
                                hdr: defaults.bool(forKey: Key.videoHDR), log: defaults.bool(forKey: Key.videoLog))
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
+        lut = defaults.string(forKey: Key.lut)
+        lutStrengths = (defaults.dictionary(forKey: Key.lutStrengths) as? [String: Double]) ?? [:]
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
@@ -123,7 +133,8 @@ final class AppSettings {
                        videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
                        safeZone: safeZone.rawValue, docAuto: docAuto,
                        aspect: aspect.rawValue, raw: raw, burst: burst,
-                       videoLog: video.log, videoKind: videoKind.rawValue, mic: mic)
+                       videoLog: video.log, videoKind: videoKind.rawValue, mic: mic,
+                       lut: lut, lutStrength: lut.map(lutStrength))
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -146,6 +157,8 @@ final class AppSettings {
         video = Self.videoSpec(resolution: c.videoResolution, fps: c.videoFps, hdr: c.videoHDR, log: c.videoLog ?? false)
         videoKind = c.videoKind.flatMap(VideoKind.init(rawValue:)) ?? .normal
         mic = c.mic ?? MicChoice.auto.id
+        lut = c.lut
+        if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off
         docAuto = c.docAuto
         aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3

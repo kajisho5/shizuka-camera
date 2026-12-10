@@ -140,6 +140,8 @@ struct CaptureConfig: Equatable {
     var noAudio = false
     /// マイクを選んだので、音声の設定をアプリが受け持つ（F17）
     var manualAudio = false
+    /// LUT を当てる（F15）。中身と強さは CaptureEngine.setLUT で渡す（強さを変えても組み直さない）
+    var lut = false
 }
 
 /// 写真の縦横比（F14）。名前は「長い辺:短い辺」ではなく一般の呼び方。縦持ちでは縦長、横持ちでは横長になる。

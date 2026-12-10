@@ -93,6 +93,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private let queue = DispatchQueue(label: "shizuka.capture.session")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
+    /// LUT を当てたプレビューと録画（F15）
+    let lut = LUTPipeline()
+    /// LUT の経路で録画中（キューの上で触る）
+    private var lutRecording = false
+    /// どちらかの経路で録画中
+    private var isRecording: Bool { movieOutput.isRecording || lutRecording }
     /// 書類の四隅の検出に使うプレビューのフレーム（F7）
     private let dataOutput = AVCaptureVideoDataOutput()
     private let detector = DocumentDetector()
@@ -165,6 +171,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         queue.async {
             // 録画中なら止める（そこまでを保存する。黙って捨てない）
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+            if self.lutRecording { self.lut.stopRecording() }
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -175,7 +182,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// モード・前面／背面・解像度・ビデオの記録形式を変える
     func apply(config c: CaptureConfig, zoom: Double) {
         queue.async {
-            guard !self.movieOutput.isRecording else { return }
+            guard !self.isRecording else { return }
             self.config = c
             self.reconfigure(c, zoom: zoom)
             self.publish()
@@ -347,17 +354,41 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(metadataOutput) {
             session.removeOutput(metadataOutput)
         }
-        if c.mode == .video {
+        // LUT（F15）：書類では使わない。ビデオで当てるときは MovieFileOutput の代わりに AVAssetWriter で記録する
+        let wantsLUT = c.lut && c.mode != .document
+        if c.mode == .video && !wantsLUT {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
             }
+        } else if session.outputs.contains(movieOutput) {
+            session.removeOutput(movieOutput)
+        }
+        if wantsLUT {
+            if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
+                session.addOutput(lut.videoOutput)
+            }
+            if let conn = lut.videoOutput.connection(with: .video), conn.isVideoRotationAngleSupported(90) {
+                // 縦持ちの向きでフレームを受け取る（プレビューにそのまま重ねられる）
+                conn.videoRotationAngle = 90
+            }
+        } else if session.outputs.contains(lut.videoOutput) {
+            session.removeOutput(lut.videoOutput)
+            lut.clearPreview()
+        }
+        if wantsLUT && c.mode == .video {
+            if !session.outputs.contains(lut.audioOutput), session.canAddOutput(lut.audioOutput) {
+                session.addOutput(lut.audioOutput)
+            }
+        } else if session.outputs.contains(lut.audioOutput) {
+            session.removeOutput(lut.audioOutput)
+        }
+        if c.mode == .video {
             if c.noAudio {
                 detachAudio()
             } else {
                 attachAudioIfAllowed()
             }
         } else {
-            if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
             detachAudio()
         }
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
@@ -644,7 +675,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     func switchCamera() {
         queue.async {
-            guard var c = self.config, !self.movieOutput.isRecording else { return }
+            guard var c = self.config, !self.isRecording else { return }
             c.front = !self.state.front
             self.config = c
             self.wantTorch = false
@@ -716,7 +747,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private func applyZoom(display: Double, ramp: Bool, allowSwitch: Bool) {
-        if in48, allowSwitch, let c = config, !movieOutput.isRecording {
+        if in48, allowSwitch, let c = config, !isRecording {
             let wantUltra = display < 0.95 && ultraWide48Available()
             let onUltra = device?.deviceType == .builtInUltraWideCamera
             if wantUltra != onUltra {
@@ -891,7 +922,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// マイクの許可が出たあとに呼ぶ（ビデオのときだけマイクをつなぐ）
     func refreshAudio() {
         queue.async {
-            guard self.state.mode == .video, !self.movieOutput.isRecording, self.config?.noAudio != true else { return }
+            guard self.state.mode == .video, !self.isRecording, self.config?.noAudio != true else { return }
             self.session.beginConfiguration()
             self.attachAudioIfAllowed()
             self.session.commitConfiguration()
@@ -905,7 +936,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// started は録り始めた時、finished はファイルを閉じた時（どちらもメインスレッド）。
     func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
         queue.async {
-            guard self.state.mode == .video, !self.movieOutput.isRecording,
+            if self.state.mode == .video, !self.isRecording, self.session.outputs.contains(self.lut.videoOutput) {
+                self.startLUTRecording(started: started, finished: finished)
+                return
+            }
+            guard self.state.mode == .video, !self.isRecording,
                   let conn = self.movieOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
                 Task { @MainActor in finished(.failure("録画の準備ができていません")) }
                 return
@@ -934,15 +969,47 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// LUT を当てて録る（F15）。キューの上で呼ぶ
+    private func startLUTRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+        let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+        let withAudio = audioInput != nil && session.outputs.contains(lut.audioOutput)
+        lutRecording = true
+        lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, started: {
+            self.queue.async {
+                self.state.recording = true
+                self.publish()
+            }
+            Task { @MainActor in started() }
+        }, finished: { result in
+            self.queue.async {
+                self.lutRecording = false
+                self.state.recording = false
+                self.publish()
+            }
+            Task { @MainActor in finished(result) }
+        })
+    }
+
     func stopRecording() {
         queue.async {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+            if self.lutRecording { self.lut.stopRecording() }
         }
+    }
+
+    /// LUT と強さを変える（F15）。プレビュー・写真・録画に次のコマから効く
+    func setLUT(_ cube: LUTCube?, strength: Double) {
+        lut.set(cube: cube, strength: strength)
     }
 
     /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。
     func recordingProgress(_ done: @escaping @MainActor (Int64, Double) -> Void) {
         queue.async {
+            if self.lutRecording {
+                self.lut.progress { size, seconds in Task { @MainActor in done(size, seconds) } }
+                return
+            }
             let size = self.movieOutput.recordedFileSize
             let seconds = self.movieOutput.recordedDuration.seconds
             Task { @MainActor in done(size, seconds.isFinite ? seconds : 0) }

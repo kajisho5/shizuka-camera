@@ -1,0 +1,220 @@
+import SwiftUI
+
+/// プレビュー左下の LUT のボタン（F15）。当てている間は白地に黒で名前を出す（色だけで伝えない）
+struct LUTButton: View {
+    /// 当てている LUT の名前（なしなら nil）
+    let name: String?
+    let open: Bool
+    let maxWidth: CGFloat
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 4) {
+                Text("LUT").fontWeight(.bold)
+                if let name { Text(name).lineLimit(1).truncationMode(.tail) }
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(name != nil ? Color.black : Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(Capsule().fill(name != nil ? Theme.ink : Theme.pill))
+            .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && name == nil ? 0.9 : 0), lineWidth: 1))
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("LUT")
+        .accessibilityValue((name ?? "なし") + (open ? "、開いています" : ""))
+        .accessibilityHint(open ? "もう一度ダブルタップで閉じます" : "LUT を選ぶ帯を開きます")
+        .accessibilityShowsLargeContentViewer {
+            Text(name.map { "LUT \($0)" } ?? "LUT なし")
+        }
+    }
+}
+
+/// LUT を選ぶ帯と強さ（F15、S-01-lut）。なし・内蔵・読み込んだもの・「読み込む」を横に並べる
+struct LUTStrip: View {
+    let store: LUTStore
+    let selected: String?
+    let strength: Double
+    let choose: (String?) -> Void
+    let setStrength: (Double) -> Void
+    /// 読み込み（ロック中は使わないので nil）
+    let importFile: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    swatch(id: nil, name: "なし", color: nil)
+                    ForEach(store.all) { info in
+                        swatch(id: info.id, name: info.name, color: info.swatch)
+                    }
+                    if let importFile {
+                    Button(action: importFile) {
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .frame(width: 52, height: 52)
+                                .overlay(Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.ink))
+                            Text("読み込む")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.dim)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 64)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("LUT を読み込む")
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            if selected != nil {
+                HStack(spacing: 10) {
+                    Text("強さ")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
+                        .tint(Theme.ink)
+                        .accessibilityLabel("強さ")
+                        .accessibilityValue("\(Int((strength * 100).rounded()))%")
+                    Text("\(Int((strength * 100).rounded()))%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 44, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.pill))
+        .padding(.horizontal, 12)
+        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func swatch(id: String?, name: String, color: [Double]?) -> some View {
+        let on = selected == id
+        return Button {
+            choose(id)
+        } label: {
+            VStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(color.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? Theme.surf)
+                    .frame(width: 52, height: 52)
+                    .overlay {
+                        if id == nil {
+                            Image(systemName: "circle.slash").font(.system(size: 18)).foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink, lineWidth: on ? 2 : 0))
+                Text(name)
+                    .font(.caption2.weight(on ? .bold : .regular))
+                    .foregroundStyle(on ? Theme.ink : Theme.dim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(width: 64)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// S-09 LUT の管理（設定の中）。一覧・削除・読み込み。選ぶのはカメラの帯だけ（design-spec §2）
+struct LUTManageScreen: View {
+    @Bindable var settings: AppSettings
+    let store: LUTStore
+    @State private var importing = false
+    @State private var error: String?
+    @State private var pendingDelete: LUTInfo?
+
+    var body: some View {
+        List {
+            Section("内蔵") {
+                ForEach(store.builtins) { row($0) }
+            }
+            Section("読み込んだ LUT") {
+                if store.imported.isEmpty {
+                    Text("まだありません")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                } else {
+                    ForEach(store.imported) { info in
+                        row(info)
+                            .swipeActions {
+                                Button("削除", role: .destructive) { pendingDelete = info }
+                            }
+                    }
+                    .onDelete { idx in pendingDelete = idx.first.map { store.imported[$0] } }
+                }
+            }
+            Section {
+                Button("ファイルから読み込む…") { importing = true }
+            } footer: {
+                Text(".cube 形式の 3D LUT を読み込めます（一辺 \(LUTCube.maxSize) まで）。LUT はこの iPhone の中だけに保存します。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .navigationTitle("LUT")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !store.imported.isEmpty { EditButton() }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.init(filenameExtension: "cube") ?? .data]) { result in
+            if case .success(let url) = result {
+                do {
+                    _ = try store.importCube(from: url)
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+        .alert("LUT を読み込めませんでした", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil }
+        } message: {
+            Text(error ?? "")
+        }
+        .confirmationDialog("「\(pendingDelete?.name ?? "")」を削除しますか？", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("削除", role: .destructive) {
+                guard let info = pendingDelete else { return }
+                do {
+                    try store.delete(info.id)
+                    // カメラで選んでいた LUT を消したら「なし」に戻す
+                    if settings.lut == info.id { settings.lut = nil }
+                } catch {
+                    self.error = "削除できませんでした（\(error.localizedDescription)）"
+                }
+                pendingDelete = nil
+            }
+            Button("キャンセル", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("取り消せません。")
+        }
+    }
+
+    private func row(_ info: LUTInfo) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color(red: info.swatch[0], green: info.swatch[1], blue: info.swatch[2]))
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.name)
+                Text(info.detail)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

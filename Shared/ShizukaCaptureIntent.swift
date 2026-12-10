@@ -41,4 +41,7 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var videoLog: Bool?
     var videoKind: String?
     var mic: String?
+    /// LUT（F15）。ロック中は内蔵の LUT だけ読める（読み込んだ LUT はアプリの中にあるため）
+    var lut: String?
+    var lutStrength: Double?
 }

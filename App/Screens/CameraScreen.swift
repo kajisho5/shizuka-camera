@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// S-01 カメラ（写真）と S-02 カメラ（ビデオ）。DESIGN.md の案 A「ファインダー」。
 /// Phase 2 は写真とビデオ。書類・縦横比・LUT などは後のフェーズで足す（動かないボタンは出さない）。
@@ -13,6 +14,10 @@ struct CameraScreen: View {
     @State private var showDocs = false
     @State private var dimOpacity: Double = 0
     @State private var frameFlash = false
+    /// LUT を選ぶ帯を開いているか（F15）
+    @State private var lutOpen = false
+    @State private var importingLUT = false
+    @State private var lutError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -94,6 +99,32 @@ struct CameraScreen: View {
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
+        // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
+        .onChange(of: settings.mode) { _, _ in lutOpen = false }
+        .onChange(of: settings.videoKind) { _, _ in lutOpen = false }
+        .onChange(of: showFormat) { _, v in if v { lutOpen = false } }
+        .onChange(of: showSettings) { _, v in if v { lutOpen = false } }
+        .onChange(of: showViewer) { _, v in if v { lutOpen = false } }
+        .onChange(of: model.cam.recording) { _, v in if v { lutOpen = false } }
+        .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    let info = try LUTStore.shared.importCube(from: url)
+                    model.chooseLUT(info.id)
+                } catch {
+                    lutError = error.localizedDescription
+                }
+            case .failure:
+                // 選ぶのをやめたときなど。元の状態のまま
+                break
+            }
+        }
+        .alert("LUT を読み込めませんでした", isPresented: Binding(get: { lutError != nil }, set: { if !$0 { lutError = nil } })) {
+            Button("OK") { lutError = nil }
+        } message: {
+            Text(lutError ?? "")
+        }
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
@@ -217,7 +248,7 @@ struct CameraScreen: View {
         Button {
             showFormat = true
         } label: {
-            Text(model.cam.formatLabel)
+            Text(formatText)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -229,7 +260,12 @@ struct CameraScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("記録形式")
-        .accessibilityValue(model.cam.formatLabel)
+        .accessibilityValue(formatText)
+    }
+
+    /// LUT を当てているビデオは SDR で録るので「SDR」と出す（F15）
+    private var formatText: String {
+        isVideo && model.lutActive ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
     }
 
     @ViewBuilder
@@ -291,6 +327,14 @@ struct CameraScreen: View {
                 onPinch: { model.pinch($0, ended: $1) }
             )
             .background(Theme.surf)
+            .overlay {
+                // LUT を当てたプレビュー（F15）。同じ大きさ・同じ切り取りで上に重ね、操作は下のプレビューが受ける
+                if model.lutActive {
+                    LUTPreview(pipeline: model.engine.lut)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 
@@ -365,9 +409,28 @@ struct CameraScreen: View {
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
                     }
-                    if model.cam.zoomPresets.count > 1 && !isDocument {
-                        ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
-                            model.selectZoom($0)
+                    if lutOpen && showsLUT {
+                        LUTStrip(store: LUTStore.shared, selected: model.lutInfo?.id,
+                                 strength: model.lutStrength,
+                                 choose: { model.chooseLUT($0) },
+                                 setStrength: { model.setLUTStrength($0) },
+                                 importFile: model.host.locked ? nil : { importingLUT = true })
+                    }
+                    ZStack {
+                        if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen {
+                            ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
+                                model.selectZoom($0)
+                            }
+                        }
+                        if showsLUT {
+                            // 倍率のカプセルと 12pt 以上空ける。入りきらない名前は末尾を省く（design-spec §2）
+                            let pillWidth = Double(max(model.cam.zoomPresets.count, 1)) * 50 + 12
+                            let maxWidth = max(64, (size.width - pillWidth) / 2 - 16 - 12)
+                            LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth) {
+                                lutOpen.toggle()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 16)
                         }
                     }
                 }
@@ -389,6 +452,9 @@ struct CameraScreen: View {
             }
         }
     }
+
+    /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
+    private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }
 
     private func chip<Content: View>(_ content: Content) -> some View {
         content

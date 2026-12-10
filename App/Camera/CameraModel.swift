@@ -74,11 +74,62 @@ final class CameraModel {
     /// 画面の設定から作る、カメラに頼む構成
     var config: CaptureConfig {
         // 4:3 以外の縦横比では 24MP（後から仕上げる方式）を切り抜けないので 48MP で撮る（F14。仮の画像は写真アプリが仕上げるため）
-        let res: PhotoResolution = (settings.aspect != .r4x3 && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
+        // LUT（F15）も同じ理由（仮の画像には当てられない）で 48MP にする
+        let needsPixels = settings.aspect != .r4x3 || lutActive
+        let res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
                              raw: settings.raw && settings.mode == .photo,
-                             noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic))
+                             noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
+                             lut: lutActive)
+    }
+
+    // MARK: - LUT（F15）
+
+    /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。書類・スロー・空間ビデオでは使わない
+    var lutAllowed: Bool {
+        switch settings.mode {
+        case .photo: return !settings.raw
+        case .video: return settings.videoKind == .normal
+        case .document: return false
+        }
+    }
+
+    /// 選んでいる LUT（中身が読めるものだけ）
+    var lutInfo: LUTInfo? {
+        guard let id = settings.lut, LUTStore.shared.cube(id) != nil else { return nil }
+        return LUTStore.shared.info(id)
+    }
+
+    /// いま LUT を当てているか
+    var lutActive: Bool { lutAllowed && lutInfo != nil }
+
+    var lutStrength: Double { settings.lut.map(settings.lutStrength) ?? 1 }
+
+    /// カメラに LUT の中身と強さを渡す（当てないときは nil）
+    private func pushLUT() {
+        let cube = lutActive ? settings.lut.flatMap { LUTStore.shared.cube($0) } : nil
+        engine.setLUT(cube, strength: lutStrength)
+    }
+
+    /// LUT を選ぶ（nil は「なし」）。ビデオでは記録の経路が変わるので組み直す
+    func chooseLUT(_ id: String?) {
+        guard !cam.recording else { return }
+        let wasActive = lutActive
+        settings.lut = id
+        pushLUT()
+        if wasActive != lutActive { applyConfig() }
+    }
+
+    func setLUTStrength(_ v: Double) {
+        guard let id = settings.lut else { return }
+        settings.lutStrengths[id] = min(max(v, 0), 1)
+        pushLUT()
+    }
+
+    /// 読めなくなった LUT（消えた・壊れた）は「なし」にする（design-spec §2）
+    private func validateLUT() {
+        if let id = settings.lut, LUTStore.shared.cube(id) == nil { settings.lut = nil }
     }
 
     /// ビデオの種類を当てた記録形式（スロー・空間ビデオは決まった形式。F13）
@@ -89,6 +140,12 @@ final class CameraModel {
         case .normal:
             var v = settings.video
             v.kind = .normal
+            // LUT を当てる記録は SDR の HEVC だけ（F15）。設定の形式は変えずに覚えておき、LUT をやめたら戻る
+            if lutActive {
+                v.hdr = false
+                v.log = false
+                if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
+            }
             return v
         }
     }
@@ -191,6 +248,8 @@ final class CameraModel {
         guard permission == .allowed else { return }
         refreshMicStatus()
         restoreMic()
+        validateLUT()
+        pushLUT()
         engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
         await loadLatestThumbnail()
     }
@@ -221,6 +280,7 @@ final class CameraModel {
         settings.mode = m
         // 書類は 1 倍で（超広角の歪みで四隅がずれないように）
         if m == .document {
+            pushLUT()
             engine.apply(config: config, zoom: 1)
         } else {
             applyConfig()
@@ -230,6 +290,7 @@ final class CameraModel {
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
     func applyConfig() {
         guard permission == .allowed, !cam.recording else { return }
+        pushLUT()
         engine.apply(config: config, zoom: cam.displayZoom)
     }
 
@@ -433,6 +494,16 @@ final class CameraModel {
 
     private func finish(_ original: CapturedPhoto) async {
         var photo = original
+        // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない
+        if lutActive && !photo.isRAW && !photo.isProxy, let id = settings.lut, let cube = LUTStore.shared.cube(id) {
+            let src = photo.data
+            let strength = lutStrength
+            if let out = await Task.detached(priority: .userInitiated, operation: { PhotoLUT.apply(src, cube: cube, strength: strength) }).value {
+                photo = CapturedPhoto(data: out, isProxy: false)
+            } else {
+                show(notice: "LUT を当てられなかったので、そのまま保存します")
+            }
+        }
         // 縦横比（F14）：4:3 以外は中央を切り抜く。ProRAW と仮の画像（24MP）は切り抜かない
         let aspect = settings.aspect
         if aspect != .r4x3 && !photo.isRAW && !photo.isProxy {

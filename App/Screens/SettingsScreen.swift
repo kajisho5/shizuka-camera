@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// S-07 設定（カメラから開くシート。変えた設定はすぐに効く）。
-/// いまあるフェーズの項目だけを出す（数値・撮影場所・LUT などは後のフェーズで足す）。
+/// いまあるフェーズの項目だけを出す（数値・撮影場所などは後のフェーズで足す）。
 struct SettingsScreen: View {
     @Bindable var settings: AppSettings
     /// 背面カメラで選べる写真の解像度（機種が対応するものだけ。F13）
@@ -29,6 +29,12 @@ struct SettingsScreen: View {
                 Section("撮影") {
                     Toggle("グリッド", isOn: $settings.grid)
                     Toggle("水準器", isOn: $settings.level)
+                    // LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
+                    NavigationLink {
+                        LUTManageScreen(settings: settings, store: LUTStore.shared)
+                    } label: {
+                        LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
+                    }
                 }
                 Section {
                     Picker("SNS の目安を表示", selection: $settings.safeZone) {
