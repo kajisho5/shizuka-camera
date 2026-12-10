@@ -22,5 +22,9 @@ jobs:
       scheme: ShizukaCamera
       xcode: "27"
       runner: xcode-27
-      pre_build: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
+      # 署名用の設定ファイルを先に置く（scripts/preload-profiles.py の説明を参照）
+      pre_build: >-
+        scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate &&
+        "$RUNNER_TEMP/runway/venv/bin/python" scripts/preload-profiles.py
+        com.seventhwell.ShizukaCamera com.seventhwell.ShizukaCamera.Capture com.seventhwell.ShizukaCamera.Controls
     secrets: inherit
