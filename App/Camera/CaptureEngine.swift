@@ -376,9 +376,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             try device.lockForConfiguration()
             if device.activeFormat != fmt { device.activeFormat = fmt }
             if let fps {
+                // 最短 ≦ 最長 を崩さない順に設定する（遅くするときは最長から、速くするときは最短から）
                 let d = CMTime(value: 1, timescale: CMTimeScale(fps))
-                device.activeVideoMinFrameDuration = d
-                device.activeVideoMaxFrameDuration = d
+                if CMTimeCompare(d, device.activeVideoMaxFrameDuration) > 0 {
+                    device.activeVideoMaxFrameDuration = d
+                    device.activeVideoMinFrameDuration = d
+                } else {
+                    device.activeVideoMinFrameDuration = d
+                    device.activeVideoMaxFrameDuration = d
+                }
             }
             if let colorSpace, fmt.supportedColorSpaces.contains(colorSpace) {
                 device.activeColorSpace = colorSpace
