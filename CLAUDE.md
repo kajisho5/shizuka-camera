@@ -29,7 +29,7 @@
   - ビルド 21：ProRAW・縦横比（F14）・連写。ビルド 22：4K 120・スロー・ProRes Log・空間ビデオ・マイクの選択（F17）。
   - ビルド 23：LUT（F15。App/Camera/LUT.swift・LUTPipeline.swift）と前後同時撮影（F16。App/Camera/DualCamera.swift）。
   - LUT のプレビューと同時撮影のプレビューは FramePresenter（Metal）、記録は LUTMovieWriter（AVAssetWriter、iOS 27 の受け口）。
-- アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。ビルド 24 で TestFlight へ。
+- アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
 
 ## 次にやること
 
@@ -43,7 +43,9 @@
 3. Phase 4 の確認（ビルド 18・19。詳細は docs/03 の「Phase 4」）：QR、写真の文字、音量ボタン、
    ロック画面・コントロールセンター・カメラコントロールから開いて撮れるか、ロック中に撮った分がアプリを開くと写真アプリに入るか。
 4. 追加の機能の確認（ビルド 21〜23。docs/03 の「追加の機能」の 1〜6）。
-5. Phase 5（仕上げと提出の準備）。docs/04 の Phase 5 のプロンプトどおり。
+5. Phase 5（仕上げと提出の準備）：実装した（撮影場所・数値の帯・設定の残り・起動画面・アイコン）。ビルド 24 で TestFlight へ。
+   実機の確認は docs/03 の「Phase 5」の 7〜9。提出の文面案と、決めることは docs/05。
+   プライバシーポリシーの URL は必須（審査ガイドライン 5.1.1）。置き場所が決まったら設定「このアプリについて」にリンクを足す。
 
 ## 守ること（利用者の決まり）
 
