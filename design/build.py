@@ -1,0 +1,910 @@
+#!/usr/bin/env python3
+"""しずかカメラ Phase 0.5 — 案 A「ファインダー」を全画面に広げる生成スクリプト。
+
+土台は design/options/build.py（3 案の比較用）。場面の絵と一部の記号はそこから読み込む。
+決まりは /DESIGN.md、画面の一覧と状態は design/design-spec.md。
+
+- カメラまわりの画面（S-01〜S-04）はシステムの外観にかかわらず暗い画面。ライト／ダークの区別がないので、
+  Apple Watch と同じく名前に -light／-dark を付けない（設計書の「色」に理由を書いた）。
+- ビューア・書類のまとめ・設定・初回案内（S-05〜S-08）はシステムの外観に従い、light と dark を別の色で描く。
+- サンプルは架空の場面と架空の文書だけ。実在の人・場所・会社は使わない。
+
+実行:
+  python3 design/build.py
+  python3 <hig-design-skill>/scripts/export_png.py design/mocks
+  python3 <hig-design-skill>/scripts/check_mocks.py design/mocks
+"""
+import importlib.util
+import math
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "mocks"
+
+_spec = importlib.util.spec_from_file_location("opts", ROOT / "options" / "build.py")
+opts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(opts)
+scene, grid, ic_silent, ic_gear, ic_flip, ic_warn, ic_level = (
+    opts.scene, opts.grid, opts.ic_silent, opts.ic_gear, opts.ic_flip, opts.ic_warn, opts.ic_level)
+
+FONT = "-apple-system, 'SF Pro Text', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif"
+NUM = "-apple-system, 'SF Pro Display', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif"
+
+# ---- カメラ画面の色（DESIGN.md）----
+INK, DIM, FAINT, GROUND, SURF = "#FFFFFF", "#A1A1A6", "#5A5A5E", "#000000", "#1C1C1E"
+REC, WARN, WARN_BG = "#FF453A", "#FFB340", "#2A2116"
+PILL = "#0E0C0B"      # プレビューの上の丸いボタンの地
+SCRIM = "#110E0D"     # プレビューの上の帯（黒 60%）を重ねた結果の色（壁の一番明るいところで計算）
+SCRIM_LOW = "#251F1B"  # 画面下の下敷き（黒 60%）を毛布の一番明るいところに重ねた結果の色
+SHEET = "#1C1C1E"      # 暗い画面のシート（手前の面）
+SHEET_ROW = "#2C2C2E"
+
+# ---- システムの外観に従う画面の色（light / dark）----
+PAL = {
+    "light": dict(BG="#F2F2F7", CELL="#FFFFFF", LABEL="#000000", SUB="#6C6C70", SEP="#C6C6C8",
+                  ACC="#007AFF", ON="#34C759", OFFT="#E9E9EA", BAR="#F9F9F9", PHOTO_BG="#FFFFFF",
+                  CHIP="#E5E5EA", DANGER="#D70015"),
+    "dark": dict(BG="#000000", CELL="#1C1C1E", LABEL="#FFFFFF", SUB="#A1A1A6", SEP="#38383A",
+                 ACC="#0A84FF", ON="#30D158", OFFT="#39393D", BAR="#1C1C1E", PHOTO_BG="#000000",
+                 CHIP="#2C2C2E", DANGER="#FF6961"),
+}
+
+
+def T(x, y, s, size, fill=INK, weight=400, anchor="start", bg=GROUND, font=FONT, ls=None):
+    l = f' letter-spacing="{ls}"' if ls is not None else ""
+    return (f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" font-weight="{weight}" '
+            f'fill="{fill}" text-anchor="{anchor}" data-bg="{bg}"{l}>{escape(s)}</text>')
+
+
+def doc(w, h, bg, body, title, island=None, home=True, home_fill=INK):
+    s = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
+         f'data-bg="{bg}"><title>{escape(title)}</title><rect width="{w}" height="{h}" fill="{bg}"/>{body}')
+    if island:
+        x, y, iw, ih = island
+        s += f'<rect x="{x}" y="{y}" width="{iw}" height="{ih}" rx="{ih/2}" fill="#000"/>'
+    if home:
+        s += f'<rect x="{w/2-67}" y="{h-15}" width="134" height="5" rx="2.5" fill="{home_fill}"/>'
+    return s + "</svg>"
+
+
+W, H = 440, 956                     # iPhone 17 Pro Max（iphone-large）
+ISLAND = (157, 11, 126, 37)
+
+# ============================================================
+# 記号（SF Symbols の代わりの線画。実装では括弧内の SF Symbols を使う）
+# ============================================================
+
+
+def ic_timer(cx, cy, c=INK):  # timer
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round">'
+            f'<circle cx="{cx}" cy="{cy+1}" r="8.5"/><path d="M{cx} {cy+1} V{cy-4}"/><path d="M{cx-3} {cy-10} h6"/></g>')
+
+
+def ic_torch(cx, cy, c=INK, on=False):  # flashlight.off.fill / flashlight.on.fill
+    fill = c if on else "none"
+    return (f'<g stroke="{c}" stroke-width="1.8" stroke-linejoin="round" fill="{fill}">'
+            f'<path d="M{cx-6} {cy-10} h12 v4 l-3 4 v12 h-6 v-12 l-3 -4 z"/></g>'
+            + (f'<circle cx="{cx}" cy="{cy+3}" r="1.5" fill="#000"/>' if on else f'<circle cx="{cx}" cy="{cy+3}" r="1.5" fill="{c}"/>'))
+
+
+def ic_chev_left(x, y, c):  # chevron.left
+    return f'<path d="M{x+7} {y-8} l-8 8 l8 8" fill="none" stroke="{c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+
+
+def ic_xmark(cx, cy, c, s=6):  # xmark
+    return (f'<path d="M{cx-s} {cy-s} L{cx+s} {cy+s} M{cx+s} {cy-s} L{cx-s} {cy+s}" stroke="{c}" '
+            f'stroke-width="2.2" stroke-linecap="round"/>')
+
+
+def ic_check(cx, cy, c, s=1.0):  # checkmark
+    return (f'<path d="M{cx-7*s} {cy} l{5*s} {5*s} l{9*s} {-10*s}" fill="none" stroke="{c}" stroke-width="2.4" '
+            f'stroke-linecap="round" stroke-linejoin="round"/>')
+
+
+def ic_share(cx, cy, c):  # square.and.arrow.up
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="M{cx-6} {cy-3} h-3 v13 h18 v-13 h-3"/><path d="M{cx} {cy+3} V{cy-11}"/><path d="M{cx-4} {cy-7} l4 -4 l4 4"/></g>')
+
+
+def ic_info(cx, cy, c):  # info.circle
+    return (f'<circle cx="{cx}" cy="{cy}" r="10" fill="none" stroke="{c}" stroke-width="2"/>'
+            f'<rect x="{cx-1.2}" y="{cy-2}" width="2.4" height="8" rx="1" fill="{c}"/><circle cx="{cx}" cy="{cy-5.5}" r="1.5" fill="{c}"/>')
+
+
+def ic_trash(cx, cy, c):  # trash
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="M{cx-9} {cy-6} h18"/><path d="M{cx-3} {cy-6} v-3 h6 v3"/><path d="M{cx-7} {cy-6} l1 16 h12 l1 -16"/></g>')
+
+
+def ic_text(cx, cy, c):  # text.viewfinder
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round">'
+            f'<path d="M{cx-10} {cy-5} v-5 h5 M{cx+5} {cy-10} h5 v5 M{cx+10} {cy+5} v5 h-5 M{cx-5} {cy+10} h-5 v-5"/>'
+            f'<path d="M{cx-5} {cy-3} h10 M{cx-5} {cy+1} h10 M{cx-5} {cy+5} h6"/></g>')
+
+
+def ic_camslash(cx, cy, c, s=1.0):  # video.slash に近い camera.slash（実装では SF Symbols の camera.fill + slash）
+    return (f'<g transform="translate({cx},{cy}) scale({s})" fill="none" stroke="{c}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">'
+            f'<path d="M-16 -8 h8 l3 -5 h10 l3 5 h8 v20 h-32 z"/><circle cx="0" cy="2" r="6"/><path d="M-20 -16 L20 18"/></g>')
+
+
+def ic_doc(cx, cy, c):  # doc.text
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">'
+            f'<path d="M{cx-8} {cy-11} h11 l5 5 v17 h-16 z"/><path d="M{cx-4} {cy-1} h8 M{cx-4} {cy+4} h8"/></g>')
+
+
+def ic_lock(cx, cy, c):  # lock.fill
+    return (f'<rect x="{cx-6}" y="{cy-2}" width="12" height="9" rx="2" fill="{c}"/>'
+            f'<path d="M{cx-3.5} {cy-2} v-3 a3.5 3.5 0 0 1 7 0 v3" fill="none" stroke="{c}" stroke-width="1.8"/>')
+
+
+def ic_qr(cx, cy, c):  # qrcode
+    s = ""
+    for dx, dy in ((-9, -9), (3, -9), (-9, 3)):
+        s += f'<rect x="{cx+dx}" y="{cy+dy}" width="6" height="6" fill="none" stroke="{c}" stroke-width="1.8"/>'
+    return s + f'<rect x="{cx+4}" y="{cy+4}" width="2.5" height="2.5" fill="{c}"/><rect x="{cx+7}" y="{cy+7}" width="2.5" height="2.5" fill="{c}"/>'
+
+
+def ic_sun(cx, cy, c):  # sun.max.fill
+    s = f'<circle cx="{cx}" cy="{cy}" r="4" fill="{c}"/>'
+    for a in range(0, 360, 45):
+        r = math.radians(a)
+        s += (f'<line x1="{cx+7*math.cos(r):.1f}" y1="{cy+7*math.sin(r):.1f}" x2="{cx+10*math.cos(r):.1f}" '
+              f'y2="{cy+10*math.sin(r):.1f}" stroke="{c}" stroke-width="1.8" stroke-linecap="round"/>')
+    return s
+
+
+def ic_photo(cx, cy, c, s=1.0):  # photo.on.rectangle
+    return (f'<g transform="translate({cx},{cy}) scale({s})" fill="none" stroke="{c}" stroke-width="2" stroke-linejoin="round">'
+            f'<rect x="-14" y="-10" width="28" height="20" rx="3"/><path d="M-12 8 l8 -8 l6 6 l4 -4 l6 6"/>'
+            f'<circle cx="6" cy="-4" r="2.5" fill="{c}" stroke="none"/></g>')
+
+
+def ic_shield(cx, cy, c):  # hand.raised（注意の記号）
+    return (f'<g fill="none" stroke="{c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">'
+            f'<path d="M{cx-6} {cy+10} v-12 M{cx-2} {cy-2} v-10 M{cx+2} {cy-2} v-11 M{cx+6} {cy} v-9"/>'
+            f'<path d="M{cx-10} {cy+2} q0 12 10 12 q10 0 10 -10 v-6"/></g>')
+
+
+def ic_lockphone(cx, cy, c):  # iphone（端末の中だけ）
+    return (f'<rect x="{cx-8}" y="{cy-13}" width="16" height="26" rx="3.5" fill="none" stroke="{c}" stroke-width="2"/>'
+            f'<rect x="{cx-3}" y="{cy-10}" width="6" height="2" rx="1" fill="{c}"/>')
+
+
+def thumb(x, y, s=48, r=10, uid="t", empty=False, ring=None):
+    if empty:
+        return f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{r}" fill="{SURF}" stroke="{INK}" stroke-opacity="0.35" stroke-width="1.5"/>'
+    b = (f'<defs><linearGradient id="th{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/>'
+         f'<stop offset="1" stop-color="#2E2520"/></linearGradient></defs>'
+         f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{r}" fill="url(#th{uid})" stroke="{INK}" stroke-opacity="0.85" stroke-width="1.5"/>')
+    if ring is not None:  # 仕上げ中の印（右下の小さな進み具合の輪）
+        cx, cy = x + s - 4, y + s - 4
+        b += f'<circle cx="{cx}" cy="{cy}" r="9" fill="#000"/><circle cx="{cx}" cy="{cy}" r="6" fill="none" stroke="{FAINT}" stroke-width="2"/>'
+        a = math.radians(-90 + 360 * ring)
+        b += (f'<path d="M{cx} {cy-6} A6 6 0 {1 if ring > .5 else 0} 1 {cx+6*math.cos(a):.1f} {cy+6*math.sin(a):.1f}" '
+              f'fill="none" stroke="{INK}" stroke-width="2" stroke-linecap="round"/>')
+    return b
+
+
+def shutter(cx, cy, kind="photo", r=39, dim=False):
+    op = ' opacity="0.45"' if dim else ""
+    ring = f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{INK}" stroke-width="4"/>'
+    if kind == "stop":
+        return ring + f'<rect x="{cx-14}" y="{cy-14}" width="28" height="28" rx="6" fill="{REC}"/>'
+    if kind == "video":
+        return ring + f'<circle cx="{cx}" cy="{cy}" r="{r-7}" fill="{REC}"/>'
+    return f'<g{op}>' + ring + f'<circle cx="{cx}" cy="{cy}" r="{r-7}" fill="{INK}"/></g>'
+
+
+def round_btn(cx, cy, icon, r=20, fill=SURF):
+    return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill}"/>' + icon
+
+
+def chip(cx, cy, text, fill=SURF, size=15, w=None, fg=INK):
+    w = w or (len(text) * 8.6 + 30)
+    return (f'<rect x="{cx-w/2}" y="{cy-17}" width="{w}" height="34" rx="17" fill="{fill}"/>'
+            + T(cx, cy + 5, text, size, fg, 600, "middle", bg=fill, font=NUM))
+
+
+def zoom_pill(cx, cy, items, sel, bg=PILL):
+    n = len(items)
+    gx = cx - (n * 44 + (n - 1) * 6) / 2
+    b = f'<rect x="{gx-6}" y="{cy-26}" width="{n*44 + (n-1)*6 + 12}" height="52" rx="26" fill="{bg}"/>'
+    for i, z in enumerate(items):
+        x = gx + 22 + i * 50
+        on = z == sel
+        if on:
+            b += f'<circle cx="{x}" cy="{cy}" r="20" fill="{SURF}"/>'
+        b += T(x, cy + 5, z + ("×" if on else ""), 14 if on else 13, INK, 700 if on else 500, "middle",
+               bg=SURF if on else bg, font=NUM)
+    return b
+
+
+MODES = ["書類", "ポートレート", "写真", "ビデオ", "スロー", "空間ビデオ"]
+
+
+def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15):
+    """選んでいるモードを中央に置いた横の列（はみ出す項目は描かない＝横にスクロールして出す）。"""
+    gap = 26
+    ws = [len(m) * size * 1.0 + (0 if m.isascii() else 0) for m in MODES]
+    i0 = MODES.index(sel)
+    xs = [0.0] * len(MODES)
+    xs[i0] = cx
+    for i in range(i0 + 1, len(MODES)):
+        xs[i] = xs[i - 1] + ws[i - 1] / 2 + gap + ws[i] / 2
+    for i in range(i0 - 1, -1, -1):
+        xs[i] = xs[i + 1] - ws[i + 1] / 2 - gap - ws[i] / 2
+    b = ""
+    if bg != GROUND:  # プレビューの上に載るとき：Liquid Glass のカプセル（暗い面の塗りで近似）
+        b += f'<rect x="12" y="{cy-22}" width="{width-24}" height="42" rx="21" fill="{bg}"/>'
+    for m, x, w in zip(MODES, xs, ws):
+        if x - w / 2 < 24 or x + w / 2 > width - 24:
+            continue
+        on = m == sel
+        b += T(round(x, 1), cy, m, size, INK if on else DIM, 700 if on else 500, "middle", bg=bg)
+    b += f'<circle cx="{cx}" cy="{cy+11}" r="2.5" fill="{INK}"/>'
+    return b
+
+
+# ============================================================
+# 場面：書類（机の上の紙。架空の見本の文書）
+# ============================================================
+
+def doc_scene(x, y, w, h, uid, quad=None):
+    q = quad or [(x + w*0.17, y + h*0.16), (x + w*0.84, y + h*0.12), (x + w*0.88, y + h*0.83), (x + w*0.12, y + h*0.86)]
+    pts = " ".join(f"{a:.1f},{b:.1f}" for a, b in q)
+    b = (f'<defs><linearGradient id="desk{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4A3B30"/>'
+         f'<stop offset="1" stop-color="#2A211B"/></linearGradient><clipPath id="dc{uid}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs>'
+         f'<g clip-path="url(#dc{uid})"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#desk{uid})"/>'
+         f'<polygon points="{pts}" fill="#E4DED3"/>')
+    # 紙の中の行（文字ではなく灰色の線。読める文章は描かない）
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = q
+    for i in range(14):
+        t = 0.12 + i * 0.055
+        if i in (0,):
+            lw, th, col = 0.45, 5, "#6E665C"
+        else:
+            lw, th, col = 0.78 - (0.25 if i % 5 == 4 else 0), 2.4, "#A39B90"
+        ax, ay = x0 + (x3 - x0) * t, y0 + (y3 - y0) * t
+        bx, by = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
+        sx, sy = ax + (bx - ax) * 0.1, ay + (by - ay) * 0.1
+        ex, ey = ax + (bx - ax) * (0.1 + lw), ay + (by - ay) * (0.1 + lw)
+        b += f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" stroke="{col}" stroke-width="{th}" stroke-linecap="round"/>'
+    b += "</g>"
+    return b, q
+
+
+def quad_overlay(q, label=None):
+    pts = " ".join(f"{a:.1f},{b:.1f}" for a, b in q)
+    b = f'<polygon points="{pts}" fill="{INK}" fill-opacity="0.10" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>'
+    for a, c in q:
+        b += f'<circle cx="{a:.1f}" cy="{c:.1f}" r="6" fill="{INK}"/>'
+    return b
+
+
+# ============================================================
+# S-01 カメラ（写真）・S-02 カメラ（ビデオ系）— iPhone 17 Pro Max
+# ============================================================
+PY, PH = 112, 587          # 4:3 のプレビュー（y 112〜699）
+
+
+def top_row(fmt, right=("timer", "torch", "gear"), torch_on=False, timer_on=False, over_preview=False):
+    """上の 1 行：左に無音の印（ボタンではない状態の表示）、中央に記録形式（押すと S-03）、右に小さなボタン。"""
+    bg = "#2B2420" if over_preview else GROUND
+    b = ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600, bg=bg)
+    b += chip(220, 79, fmt)
+    xs = {3: (316, 360, 404), 2: (360, 404), 1: (404,)}[len(right)]
+    for kind, x in zip(right, xs):
+        if kind == "timer":
+            b += round_btn(x, 79, ic_timer(x, 78, "#000" if timer_on else INK), fill=INK if timer_on else SURF)
+        elif kind == "torch":
+            b += round_btn(x, 79, ic_torch(x, 79, "#000" if torch_on else INK, on=torch_on), fill=INK if torch_on else SURF)
+        elif kind == "gear":
+            b += round_btn(x, 79, ic_gear(x, 79))
+    return b
+
+
+def hud_top(y, items, x0=16, x1=424):
+    """数値の帯（上）。プレビューの上端に黒 60% の帯を敷く。"""
+    b = f'<rect x="{x0}" y="{y+6}" width="{x1-x0}" height="34" rx="17" fill="{PILL}"/>'
+    n = len(items)
+    step = (x1 - x0) / n
+    for i, (lab, val) in enumerate(items):
+        x = x0 + step * i + 8
+        b += T(x, y + 27, lab, 11, DIM, 500, bg=PILL)
+        b += T(x + len(lab) * 7.2 + 6 if lab.isascii() else x + len(lab) * 11 + 6, y + 28, val, 15, INK, 600, bg=PILL, font=NUM)
+    return b
+
+
+def hud_bottom(y, left, right, bg=GROUND, right_fill=DIM):
+    b = ""
+    if bg != GROUND:  # プレビューの上に載るときはカプセルに入れる
+        b += f'<rect x="16" y="{y-20}" width="408" height="28" rx="14" fill="{bg}"/>'
+    return b + T(28, y, left, 13, INK, 600, bg=bg, font=NUM) + T(412, y, right, 13, right_fill, 500, "end", bg=bg, font=NUM)
+
+
+def camera_photo(state=""):
+    """S-01。state: '' / hud / portrait / lock / qr / timer / burst / empty / ax5 / noperm / front24"""
+    if state == "noperm":
+        return camera_noperm()
+    b = ""
+    fmt = "HEIF 48MP"
+    zooms, zsel = ["0.5", "1", "2"], "1"   # 48MP のあいだは 0.5／1／2 倍だけ（F3）
+    if state == "portrait":
+        fmt, zooms, zsel = "HEIF・深度", ["1", "2"], "1"
+    if state == "hud24":
+        fmt, zooms = "HEIF 24MP", ["0.5", "1", "2", "4"]
+    b += scene(0, PY, 440, PH, "p")
+    if state not in ("portrait", "qr", "lock"):
+        b += grid(0, PY, 440, PH)
+    if state != "qr":
+        b += ic_level(220, 405)
+    b += top_row(fmt, timer_on=(state == "timer"))
+    hud = state in ("hud", "hud24")
+    if hud:
+        b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")])
+    zy = 660
+    if state == "portrait":
+        # 被写体の枠（四隅のかぎ）と、ぼかしの状態
+        fx, fy, fw, fh = 92, 470, 260, 150
+        for (cx, cy, dx, dy) in [(fx, fy, 1, 1), (fx+fw, fy, -1, 1), (fx, fy+fh, 1, -1), (fx+fw, fy+fh, -1, -1)]:
+            b += f'<path d="M{cx+18*dx} {cy} H{cx} V{cy+18*dy}" fill="none" stroke="{INK}" stroke-width="2.5" stroke-linecap="round"/>'
+        b += chip(220, 150, "被写体を見つけました", fill=PILL, size=13, w=176)
+    if state == "lock":
+        # タップした位置の枠＋ AE/AF ロック、横に明るさのつまみ
+        fx, fy = 190, 520
+        b += f'<rect x="{fx-40}" y="{fy-40}" width="80" height="80" fill="none" stroke="{INK}" stroke-width="2"/>'
+        b += f'<line x1="{fx+58}" y1="{fy-60}" x2="{fx+58}" y2="{fy+60}" stroke="{INK}" stroke-width="1.5"/>'
+        b += ic_sun(fx + 58, fy - 12, INK)
+        b += f'<rect x="152" y="136" width="136" height="32" rx="16" fill="{PILL}"/>' + ic_lock(172, 151, INK)
+        b += T(186, 157, "AE/AF ロック", 13, INK, 600, bg=PILL)
+    if state == "qr":
+        # QR のバナー（プレビューの下寄り、倍率の上）
+        by = 560
+        b += f'<rect x="16" y="{by}" width="408" height="64" rx="18" fill="{SHEET}"/>'
+        b += round_btn(48, by + 32, ic_qr(48, by + 32, INK), r=18, fill=SHEET_ROW)
+        b += T(76, by + 27, "QR コード・Web サイト", 12, DIM, 500, bg=SHEET)
+        b += T(76, by + 47, "example.com/menu", 15, INK, 600, bg=SHEET)
+        b += f'<rect x="252" y="{by+14}" width="76" height="36" rx="18" fill="{SHEET_ROW}"/>' + T(290, by + 37, "コピー", 15, INK, 600, "middle", bg=SHEET_ROW)
+        b += f'<rect x="336" y="{by+14}" width="76" height="36" rx="18" fill="{INK}"/>' + T(374, by + 37, "開く", 15, "#000", 600, "middle", bg=INK)
+        b += f'<path d="M150 210 h-20 v20 M290 210 h20 v20 M150 370 h-20 v-20 M290 370 h20 v-20" fill="none" stroke="{INK}" stroke-width="3" stroke-linecap="round"/>'
+        b += '<rect x="160" y="236" width="120" height="110" rx="6" fill="#E4DED3"/>'
+        for i in range(5):
+            for j in range(5):
+                if (i * 7 + j * 3) % 4 != 0:
+                    b += f'<rect x="{172 + j*19}" y="{246 + i*18}" width="14" height="14" fill="#2A221D"/>'
+    if state == "timer":
+        b += f'<circle cx="220" cy="405" r="64" fill="{PILL}"/>'
+        b += T(220, 432, "3", 76, INK, 300, "middle", bg=PILL, font=NUM)
+        b += chip(220, 150, "タイマー 3 秒", fill=PILL, size=13, w=126)
+    if state == "burst":
+        b += chip(220, 150, "連写 12 枚", fill=PILL, size=15, w=120)
+    b += zoom_pill(220, zy, zooms, zsel)
+    if hud:
+        b += hud_bottom(724, "残り 2,418 枚" if state == "hud" else "残り 4,960 枚", "水平 0.3°")
+    if state == "ax5":
+        b += mode_row(760, "写真")
+        # 大きな内容の表示（長押しした部品を拡大して見せるシステムの表示）
+        b += f'<rect x="90" y="330" width="260" height="180" rx="22" fill="{SHEET}"/>'
+        b += T(220, 440, "ビデオ", 53, INK, 600, "middle", bg=SHEET)
+        b += T(220, 486, "（ビデオを長押し中）", 13, DIM, 500, "middle", bg=SHEET)
+    else:
+        b += mode_row(760, "ポートレート" if state == "portrait" else "写真")
+    if state == "empty":
+        b += thumb(40, 812, empty=True)
+    elif state == "burst":
+        b += thumb(40, 812, uid="b", ring=0.6)
+    else:
+        b += thumb(40, 812, uid="a")
+    b += shutter(220, 836, dim=(state == "burst")) + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+def camera_noperm():
+    b = top_row("HEIF 48MP", right=("gear",))
+    b += f'<rect x="0" y="{PY}" width="440" height="{PH}" fill="{SURF}"/>'
+    b += ic_camslash(220, 330, DIM, 1.6)
+    b += T(220, 410, "カメラを使えません", 22, INK, 700, "middle", bg=SURF)
+    b += T(220, 444, "設定アプリで、しずかカメラに", 15, DIM, 400, "middle", bg=SURF)
+    b += T(220, 466, "カメラの使用を許可してください。", 15, DIM, 400, "middle", bg=SURF)
+    b += f'<rect x="130" y="496" width="180" height="50" rx="25" fill="{INK}"/>'
+    b += T(220, 527, "設定を開く", 17, "#000", 600, "middle", bg=INK)
+    b += mode_row(760, "写真")
+    b += thumb(40, 812, uid="n") + shutter(220, 836, dim=True) + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+VY = 106  # ビデオのプレビュー（16:9 = 440×782、y 106〜888。下の操作はプレビューの上に重ねる）
+
+
+def camera_video(state=""):
+    """S-02。state: '' / hud / rec / rec-hud / warn / slow / spatial"""
+    rec = state.startswith("rec") or state == "warn"
+    hud = state.endswith("hud") or state == "hud"
+    b = scene(0, VY, 440, 782, "v")
+    b += ic_level(220, 497)
+    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30"}.get(state, "4K 60 HDR")
+    if rec:
+        b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
+        b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
+        b += T(220, 85, "00:12:48", 17, INK, 600, "middle", bg=REC, font=NUM)
+        b += round_btn(404, 79, ic_torch(404, 79))
+    else:
+        b += top_row(fmt, right=("torch", "gear"))
+    if hud:
+        b += hud_top(VY if not state == "warn" else 160, [("ISO", "200"), ("SS", "1/120"), ("WB", "4200K"), ("記録", "HEVC")])
+    if state == "warn":
+        b += f'<rect x="16" y="114" width="408" height="44" rx="22" fill="{WARN_BG}"/>'
+        b += ic_warn(34, 128) + T(60, 142, "空き容量が少なくなっています　残り約 14 分", 15, WARN, 600, bg=WARN_BG)
+    if state == "spatial":
+        b += chip(220, 150, "2 つのカメラで記録します", fill=PILL, size=13, w=196)
+    zy = 680 if hud else 700
+    b += zoom_pill(220, zy, ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"]), "1")
+    if hud:
+        b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
+    if not rec:
+        b += mode_row(768, {"slow": "スロー", "spatial": "空間ビデオ"}.get(state, "ビデオ"), bg=PILL)
+        b += thumb(40, 836 - 24, uid="v") + shutter(220, 836, "video") + round_btn(376, 836, ic_flip(376, 836), r=24)
+    else:
+        # 録画中：左は静止画のボタン（録画中の静止画、10MP）、中央は停止、右は無し（録画中はカメラを切り替えない）
+        b += f'<circle cx="64" cy="836" r="26" fill="{SURF}"/><circle cx="64" cy="836" r="16" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        b += shutter(220, 836, "stop")
+    return b
+
+
+# ============================================================
+# S-03 記録形式のシート（暗い画面の上のシート）
+# ============================================================
+
+def sheet_frame(top, title):
+    b = f'<rect x="0" y="0" width="{W}" height="{H}" fill="#000" fill-opacity="0.5"/>'
+    b += f'<rect x="0" y="{top}" width="{W}" height="{H-top+40}" rx="34" fill="{SHEET}"/>'
+    b += f'<rect x="200" y="{top+7}" width="40" height="5" rx="2.5" fill="{FAINT}"/>'
+    b += round_btn(44, top + 44, ic_xmark(44, top + 44, INK), r=22, fill=SHEET_ROW)
+    b += T(220, top + 50, title, 17, INK, 600, "middle", bg=SHEET)
+    return b
+
+
+def option_rows(y, rows, x=16, w=408):
+    """rows: (title, sub, checked)"""
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="{len(rows)*62}" rx="14" fill="{SHEET_ROW}"/>'
+    for i, (t, s, on) in enumerate(rows):
+        ry = y + i * 62
+        if i:
+            b += f'<line x1="{x+16}" y1="{ry}" x2="{x+w}" y2="{ry}" stroke="{FAINT}" stroke-width="0.8"/>'
+        b += T(x + 16, ry + 27, t, 17, INK, 400, bg=SHEET_ROW)
+        b += T(x + 16, ry + 48, s, 13, DIM, 400, bg=SHEET_ROW, font=NUM)
+        if on:
+            b += ic_check(x + w - 28, ry + 31, INK)
+    return b
+
+
+def seg(y, items, sel, x=16, w=408, bg=SHEET_ROW):
+    n = len(items)
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="36" rx="18" fill="{bg}"/>'
+    cw = w / n
+    for i, it in enumerate(items):
+        cx = x + cw * i + cw / 2
+        on = it == sel
+        if on:
+            b += f'<rect x="{x + cw*i + 3}" y="{y+3}" width="{cw-6}" height="30" rx="15" fill="#636366"/>'
+        b += T(cx, y + 23, it, 15, INK, 600 if on else 500, "middle", bg="#636366" if on else bg, font=NUM)
+    return b
+
+
+def format_sheet(kind):
+    b = camera_photo() if kind == "photo" else camera_video()
+    if kind == "photo":
+        top = 430
+        b += sheet_frame(top, "写真の記録形式")
+        b += option_rows(top + 84, [
+            ("HEIF 24MP", "5712 × 4284", False),
+            ("HEIF 48MP", "8064 × 6048", True),
+            ("ProRAW 12MP", "4032 × 3024・DNG", False),
+            ("ProRAW 48MP", "8064 × 6048・DNG・1 枚 約 55 MB", False),
+        ])
+        b += T(32, top + 360, "48MP のあいだ、倍率は 0.5・1・2 倍になります。", 13, DIM, 400, bg=SHEET)
+        b += T(32, top + 380, "望遠（4 倍）を使うときは 24MP で記録します。", 13, DIM, 400, bg=SHEET)
+        b += T(32, top + 420, "シャッター", 13, DIM, 600, bg=SHEET)
+        b += seg(top + 432, ["1 枚", "連写"], "1 枚")
+    else:
+        top = 330
+        b += sheet_frame(top, "ビデオの記録形式")
+        y = top + 92
+        for lab, items, sel in (("解像度", ["4K", "1080p"], "4K"), ("フレームレート", ["24", "30", "60", "120"], "60"),
+                                ("色", ["SDR", "HDR"], "HDR"), ("形式", ["HEVC", "ProRes・Log"], "HEVC")):
+            b += T(32, y, lab, 13, DIM, 600, bg=SHEET)
+            b += seg(y + 12, items, sel)
+            y += 84
+        b += T(32, y + 4, "HDR は Dolby Vision で記録します。", 13, DIM, 400, bg=SHEET)
+        b += T(32, y + 24, "ProRes・Log は 4K 30fps までです。", 13, DIM, 400, bg=SHEET)
+        b += T(32, y + 44, "1080p では 30fps まで、スローは 240fps です。", 13, DIM, 400, bg=SHEET)
+        b += T(32, y + 84, "残り 1 時間 52 分（4K 60 HDR）", 15, INK, 600, bg=SHEET, font=NUM)
+    return b
+
+
+# ============================================================
+# S-04 書類モード
+# ============================================================
+
+def camera_document(state="auto"):
+    b, q = doc_scene(0, PY, 440, PH, "d")
+    b += quad_overlay(q)
+    b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
+    # 自動／手動（セグメント）
+    b += f'<rect x="150" y="62" width="140" height="34" rx="17" fill="{SURF}"/>'
+    auto = state == "auto"
+    b += f'<rect x="{153 if auto else 222}" y="65" width="65" height="28" rx="14" fill="#636366"/>'
+    b += T(185, 85, "自動", 15, INK, 700 if auto else 500, "middle", bg="#636366" if auto else SURF)
+    b += T(255, 85, "手動", 15, INK, 500 if auto else 700, "middle", bg=SURF if auto else "#636366")
+    b += round_btn(404, 79, ic_gear(404, 79))
+    if auto:
+        b += chip(220, 660, "そのまま動かさないでください", fill=PILL, size=15, w=250)
+    b += mode_row(760, "書類")
+    # 左：撮ったページ（3 枚）、中央：シャッター（自動のときは輪だけ＝押しても撮れる）、右：完了
+    for i in range(3):
+        b += f'<rect x="{40 + i*4}" y="{812 - i*4}" width="40" height="52" rx="4" fill="#E4DED3" stroke="#000" stroke-width="1"/>'
+    b += f'<circle cx="92" cy="806" r="11" fill="{INK}"/>' + T(92, 811, "3", 13, "#000", 700, "middle", bg=INK, font=NUM)
+    b += shutter(220, 836)
+    if auto:
+        b += f'<circle cx="220" cy="836" r="46" fill="none" stroke="{INK}" stroke-width="2" stroke-dasharray="4 5"/>'
+    b += f'<rect x="326" y="814" width="98" height="44" rx="22" fill="{INK}"/>' + T(375, 842, "完了", 17, "#000", 600, "middle", bg=INK)
+    return b
+
+
+# ============================================================
+# システムの外観に従う画面（S-05〜S-08）
+# ============================================================
+
+def status_bar(p, time="21:14", fill=None):
+    c = fill or p["LABEL"]
+    bg = p["BG"]
+    b = T(72, 38, time, 17, c, 600, "middle", bg=bg, font=NUM)
+    # 電波・Wi-Fi・電池（満表示）
+    for i in range(4):
+        b += f'<rect x="{330 + i*5}" y="{36 - (i+1)*3}" width="3" height="{(i+1)*3}" rx="0.8" fill="{c}"/>'
+    b += f'<path d="M354 28 a10 10 0 0 1 14 0 M357 31 a6 6 0 0 1 8 0" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round"/><circle cx="361" cy="34" r="1.6" fill="{c}"/>'
+    b += f'<rect x="376" y="26" width="26" height="12" rx="3.5" fill="none" stroke="{c}" stroke-opacity="0.5"/><rect x="378" y="28" width="22" height="8" rx="2" fill="{c}"/>'
+    return b
+
+
+def glass_btn(cx, cy, icon, p, r=22, fill=None):
+    return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill or p["CHIP"]}"/>' + icon
+
+
+def toggle(x, y, on, p):
+    return (f'<rect x="{x}" y="{y}" width="63" height="28" rx="14" fill="{p["ON"] if on else p["OFFT"]}"/>'
+            f'<circle cx="{x + (49 if on else 14)}" cy="{y+14}" r="12" fill="#FFFFFF"/>')
+
+
+def viewer(mode, state=""):
+    """S-06 ビューア。state: '' / text / empty"""
+    p = PAL[mode]
+    b = ""
+    if state == "empty":
+        b += status_bar(p)
+        b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+        b += T(220, 90, "しずかカメラ", 17, p["LABEL"], 600, "middle", bg=p["PHOTO_BG"])
+        b += ic_photo(220, 400, p["SUB"], 2.0)
+        b += T(220, 470, "まだ写真はありません", 22, p["LABEL"], 700, "middle", bg=p["PHOTO_BG"])
+        b += T(220, 502, "撮った写真とビデオはここに並びます。", 15, p["SUB"], 400, "middle", bg=p["PHOTO_BG"])
+        b += T(220, 524, "写真アプリの「しずかカメラ」にも入ります。", 15, p["SUB"], 400, "middle", bg=p["PHOTO_BG"])
+        b += f'<rect x="130" y="556" width="180" height="50" rx="25" fill="{p["ACC"]}"/>'
+        b += T(220, 587, "カメラに戻る", 17, "#FFFFFF", 600, "middle", bg=p["ACC"])
+        return b
+    if state == "text":
+        dsc, q = doc_scene(0, 150, 440, 587, "vt", quad=[(20, 170), (420, 170), (420, 717), (20, 717)])
+        b += dsc
+        # 選んだ行のハイライト（Live Text）
+        b += f'<rect x="56" y="244" width="300" height="22" fill="#0A84FF" fill-opacity="0.35"/>'
+        b += f'<rect x="56" y="274" width="300" height="22" fill="#0A84FF" fill-opacity="0.35"/>'
+        b += f'<circle cx="56" cy="242" r="5" fill="#0A84FF"/><circle cx="356" cy="298" r="5" fill="#0A84FF"/>'
+        # 編集メニュー（システム。選んだ範囲の下に出る）
+        b += f'<rect x="96" y="312" width="248" height="42" rx="21" fill="{p["CELL"]}"/>'
+        for i, t in enumerate(["コピー", "すべてを選択", "共有"]):
+            x = [130, 214, 304][i]
+            b += T(x, 339, t, 15, p["LABEL"], 500, "middle", bg=p["CELL"])
+            if i:
+                b += f'<line x1="{[0, 168, 270][i]}" y1="322" x2="{[0, 168, 270][i]}" y2="344" stroke="{p["SEP"]}"/>'
+    else:
+        b += scene(0, 150, 440, 587, "vw")
+    b += status_bar(p)
+    # 上のバー（Liquid Glass のボタン）：戻る・日時・形式
+    b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+    b += T(220, 82, "12月10日", 15, p["LABEL"], 600, "middle", bg=p["PHOTO_BG"])
+    b += T(220, 100, "21:14・HEIF 48MP" if state != "text" else "21:20・書類", 12, p["SUB"], 500, "middle", bg=p["PHOTO_BG"], font=NUM)
+    # 写真の列（フィルムストリップ）
+    for i in range(9):
+        x = 4 + i * 48
+        sel = i == 4
+        fill = "#5E4A3C" if i % 3 else "#3A2F27"
+        if state == "text" and sel:
+            fill = "#E4DED3"
+        b += f'<rect x="{x}" y="{772 if not sel else 766}" width="{44 if not sel else 44}" height="{44 if not sel else 56}" rx="4" fill="{fill}"/>'
+    # 下のツールバー（共有・情報・文字・削除）
+    y = 880
+    b += f'<rect x="20" y="{y-26}" width="400" height="52" rx="26" fill="{p["CHIP"]}"/>'
+    for i, ic in enumerate([ic_share, ic_info, ic_text, ic_trash]):
+        x = 70 + i * 100
+        col = p["ACC"] if (ic is ic_text and state == "text") else p["LABEL"]
+        b += ic(x, y, col)
+    return b
+
+
+def pages_screen(mode):
+    """S-05 書類のまとめ（PDF を作る前の確認）"""
+    p = PAL[mode]
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
+    b += T(220, 90, "書類 3 ページ", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    b += f'<circle cx="400" cy="84" r="22" fill="{p["ACC"]}"/>' + ic_check(400, 84, "#FFFFFF")
+    b += T(24, 150, "2026-12-10 の書類", 28, p["LABEL"], 700, bg=p["BG"], font=NUM)
+    b += T(24, 176, "撮った順に並んでいます。長押しで並べ替えられます。", 13, p["SUB"], 400, bg=p["BG"])
+    for i in range(3):
+        cx = 24 + (i % 2) * 204
+        cy = 200 + (i // 2) * 290
+        b += f'<rect x="{cx}" y="{cy}" width="188" height="250" rx="6" fill="#E4DED3" stroke="{p["SEP"]}"/>'
+        for j in range(10):
+            lw = 140 - (40 if j % 4 == 3 else 0)
+            b += f'<rect x="{cx+20}" y="{cy+28 + j*20}" width="{lw if j else 80}" height="{5 if not j else 3}" rx="1.5" fill="{"#6E665C" if not j else "#A39B90"}"/>'
+        b += T(cx + 94, cy + 274, f"{i+1}", 13, p["SUB"], 600, "middle", bg=p["BG"], font=NUM)
+    # 追加のページ（空き枠）
+    cx, cy = 228, 490
+    b += f'<rect x="{cx}" y="{cy}" width="188" height="250" rx="6" fill="none" stroke="{p["SUB"]}" stroke-dasharray="6 6"/>'
+    b += T(cx + 94, cy + 132, "＋ ページを足す", 15, p["ACC"], 600, "middle", bg=p["BG"])
+    # 下：PDF を作る（主な操作は 1 つ）
+    b += f'<rect x="24" y="852" width="392" height="52" rx="26" fill="{p["ACC"]}"/>'
+    b += T(220, 884, "PDF にして共有", 17, "#FFFFFF", 600, "middle", bg=p["ACC"])
+    b += T(220, 832, "写真アプリにも 3 枚を保存します", 13, p["SUB"], 400, "middle", bg=p["BG"])
+    return b
+
+
+def settings(mode, ax5=False):
+    """S-07 設定（カメラから開くシート。閉じるボタンだけ。変えた設定はすぐに効く）"""
+    p = PAL[mode]
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
+    b += T(220, 90, "設定", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    if ax5:
+        # 最大の文字サイズ（AX5、Body 53pt）。行は縦に積み、値は次の行へ。バーの文字は大きくしない。
+        y = 160
+        rows = [("写真の解像度", "48MP"), ("数値を表示", None, False), ("グリッド", None, True)]
+        b += T(24, y, "撮影", 13, p["SUB"], 600, bg=p["BG"])
+        b += f'<rect x="16" y="{y+12}" width="408" height="640" rx="14" fill="{p["CELL"]}"/>'
+        yy = y + 80
+        b += T(32, yy, "写真の", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += T(32, yy + 64, "解像度", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += T(32, yy + 128, "48MP", 53, p["SUB"], 400, bg=p["CELL"], font=NUM)
+        b += f'<line x1="32" y1="{yy+160}" x2="424" y2="{yy+160}" stroke="{p["SEP"]}"/>'
+        yy += 230
+        b += T(32, yy, "数値を表示", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += toggle(32, yy + 30, False, p)
+        b += f'<line x1="32" y1="{yy+84}" x2="424" y2="{yy+84}" stroke="{p["SEP"]}"/>'
+        yy += 154
+        b += T(32, yy, "グリッド", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += toggle(32, yy + 30, True, p)
+        b += T(24, 900, "（下へスクロールすると続きの項目）", 13, p["SUB"], 400, bg=p["BG"])
+        return b
+    groups = [
+        ("撮影", [("写真の解像度", "48MP", "chev"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
+         ["数値の帯には ISO・シャッター速度・ホワイトバランス・", "残り枚数・水平の角度を出します。"]),
+        ("撮れたときの合図", [("振動", True, "tog"), ("画面を一瞬暗くする", True, "tog")],
+         ["音は鳴らしません。どちらも切ると、撮れたことは", "サムネイルが変わることだけで分かります。"]),
+        ("保存", [("撮影場所を記録", False, "tog"), ("保存先", "しずかカメラ", "val")],
+         ["オンにすると、位置情報の使用を許可するかを尋ねます。"]),
+        ("このアプリについて", [("使うときの注意", "", "chev"), ("バージョン", "1.0", "val")], None),
+    ]
+    y = 128
+    for title, rows, foot in groups:
+        b += T(32, y + 18, title, 13, p["SUB"], 600, bg=p["BG"])
+        y += 28
+        b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*52}" rx="14" fill="{p["CELL"]}"/>'
+        for i, (lab, val, kind) in enumerate(rows):
+            ry = y + i * 52
+            if i:
+                b += f'<line x1="32" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+            b += T(32, ry + 32, lab, 17, p["LABEL"], 400, bg=p["CELL"])
+            if kind == "tog":
+                b += toggle(345, ry + 12, val, p)
+            elif kind == "chev":
+                if val:
+                    b += T(388, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
+                b += f'<path d="M400 {ry+20} l6 6 l-6 6" fill="none" stroke="{p["SUB"]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+            else:
+                b += T(404, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
+        y += len(rows) * 52
+        if foot:
+            for k, ln in enumerate(foot):
+                b += T(32, y + 22 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+            y += 12 + 18 * len(foot)
+        y += 14
+    return b
+
+
+def onboarding(mode, ax5=False):
+    """S-08 初回案内（1 画面）。「続ける」でカメラの許可を尋ねる（マイク・写真は初めて使うときに尋ねる）。"""
+    p = PAL[mode]
+    bg = p["BG"] if mode == "dark" else "#FFFFFF"
+    b = f'<rect width="{W}" height="{H}" fill="{bg}"/>' + status_bar(dict(p, BG=bg))
+    if ax5:
+        b += T(24, 130, "しずかカメラ", 60, p["LABEL"], 700, bg=bg)
+        y = 220
+        for icon, line1, rest in [(ic_silent, "シャッター", ["音を鳴らさずに", "撮ります"]),
+                                  (ic_shield, "人の迷惑に", ["なる撮影は", "しないで", "ください"])]:
+            b += T(24, y, line1, 53, p["LABEL"], 600, bg=bg)
+            for k, r in enumerate(rest):
+                b += T(24, y + 64 * (k + 1), r, 53, p["LABEL"], 600, bg=bg)
+            y += 64 * (len(rest) + 1) + 24
+        b += f'<rect x="0" y="800" width="{W}" height="156" fill="{bg}"/>'
+        b += f'<rect x="24" y="812" width="392" height="88" rx="44" fill="{p["ACC"]}"/>'
+        b += T(220, 870, "続ける", 53, "#FFFFFF", 600, "middle", bg=p["ACC"])
+        b += T(220, 790, "（続きはスクロール）", 13, p["SUB"], 400, "middle", bg=bg)
+        return b
+    b += T(220, 170, "しずかカメラ", 34, p["LABEL"], 700, "middle", bg=bg)
+    b += T(220, 202, "音を鳴らさずに撮るカメラです", 17, p["SUB"], 400, "middle", bg=bg)
+    items = [
+        (lambda x, y: ic_silent(x - 11, y - 9, p["LABEL"]), "シャッター音が鳴りません",
+         ["写真もビデオも、撮れたことは振動と", "画面の明滅でお知らせします。"]),
+        (lambda x, y: ic_lockphone(x, y, p["LABEL"]), "写真は端末の中だけ",
+         ["アカウント登録も通信もありません。", "写真アプリの「しずかカメラ」に入ります。"]),
+        (lambda x, y: ic_shield(x, y, p["LABEL"]), "人の迷惑になる撮影はしない",
+         ["人を無断で撮ること、撮影が禁止された", "場所で使うことはやめてください。"]),
+    ]
+    y = 290
+    for draw, head, lines in items:
+        b += draw(48, y)
+        b += T(84, y + 6, head, 17, p["LABEL"], 600, bg=bg)
+        for k, ln in enumerate(lines):
+            b += T(84, y + 32 + k * 22, ln, 15, p["SUB"], 400, bg=bg)
+        y += 130
+    b += T(220, 784, "次にカメラの使用の許可を尋ねます。", 13, p["SUB"], 400, "middle", bg=bg)
+    b += T(220, 804, "マイクと写真は、初めて使うときに尋ねます。", 13, p["SUB"], 400, "middle", bg=bg)
+    b += f'<rect x="24" y="828" width="392" height="52" rx="26" fill="{p["ACC"]}"/>'
+    b += T(220, 860, "続ける", 17, "#FFFFFF", 600, "middle", bg=p["ACC"])
+    return b
+
+
+# ============================================================
+# iPhone Duo（外側の縦、内側の横：開いた・半分折った）と iPad
+# 位置は近似（Apple は pt 寸法・カメラ位置を公開していない。hig-specs.md 1-2）
+# ============================================================
+
+def side_column(x, top, bottom, mode_sel="写真", vertical_modes=True, bg=GROUND, flip=True):
+    """横に置く操作の列（後端）。上から 設定・ライト・タイマー → モード → シャッター → 写真。"""
+    cx = x
+    b = round_btn(cx, top, ic_gear(cx, top)) + round_btn(cx, top + 50, ic_torch(cx, top + 50)) + round_btn(cx, top + 100, ic_timer(cx, top + 99))
+    mid = (top + bottom) / 2 + 20
+    if vertical_modes:
+        ms = ["ポートレート", "写真", "ビデオ"]
+        for i, m in enumerate(ms):
+            on = m == mode_sel
+            b += T(cx, mid - 110 + i * 30, m, 13 if len(m) > 3 else 15, INK if on else DIM, 700 if on else 500, "middle", bg=bg)
+    b += shutter(cx, mid, r=36)
+    if flip:
+        b += round_btn(cx, mid + 76, ic_flip(cx, mid + 76), r=22)
+    b += thumb(cx - 22, bottom - 44, s=44, uid=f"sc{x}")
+    return b
+
+
+def duo_outer():
+    w, h = 466, 678
+    # プレビュー 4:3（縦）380×507、左寄せ。右の列（後端）に操作。右上の角はカメラ（近似）。
+    b = scene(0, 60, 380, 507, "do") + grid(0, 60, 380, 507) + ic_level(190, 314)
+    b += ic_silent(16, 22) + T(44, 37, "無音", 15, INK, 600)
+    b += chip(190, 31, "HEIF 48MP")
+    b += zoom_pill(190, 530, ["0.5", "1", "2"], "1")
+    b += T(190, 610, "書類　ポートレート", 15, DIM, 500, "end", bg=GROUND)
+    b += T(222, 610, "写真", 15, INK, 700, "middle") + f'<circle cx="222" cy="622" r="2.5" fill="{INK}"/>'
+    b += T(254, 610, "ビデオ　スロー", 15, DIM, 500, bg=GROUND)
+    # 後端の列
+    b += f'<rect x="{w-58}" y="10" width="44" height="44" rx="22" fill="#000" stroke="{FAINT}" stroke-dasharray="3 3"/>'  # 前面カメラ（近似）
+    cx = 423
+    b += round_btn(cx, 92, ic_gear(cx, 92)) + round_btn(cx, 142, ic_torch(cx, 142)) + round_btn(cx, 192, ic_timer(cx, 191))
+    b += shutter(cx, 330, r=36)
+    b += round_btn(cx, 420, ic_flip(cx, 420), r=22)
+    b += thumb(cx - 22, 560, s=44, uid="duo")
+    return doc(w, h, GROUND, b, "iPhone Duo 外側 S-01", home=True)
+
+
+def duo_inner(folded=False):
+    w, h = 951, 669
+    if not folded:
+        # 完全に開いた：プレビュー 4:3（横）832×624、右の列（後端）に操作
+        b = scene(10, 22, 832, 624, "di") + grid(10, 22, 832, 624) + ic_level(426, 334, 90)
+        b += f'<rect x="22" y="31" width="96" height="34" rx="17" fill="{PILL}"/>'
+        b += ic_silent(34, 39) + T(62, 54, "無音", 15, INK, 600, bg=PILL)
+        b += chip(426, 48, "HEIF 48MP")
+        b += zoom_pill(426, 600, ["0.5", "1", "2"], "1")
+        b += side_column(898, 60, 640)
+        return doc(w, h, GROUND, b, "iPhone Duo 内側 横 S-01", home=False)
+    # 半分折った：中央（x 475.5 ±13）に何も置かない。左はプレビュー、右は操作。
+    b = scene(14, 162, 448, 336, "dif") + grid(14, 162, 448, 336) + ic_level(238, 330)
+    b += ic_silent(24, 117) + T(52, 132, "無音", 15, INK, 600)
+    b += chip(400, 126, "HEIF 48MP")
+    b += zoom_pill(238, 560, ["0.5", "1", "2"], "1")
+    b += f'<line x1="475.5" y1="0" x2="475.5" y2="{h}" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
+    rx = 489
+    b += round_btn(rx + 40, 60, ic_gear(rx + 40, 60)) + round_btn(rx + 90, 60, ic_torch(rx + 90, 60)) + round_btn(rx + 140, 60, ic_timer(rx + 140, 59))
+    b += mode_row(330, "写真", cx=rx + 230, width=w) if False else (
+        T(rx + 120, 330, "ポートレート", 15, DIM, 500, "middle") + T(rx + 230, 330, "写真", 15, INK, 700, "middle")
+        + T(rx + 320, 330, "ビデオ", 15, DIM, 500, "middle") + f'<circle cx="{rx+230}" cy="342" r="2.5" fill="{INK}"/>')
+    b += thumb(rx + 60, 456, s=48, uid="dfo") + shutter(rx + 230, 480, r=44) + round_btn(rx + 400, 480, ic_flip(rx + 400, 480), r=24)
+    return doc(w, h, GROUND, b, "iPhone Duo 内側 横 半分折り S-01", home=False)
+
+
+def ipad_landscape():
+    w, h = 1376, 1032
+    b = scene(0, 0, w, h, "ip") + grid(0, 0, w, h) + ic_level(688, 516, 120)
+    b += f'<rect x="1250" y="24" width="112" height="{h-48}" rx="56" fill="{PILL}"/>'
+    b += f'<rect x="20" y="29" width="96" height="34" rx="17" fill="{PILL}"/>'
+    b += ic_silent(32, 37) + T(60, 52, "無音", 15, INK, 600, bg=PILL) + chip(618, 46, "HEIF 48MP", fill=PILL)
+    b += zoom_pill(618, 980, ["0.5", "1", "2"], "1")
+    cx = 1306
+    b += round_btn(cx, 60, ic_gear(cx, 60)) + round_btn(cx, 110, ic_torch(cx, 110)) + round_btn(cx, 160, ic_timer(cx, 159))
+    for i, m in enumerate(["書類", "ポートレート", "写真", "ビデオ", "スロー"]):
+        on = m == "写真"
+        b += T(cx, 390 + i * 34, m, 13 if len(m) > 3 else 15, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+    b += shutter(cx, 620, r=40)
+    b += round_btn(cx, 730, ic_flip(cx, 730), r=24)
+    b += thumb(cx - 24, 930, s=48, uid="ipl")
+    return doc(w, h, GROUND, b, "iPad 横 S-01", home=False)
+
+
+def ipad_narrow():
+    w, h = 600, 1032
+    b = scene(0, 110, 600, 800, "ipn") + grid(0, 110, 600, 800) + ic_level(300, 510)
+    b += ic_silent(22, 56) + T(50, 71, "無音", 15, INK, 600)
+    b += chip(300, 65, "HEIF 48MP")
+    b += round_btn(560, 65, ic_gear(560, 65)) + round_btn(514, 65, ic_torch(514, 65)) + round_btn(468, 65, ic_timer(468, 64))
+    b += zoom_pill(300, 870, ["0.5", "1", "2"], "1")
+    b += mode_row(940, "写真", cx=300, width=600)
+    b += thumb(60, 966, uid="ipn") + shutter(300, 990, r=34) + round_btn(540, 990, ic_flip(540, 990), r=22)
+    return doc(w, h, GROUND, b, "iPad 細いウィンドウ S-01", home=False)
+
+
+# ============================================================
+# 書き出し
+# ============================================================
+
+def write(name, svg_text):
+    (OUT / name).write_text(svg_text, encoding="utf-8")
+
+
+def cam(name, body):
+    """暗い画面：light と dark に同じ内容を書く。"""
+    write(f"iphone-large-{name}.svg", doc(W, H, GROUND, body, name, island=ISLAND))
+
+
+def sys_screen(name, fn, **kw):
+    for m in ("light", "dark"):
+        p = PAL[m]
+        bg = p["PHOTO_BG"] if name.startswith("S-06") else p["BG"]
+        write(f"iphone-large-{name}-{m}.svg", doc(W, H, bg, fn(m, **kw), name, island=ISLAND, home_fill=p["LABEL"]))
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    for f in OUT.glob("*.svg"):
+        f.unlink()
+    for st in ["", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
+        cam("S-01" + (f"-{st}" if st else ""), camera_photo(st))
+    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial"]:
+        cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
+    cam("S-03-photo", format_sheet("photo"))
+    cam("S-03-video", format_sheet("video"))
+    cam("S-04", camera_document("auto"))
+    cam("S-04-manual", camera_document("manual"))
+    sys_screen("S-05", pages_screen)
+    sys_screen("S-06", viewer)
+    sys_screen("S-06-text", viewer, state="text")
+    sys_screen("S-06-empty", viewer, state="empty")
+    sys_screen("S-07", settings)
+    sys_screen("S-07-ax5", settings, ax5=True)
+    sys_screen("S-08", onboarding)
+    sys_screen("S-08-ax5", onboarding, ax5=True)
+    write("iphone-duo-outer-S-01.svg", duo_outer())
+    write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
+    write("iphone-duo-inner-landscape-S-01-folded.svg", duo_inner(True))
+    write("ipad-landscape-S-01.svg", ipad_landscape())
+    write("ipad-narrow-S-01.svg", ipad_narrow())
+    print("built", len(list(OUT.glob("*.svg"))))
