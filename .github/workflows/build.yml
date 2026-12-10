@@ -36,3 +36,12 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
+      - name: Check app icon
+        run: |
+          set -euo pipefail
+          grep -E "AppIcon\.icon|CompileAssetCatalog|actool" build.log | head -20 || true
+          app=$(find ~/Library/Developer/Xcode/DerivedData -path "*Debug-iphoneos/ShizukaCamera.app" -maxdepth 6 -type d | head -n 1)
+          echo "app: $app"
+          ls "$app" | grep -E "AppIcon|Assets.car"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$app/Info.plist"
+          xcrun assetutil --info "$app/Assets.car" | grep -E '"Name"|"AssetType"|"Appearance"' | sort | uniq -c | head -40
