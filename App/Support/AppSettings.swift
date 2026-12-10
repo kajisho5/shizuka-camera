@@ -19,6 +19,7 @@ final class AppSettings {
         static let videoResolution = "camera.videoResolution"
         static let videoFps = "camera.videoFps"
         static let videoHDR = "camera.videoHDR"
+        static let safeZone = "settings.safeZone"
     }
 
     private let defaults: UserDefaults
@@ -41,6 +42,8 @@ final class AppSettings {
     var mode: CaptureMode { didSet { defaults.set(mode.rawValue, forKey: Key.mode) } }
     /// 写真の解像度（F3）。既定は 48MP（design-spec の S-07。Phase 0 で無音を確かめた寸法）
     var photoResolution: PhotoResolution { didSet { defaults.set(photoResolution.rawValue, forKey: Key.photoResolution) } }
+    /// SNS の隠れやすい場所の目安をビデオのプレビューに重ねる（F18）。既定はオフ
+    var safeZone: SafeZone { didSet { defaults.set(safeZone.rawValue, forKey: Key.safeZone) } }
     /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
     var video: VideoSpec {
         didSet {
@@ -57,6 +60,7 @@ final class AppSettings {
             Key.timer: 0, Key.torch: false, Key.front: false, Key.zoom: 1.0,
             Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
+            Key.safeZone: SafeZone.off.rawValue,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -70,6 +74,7 @@ final class AppSettings {
         zoom = defaults.double(forKey: Key.zoom)
         mode = CaptureMode(rawValue: defaults.string(forKey: Key.mode) ?? "") ?? .photo
         photoResolution = PhotoResolution(rawValue: defaults.integer(forKey: Key.photoResolution)) ?? .mp48
+        safeZone = SafeZone(rawValue: defaults.string(forKey: Key.safeZone) ?? "") ?? .off
         let fps = defaults.integer(forKey: Key.videoFps)
         video = VideoSpec(
             resolution: VideoResolution(rawValue: defaults.string(forKey: Key.videoResolution) ?? "") ?? .uhd,

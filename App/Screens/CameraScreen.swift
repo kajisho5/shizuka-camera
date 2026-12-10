@@ -245,6 +245,9 @@ struct CameraScreen: View {
     private func overlays(size: CGSize, bottomInset: CGFloat) -> some View {
         if model.permission == .allowed {
             ZStack {
+                if isVideo, let z = settings.safeZone.insets {
+                    SafeZoneOverlay(insets: z, name: settings.safeZone.name)
+                }
                 if settings.grid { GridLines().allowsHitTesting(false) }
                 if settings.level && !level.flat {
                     LevelMark(angle: level.angle, isLevel: level.isLevel)
@@ -488,6 +491,52 @@ private struct ZoomPill: View {
         }
         .padding(.horizontal, 6)
         .background(Capsule().fill(Theme.pill))
+    }
+}
+
+/// SNS の隠れやすい場所を薄く暗くし、残る範囲を細い線で囲む（F18）。録画には入らない
+private struct SafeZoneOverlay: View {
+    let insets: SafeZone.Insets
+    let name: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let top = h * insets.top, bottom = h * (1 - insets.bottom)
+            let left = w * insets.left, right = w * (1 - insets.right)
+            let colLeft = right - w * insets.columnWidth
+            let colTop = max(top, h * insets.columnTop)
+            // 残る範囲（右下の列のぶんを欠いた形）
+            let safe = Path { p in
+                p.move(to: CGPoint(x: left, y: top))
+                p.addLine(to: CGPoint(x: right, y: top))
+                if insets.columnWidth > 0 && colTop < bottom {
+                    p.addLine(to: CGPoint(x: right, y: colTop))
+                    p.addLine(to: CGPoint(x: colLeft, y: colTop))
+                    p.addLine(to: CGPoint(x: colLeft, y: bottom))
+                } else {
+                    p.addLine(to: CGPoint(x: right, y: bottom))
+                }
+                p.addLine(to: CGPoint(x: left, y: bottom))
+                p.closeSubpath()
+            }
+            ZStack(alignment: .topLeading) {
+                Path { p in
+                    p.addRect(CGRect(x: 0, y: 0, width: w, height: h))
+                    p.addPath(safe)
+                }
+                .fill(Color.black.opacity(0.35), style: FillStyle(eoFill: true))
+                safe.stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                Text("\(name) の目安")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.ink.opacity(0.85))
+                    .padding(.horizontal, 6)
+                    .position(x: left + 50, y: max(top - 10, 10))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) で隠れやすい場所の目安を表示中")
     }
 }
 

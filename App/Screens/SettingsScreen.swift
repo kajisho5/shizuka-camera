@@ -31,6 +31,17 @@ struct SettingsScreen: View {
                     Toggle("水準器", isOn: $settings.level)
                 }
                 Section {
+                    Picker("SNS の目安を表示", selection: $settings.safeZone) {
+                        ForEach(SafeZone.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                } header: {
+                    Text("ビデオ")
+                } footer: {
+                    Text("縦持ちで録るとき、その SNS の文字やボタンに隠れやすい場所をプレビューに薄く重ねます。録画には入りません。TikTok と YouTube ショートは各社の公式の型紙の値、Instagram リールは広く使われている目安です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Section {
                     Toggle("振動", isOn: $settings.haptic)
                     Toggle("画面を一瞬暗くする", isOn: $settings.dim)
                 } header: {

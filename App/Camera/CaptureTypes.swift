@@ -55,3 +55,53 @@ struct CaptureConfig: Equatable {
     var photoResolution: PhotoResolution
     var video: VideoSpec
 }
+
+/// 縦の動画を SNS に載せたとき、アプリの文字やボタンに隠れやすい場所の目安（F18）。
+/// プレビューにだけ薄く重ね、録画には入れない。値は縦 9:16 の画面に対する割合。
+enum SafeZone: String, CaseIterable, Identifiable {
+    case off
+    case tiktok
+    case shorts
+    case reels
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .off: return "オフ"
+        case .tiktok: return "TikTok"
+        case .shorts: return "YouTube ショート"
+        case .reels: return "Instagram リール"
+        }
+    }
+
+    /// 隠れやすい帯（上・下・左・右）と、右下の縦の列（ボタンが並ぶ所）
+    struct Insets {
+        var top: Double
+        var bottom: Double
+        var left: Double
+        var right: Double
+        /// 右の列の幅（右の帯の内側にさらに足す）と、その列が始まる高さ（上からの割合）
+        var columnWidth: Double = 0
+        var columnTop: Double = 1
+    }
+
+    var insets: Insets? {
+        switch self {
+        case .off:
+            return nil
+        case .tiktok:
+            // TikTok 広告ヘルプの In-Feed の型紙（720×1280）：上 160、下 440、左右 80、右の列 幅 120・下から 720
+            // https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads
+            return Insets(top: 160 / 1280, bottom: 440 / 1280, left: 80 / 720, right: 80 / 720,
+                          columnWidth: 120 / 720, columnTop: (1280 - 720) / 1280)
+        case .shorts:
+            // YouTube「Universal Video Ad Safe Zones」の縦（1080×1920）：上 288、下 672、左 48、右 192
+            // https://services.google.com/fh/files/misc/universalsafezones-youtube.pdf
+            return Insets(top: 288 / 1920, bottom: 672 / 1920, left: 48 / 1080, right: 192 / 1080)
+        case .reels:
+            // 上 14%、下 35%、左右 6%。広く使われている目安で、Meta の公式ページの本文では未確認
+            return Insets(top: 0.14, bottom: 0.35, left: 0.06, right: 0.06)
+        }
+    }
+}

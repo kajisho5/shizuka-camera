@@ -229,3 +229,21 @@ LM-Cam（https://www.lm-cam.net/ ）のような、iPhone を配信ソフトの�
 タリー・タイムコード、グリーンバック・背景ぼかし。
 別のリポジトリで、詳細設計書とデザインからやり直す（まだ着手していない）。
 
+## F18. SNS の目安を重ねる（2026-12-10 追加）
+
+- 振る舞い：設定の「ビデオ」→「SNS の目安を表示」で TikTok／YouTube ショート／Instagram リールを選ぶと、
+  ビデオのプレビューに、その SNS の文字やボタンに隠れやすい場所を薄く暗く重ね、残る範囲を点線で囲む。
+  録画には入れない。既定はオフ。縦持ちで録る 9:16 の動画を前提にした目安。
+- 値（縦 9:16 の画面に対する割合）：
+  - TikTok：In-Feed 広告の公式の型紙（720×1280）から読んだ値。上 160、下 440、左右 80、右下の列（幅 120、下から 720 の高さまで）。
+    出典：https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads （「In-Feed-Standard Version LTR .zip」の Feed.png）
+  - YouTube ショート：YouTube の「Universal Video Ad Safe Zones」の縦（1080×1920）。上 288、下 672、左 48、右 192。
+    出典：https://services.google.com/fh/files/misc/universalsafezones-youtube.pdf
+  - Instagram リール：上 14%、下 35%、左右 6%。第三者の資料で広く使われている値。
+    Meta の公式ページ（https://www.facebook.com/business/help/980593475366490 ）の本文は読み取れず、未確認。
+- どれも広告向けの資料で、ふつうの投稿の画面とは少し違うことがある。各社の画面が変われば値も変わる。
+- 受け入れ条件：
+  - 選んだ SNS の目安がビデオのプレビューだけに出て、写真のモードと録ったファイルには出ない。
+  - 目安を出していても、ピント合わせ・倍率・明るさの操作がそのまま使える。
+- モック：描いていない（利用者の「どんどん進めて」の指示で実装を先にした）。
+
