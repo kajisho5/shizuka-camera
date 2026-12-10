@@ -793,7 +793,7 @@ def settings(mode, ax5=False):
         y = 160
         rows = [("写真の解像度", "48MP"), ("数値を表示", None, False), ("グリッド", None, True)]
         b += T(24, y, "撮影", 13, p["SUB"], 600, bg=p["BG"])
-        b += f'<rect x="16" y="{y+12}" width="408" height="640" rx="14" fill="{p["CELL"]}"/>'
+        b += f'<rect x="16" y="{y+12}" width="408" height="712" rx="14" fill="{p["CELL"]}"/>'
         yy = y + 80
         b += T(32, yy, "写真の", 53, p["LABEL"], 400, bg=p["CELL"])
         b += T(32, yy + 64, "解像度", 53, p["LABEL"], 400, bg=p["CELL"])
@@ -802,12 +802,20 @@ def settings(mode, ax5=False):
               f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
         b += f'<line x1="32" y1="{yy+160}" x2="424" y2="{yy+160}" stroke="{p["SEP"]}"/>'
         yy += 230
+        # LUT の行（標準の S-07 と同じ位置）。名前を大きく、「4 個」と chevron は次の行へ
+        b += T(32, yy, "LUT", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += T(32, yy + 64, "4 個", 53, p["SUB"], 400, bg=p["CELL"])
+        b += (f'<path d="M150 {yy+30} l12 12 l-12 12" fill="none" stroke="{p["SUB"]}" '
+              f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
+        b += f'<line x1="32" y1="{yy+96}" x2="424" y2="{yy+96}" stroke="{p["SEP"]}"/>'
+        yy += 166
         b += T(32, yy, "数値を表示", 53, p["LABEL"], 400, bg=p["CELL"])
         b += toggle(32, yy + 30, False, p)
         b += f'<line x1="32" y1="{yy+84}" x2="424" y2="{yy+84}" stroke="{p["SEP"]}"/>'
         yy += 154
         b += T(32, yy, "グリッド", 53, p["LABEL"], 400, bg=p["CELL"])
         b += toggle(32, yy + 30, True, p)
+        # 水準器以降はスクロールで続く
         b += T(24, 900, "（下へスクロールすると続きの項目）", 13, p["SUB"], 400, bg=p["BG"])
         return b
     groups = [
