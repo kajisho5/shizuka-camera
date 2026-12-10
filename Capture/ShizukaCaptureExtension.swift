@@ -1,3 +1,4 @@
+import ExtensionKit
 import LockedCameraCapture
 import SwiftUI
 
@@ -16,11 +17,13 @@ struct ShizukaCaptureExtension: LockedCameraCaptureExtension {
 struct LockedCameraView: View {
     @State private var settings: AppSettings
     @State private var model: CameraModel
+    /// アプリから渡された設定を読み終えたか（読み終えてからカメラを動かす）
+    @State private var ready = false
 
     init(session: LockedCameraCaptureSession) {
         // 拡張の入れ物の設定は使い捨て。毎回アプリから渡された設定で始める
         let s = AppSettings(defaults: UserDefaults(suiteName: "locked-capture") ?? .standard)
-        if let ctx = ShizukaCaptureIntent.appContext { s.apply(ctx) } else { s.apply(AppSettings.lockedDefault) }
+        s.apply(AppSettings.lockedDefault)
         _settings = State(initialValue: s)
         let ref = ModelRef()
         let host = HostActions(
@@ -35,7 +38,23 @@ struct LockedCameraView: View {
     }
 
     var body: some View {
-        CameraScreen(model: model, settings: settings)
+        Group {
+            if ready {
+                CameraScreen(model: model, settings: settings)
+            } else {
+                Color.black.ignoresSafeArea()
+            }
+        }
+        .task {
+            // アプリがまだ設定を渡していない（入れてから一度も開いていない）ときは nil。そのときは既定の設定で撮る。
+            // 読めなかったときも撮れないよりはよいので既定で始め、そのことを知らせる
+            do {
+                if let ctx = try await ShizukaCaptureIntent.appContext { settings.apply(ctx) }
+            } catch {
+                model.show(notice: "アプリの設定を読めなかったので、最初の設定で開きました")
+            }
+            ready = true
+        }
     }
 
     /// ロックを外してアプリを開く（ロック中ならシステムが認証を求める）
