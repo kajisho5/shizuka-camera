@@ -20,7 +20,7 @@ jobs:
       bundle_id: com.seventhwell.ShizukaCamera
       project: ShizukaCamera.xcodeproj
       scheme: ShizukaCamera
-      xcode: "26"
+      xcode: "27"
       runner: macos-26
       pre_build: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
     secrets: inherit

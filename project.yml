@@ -5,7 +5,7 @@ name: ShizukaCamera
 options:
   bundleIdPrefix: com.seventhwell
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "27.0"
   createIntermediateGroups: true
 settings:
   base:

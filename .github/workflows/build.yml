@@ -19,10 +19,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         run: |
           set -euo pipefail
-          xcode=$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -n 1)
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_27*.app | grep -vi beta | sort -V | tail -n 1)
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
       - name: Generate project
