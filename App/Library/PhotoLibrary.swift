@@ -238,7 +238,7 @@ final class PhotoLibrary: @unchecked Sendable {
     func exportVideo(_ asset: PHAsset) async -> URL? {
         let resources = PHAssetResource.assetResources(for: asset)
         guard let res = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(res.filename)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(res.filename ?? "video.mov")
         try? FileManager.default.removeItem(at: url)
         let opts = PHAssetResourceRequestOptions()
         opts.isNetworkAccessAllowed = false
