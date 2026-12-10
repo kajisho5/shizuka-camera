@@ -21,7 +21,11 @@ DIRS = [os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Prof
         os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")]
 
 
-def call(method, path, body=None):
+class _Retry(Exception):
+    pass
+
+
+def call(method, path, body=None, retry_ok=False):
     now = int(time.time())
     tok = jwt.encode({"iss": ISSUER, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}, KEY,
                      algorithm="ES256", headers={"kid": KEY_ID, "typ": "JWT"})
@@ -32,13 +36,26 @@ def call(method, path, body=None):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
+        if retry_ok and e.code >= 500:
+            raise _Retry(f"HTTP {e.code}")
         print(f"{method} {path.split('?')[0]} -> HTTP {e.code}")
         print(e.read().decode(errors="replace")[:3000])
         sys.exit(1)
 
 
 def get(path):
-    return call("GET", path)
+    # 読むだけの呼び出しは、時間切れや Apple 側の一時的な失敗（5xx）のときに待ってやり直す。
+    # 2026-12-10 の testflight の run 48667823038 で、/v1/bundleIds が 2 回続けて 60 秒の時間切れになった。
+    waits = [10, 30, 60]
+    for attempt in range(len(waits) + 1):
+        try:
+            return call("GET", path, retry_ok=True)
+        except (TimeoutError, urllib.error.URLError, _Retry) as e:
+            if attempt == len(waits):
+                print(f"GET {path.split('?')[0]} が {attempt + 1} 回とも失敗: {e}")
+                sys.exit(1)
+            print(f"GET {path.split('?')[0]} が失敗（{e}）。{waits[attempt]} 秒待ってやり直す")
+            time.sleep(waits[attempt])
 
 
 def decode(content):
