@@ -7,10 +7,10 @@
 - Phase 0（無音化の検証）：完了。詳細は docs/03 §2.2、採否は docs/02 F13。
 - Phase 0.5（デザイン）：完了・承認済み。設計書 design/design-spec.md、モック design/mocks/、一覧 design/overview/。
   追加の機能 F14（縦横比）・F15（LUT）・F16（前後同時）・F17（マイク）も設計済み。配信用（NDI など）は別アプリにすると決定（docs/02 末尾）。
-- Phase 1（写真の MVP）：実装して TestFlight に送った（0.0.1 ビルド 13）。本体は App/。実機での確認待ち。
+- Phase 1（写真の MVP）：実装して TestFlight に送った（0.0.1 ビルド 14）。本体は App/。実機での確認待ち。
   - 写真は 12MP（4032×3024）。24MP／48MP の切り替えは Phase 2（F3）。
   - ビルドの確認は Actions「build」（push で動く、署名なし）。TestFlight は Actions「testflight」を手動実行（このブランチでも可）。
-  - 注意：App Store Connect から「2027 年 4 月からは iOS 27 SDK が必要」と警告が出ている（今は Xcode 26 の iOS 26.5 SDK）。
+  - iOS 27 SDK（Xcode 27.2、Actions のランナー xcode-27）でビルドし、対応 OS は iOS 27 以降。最新は 0.0.1 ビルド 14。
 
 ## 次にやること
 
