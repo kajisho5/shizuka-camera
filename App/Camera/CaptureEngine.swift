@@ -36,6 +36,9 @@ struct CameraState: Equatable {
     var rawAvailable = false
     /// ProRAW（DNG）で撮っているか
     var raw = false
+    /// スロー（1080p・240fps）と空間ビデオを録れる機種か（F13。モードの列に出すか）
+    var slowAvailable = false
+    var spatialAvailable = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -112,8 +115,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var displayScale: Double = 1
     /// 48MP の単体カメラの構成か（F3）
     private var in48 = false
+    /// 空間ビデオのあいだは倍率を変えない（Phase 0 の T7h は倍率を変えずに記録を確かめた）
+    private var zoomLocked = false
     /// 24MP（後から仕上げる方式）がこの機種で使えないと分かった
     private var deferredUnsupported = false
+    /// Log のフォーマットはあるのに ProRes で記録できなかった（保存先などの条件）。以後 Log を選べなくする
+    private var proResUnsupported = false
+    /// 空間ビデオのフォーマットを使っても、記録の側で空間ビデオにできなかった。以後出さない
+    private var spatialUnsupported = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
 
@@ -196,6 +205,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
     }
 
+    /// 空間ビデオに使う 2 つの背面カメラ（メインと超広角。Phase 0 の T7h）
+    private func spatialBack() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+    }
+
     private func ultraBack() -> AVCaptureDevice? {
         AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
     }
@@ -223,6 +237,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// 背面で選べる写真の解像度
+    /// スローと空間ビデオを録れるか（モードの列に出すか）
+    private func computeVideoKinds() {
+        state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
+        state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil
+    }
+
     private func computePhotoOptions() -> [PhotoResolution] {
         var r: [PhotoResolution] = []
         if !deferredUnsupported, let v = virtualBack(), Self.format(of: v, photo: PhotoResolution.mp24.dimensions) != nil {
@@ -244,6 +264,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
         let photoOptions = computePhotoOptions()
         state.photoOptions = photoOptions
+        computeVideoKinds()
         state.mode = c.mode
 
         var photoRes: PhotoResolution?
@@ -265,7 +286,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
             }
         case .video:
-            target = c.front ? frontCamera() : virtualBack()
+            // スロー・空間ビデオは背面だけ（Phase 0 で確かめたカメラ）。前面のときも背面で録る
+            switch c.video.kind {
+            case .slow: target = mainBack()
+            case .spatial: target = spatialBack()
+            case .normal: target = c.front ? frontCamera() : virtualBack()
+            }
         case .document:
             // 書類は背面だけ（紙に向けて撮るため）
             target = virtualBack()
@@ -281,6 +307,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             photoOutput.isAutoDeferredPhotoDeliveryEnabled = false
         }
 
+        let autoAudio = !c.manualAudio
+        if session.automaticallyConfiguresApplicationAudioSession != autoAudio {
+            session.automaticallyConfiguresApplicationAudioSession = autoAudio
+        }
         session.beginConfiguration()
         if device != dev {
             let old = input
@@ -321,14 +351,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
             }
-            attachAudioIfAllowed()
+            if c.noAudio {
+                detachAudio()
+            } else {
+                attachAudioIfAllowed()
+            }
         } else {
             if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
-            if let audioInput {
-                session.removeInput(audioInput)
-                self.audioInput = nil
-            }
-            state.audio = false
+            detachAudio()
         }
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
         session.automaticallyConfiguresCaptureDeviceForWideColor = c.mode == .photo
@@ -341,6 +371,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard let device else { return }
         let isMain48 = c.mode == .photo && photoRes == .mp48
         in48 = isMain48
+        zoomLocked = c.mode == .video && c.video.kind == .spatial
 
         // フォーマットと写真の寸法
         var photoDims: CMVideoDimensions?
@@ -360,24 +391,75 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.videoOptions = []
             state.video = nil
         case .video:
-            let hevc = movieOutput.availableVideoCodecTypes.contains(.hevc)
-            let options = Self.videoOptions(for: device, hevc: hevc)
-            let spec = Self.nearest(c.video, in: options)
-            if let spec, let fmt = Self.videoFormat(device, spec) {
-                let space: AVCaptureColorSpace = spec.hdr ? .HLG_BT2020 : (fmt.supportedColorSpaces.contains(.sRGB) ? .sRGB : .P3_D65)
-                setActiveFormat(fmt, fps: spec.fps, colorSpace: space)
+            var spec: VideoSpec?
+            switch c.video.kind {
+            case .slow:
+                if let fmt = Self.slowFormat(device) {
+                    setActiveFormat(fmt, fps: VideoSpec.slow.fps, colorSpace: Self.sdrSpace(fmt))
+                    spec = .slow
+                }
+                state.videoOptions = []
+            case .spatial:
+                if let fmt = Self.spatialFormat(device) {
+                    setActiveFormat(fmt, fps: VideoSpec.spatial.fps, colorSpace: nil)
+                    spec = .spatial
+                }
+                state.videoOptions = []
+            case .normal:
+                // HEVC が使えるかは、HEVC で記録できるフォーマット（8bit／x420）にしてから確かめる
+                let options = Self.videoOptions(for: device, hevc: true, proRes: !proResUnsupported)
+                spec = Self.nearest(c.video, in: options)
+                if let s = spec, let fmt = Self.videoFormat(device, s) {
+                    let space: AVCaptureColorSpace = s.log ? .appleLog : s.hdr ? .HLG_BT2020 : Self.sdrSpace(fmt)
+                    setActiveFormat(fmt, fps: s.fps, colorSpace: space)
+                }
+                let hevc = movieOutput.availableVideoCodecTypes.contains(.hevc)
+                state.videoOptions = hevc ? options : options.filter { !$0.hdr }
             }
-            state.videoOptions = options
             state.video = spec
             // 録画中の静止画：このフォーマットで出せる一番大きい寸法（Phase 0 では 4K 録画中に約 10MP）
             photoDims = device.activeFormat.supportedMaxPhotoDimensions.max { Self.pixels($0) < Self.pixels($1) }
             if let conn = movieOutput.connection(with: .video) {
-                if hevc {
+                let codecs = movieOutput.availableVideoCodecTypes
+                if spec?.log == true {
+                    // Apple Log は ProRes でしか記録できない（Phase 0 の T7g3）
+                    guard let pr = [AVVideoCodecType.proRes422HQ, .proRes422].first(where: { codecs.contains($0) }) else {
+                        proResUnsupported = true
+                        reconfigure(c, zoom: zoom)
+                        return
+                    }
+                    movieOutput.setOutputSettings([AVVideoCodecKey: pr], for: conn)
+                } else if codecs.contains(.hevc) {
                     movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                } else if spec?.hdr == true {
+                    // HDR は HEVC で記録する。HEVC が使えないなら HDR をやめて組み直す（SDR を HDR と偽らない）
+                    var sdr = c
+                    sdr.video.hdr = false
+                    config = sdr
+                    reconfigure(sdr, zoom: zoom)
+                    return
                 }
-                if conn.isVideoStabilizationSupported {
+                if spec?.kind == .spatial {
+                    // 手ぶれ補正を cinematicExtendedEnhanced にすると空間ビデオを記録できるようになる（Phase 0 の T7h）
+                    if conn.isVideoStabilizationSupported {
+                        conn.preferredVideoStabilizationMode = .cinematicExtendedEnhanced
+                    }
+                } else if conn.isVideoStabilizationSupported {
                     conn.preferredVideoStabilizationMode = .auto
                 }
+            }
+            let wantSpatial = spec?.kind == .spatial
+            if wantSpatial && !movieOutput.isSpatialVideoCaptureSupported {
+                spatialUnsupported = true
+                state.spatialAvailable = false
+                var normal = c
+                normal.video = VideoSpec(resolution: .hd, fps: 30, hdr: false)
+                config = normal
+                reconfigure(normal, zoom: zoom)
+                return
+            }
+            if movieOutput.isSpatialVideoCaptureSupported, movieOutput.isSpatialVideoCaptureEnabled != wantSpatial {
+                movieOutput.isSpatialVideoCaptureEnabled = wantSpatial
             }
         }
 
@@ -471,28 +553,69 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return t == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || t == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
     }
 
-    /// その記録形式で録れるフォーマット。SDR は 8bit、HDR は 10bit を優先し、同じなら静止画が大きいもの
+    /// 'x422'：10bit 4:2:2。ProRes でしか記録できない（Phase 0 の T7e2・T7g3）
+    private static let x422 = FourCharCode(0x78343232)
+
+    private static func subType(_ f: AVCaptureDevice.Format) -> FourCharCode {
+        CMFormatDescriptionGetMediaSubType(f.formatDescription)
+    }
+
+    private static func maxFPS(_ f: AVCaptureDevice.Format) -> Double {
+        f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
+    }
+
+    private static func sdrSpace(_ f: AVCaptureDevice.Format) -> AVCaptureColorSpace {
+        f.supportedColorSpaces.contains(.sRGB) ? .sRGB : .P3_D65
+    }
+
+    /// スロー：1080p で 240fps を出せる 8bit のフォーマット（Phase 0 の T7f）
+    private static func slowFormat(_ d: AVCaptureDevice) -> AVCaptureDevice.Format? {
+        d.formats.last { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return dim.width == 1920 && dim.height == 1080 && maxFPS(f) >= 240 && !is10Bit(f) && subType(f) != x422
+        }
+    }
+
+    /// 空間ビデオを記録できるフォーマット（Phase 0 の T7h）
+    private static func spatialFormat(_ d: AVCaptureDevice) -> AVCaptureDevice.Format? {
+        d.formats.last { $0.isSpatialVideoCaptureSupported }
+    }
+
+    /// その記録形式で録れるフォーマット。SDR は 8bit、HDR は 10bit（x420）を優先し、同じなら静止画が大きいもの。
+    /// Log は x422 で Apple Log を選べ、最大 60fps 以下のもの（120fps まで出せるものでは録画の開始で落ちた。Phase 0 の T7g1）
     private static func videoFormat(_ d: AVCaptureDevice, _ s: VideoSpec) -> AVCaptureDevice.Format? {
         let candidates = d.formats.filter { f in
             let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
             guard dim.width == s.resolution.width, dim.height == s.resolution.height else { return false }
             let fps = Double(s.fps)
             guard f.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }) else { return false }
+            if s.log {
+                return subType(f) == x422 && f.supportedColorSpaces.contains(.appleLog) && maxFPS(f) < 61
+            }
+            // x422 は HEVC で記録できない
+            guard subType(f) != x422 else { return false }
             return s.hdr ? f.supportedColorSpaces.contains(.HLG_BT2020) : true
         }
+        if s.log { return candidates.first }
         let preferred = candidates.filter { is10Bit($0) == s.hdr }
         let pool = preferred.isEmpty ? candidates : preferred
         func best(_ f: AVCaptureDevice.Format) -> Int { f.supportedMaxPhotoDimensions.map(pixels).max() ?? 0 }
         return pool.max { best($0) < best($1) }
     }
 
-    /// このカメラで録れる記録形式の一覧。HDR は HEVC で記録するので、HEVC が使えるときだけ
-    private static func videoOptions(for d: AVCaptureDevice, hevc: Bool) -> [VideoSpec] {
+    /// このカメラで録れる記録形式の一覧。HDR は HEVC、Log は ProRes で記録する
+    private static func videoOptions(for d: AVCaptureDevice, hevc: Bool, proRes: Bool) -> [VideoSpec] {
         var out: [VideoSpec] = []
         for res in VideoResolution.allCases {
             for fps in VideoSpec.frameRates {
                 for hdr in [false, true] where !hdr || hevc {
                     let s = VideoSpec(resolution: res, fps: fps, hdr: hdr)
+                    if videoFormat(d, s) != nil { out.append(s) }
+                }
+            }
+            if proRes {
+                for fps in VideoSpec.logFrameRates {
+                    let s = VideoSpec(resolution: res, fps: fps, hdr: false, log: true)
                     if videoFormat(d, s) != nil { out.append(s) }
                 }
             }
@@ -505,7 +628,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if options.contains(want) { return want }
         return options.min { a, b in
             func cost(_ s: VideoSpec) -> Int {
-                (s.resolution == want.resolution ? 0 : 1000) + (s.hdr == want.hdr ? 0 : 100) + abs(s.fps - want.fps)
+                (s.log == want.log ? 0 : 10000) + (s.resolution == want.resolution ? 0 : 1000) + (s.hdr == want.hdr ? 0 : 100) + abs(s.fps - want.fps)
             }
             return cost(a) < cost(b)
         }
@@ -545,6 +668,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let m = displayScale
         let minF = Double(device.minAvailableVideoZoomFactor)
         let maxF = Double(device.maxAvailableVideoZoomFactor)
+        if zoomLocked {
+            let now = Double(device.videoZoomFactor) * m
+            state.zoomPresets = []
+            state.minDisplayZoom = now
+            state.maxDisplayZoom = now
+            state.displayZoom = now
+            return
+        }
         if in48 {
             // 48MP は単体カメラ：0.5 倍は超広角、1〜2 倍はメインのカメラ（2 倍は中央の切り出し）。F3
             var presets: [Double] = []
@@ -593,7 +724,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
         }
-        guard let device else { return }
+        guard let device, !zoomLocked else { return }
         let clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
         let factor = CGFloat(clamped / displayScale)
         do {
@@ -740,6 +871,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     // MARK: - マイク（F2）
 
     /// マイクの許可があれば録画に音を入れる。beginConfiguration の中で呼ぶ。
+    private func detachAudio() {
+        if let audioInput {
+            session.removeInput(audioInput)
+            self.audioInput = nil
+        }
+        state.audio = false
+    }
+
     private func attachAudioIfAllowed() {
         defer { state.audio = audioInput != nil }
         guard audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
@@ -752,7 +891,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// マイクの許可が出たあとに呼ぶ（ビデオのときだけマイクをつなぐ）
     func refreshAudio() {
         queue.async {
-            guard self.state.mode == .video, !self.movieOutput.isRecording else { return }
+            guard self.state.mode == .video, !self.movieOutput.isRecording, self.config?.noAudio != true else { return }
             self.session.beginConfiguration()
             self.attachAudioIfAllowed()
             self.session.commitConfiguration()

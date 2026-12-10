@@ -50,6 +50,8 @@ final class CameraModel {
     /// マイクの許可が無い（録画は音なしで続ける。design-spec §2）
     private(set) var micDenied = false
 
+    /// マイクの抜き差しの知らせ（F17）
+    @ObservationIgnored private var routeObserver: NSObjectProtocol?
     /// start() の途中（二重に動かさない）
     private var starting = false
     private var countdownTask: Task<Void, Never>?
@@ -73,8 +75,61 @@ final class CameraModel {
     var config: CaptureConfig {
         // 4:3 以外の縦横比では 24MP（後から仕上げる方式）を切り抜けないので 48MP で撮る（F14。仮の画像は写真アプリが仕上げるため）
         let res: PhotoResolution = (settings.aspect != .r4x3 && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
-        return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: settings.video,
-                             raw: settings.raw && settings.mode == .photo)
+        let mic = currentMic
+        return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
+                             raw: settings.raw && settings.mode == .photo,
+                             noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic))
+    }
+
+    /// ビデオの種類を当てた記録形式（スロー・空間ビデオは決まった形式。F13）
+    private var videoSpec: VideoSpec {
+        switch settings.videoKind {
+        case .slow: return .slow
+        case .spatial: return .spatial
+        case .normal:
+            var v = settings.video
+            v.kind = .normal
+            return v
+        }
+    }
+
+    /// 選んだマイク。保存した id のマイクがつながっていなければ内蔵（自動）
+    var currentMic: MicChoice {
+        if settings.mic == MicChoice.silent.id { return .silent }
+        return MicRouter.find(settings.mic) ?? .auto
+    }
+
+    /// マイクを選ぶ（F17）。録画中は変えない
+    func chooseMic(_ c: MicChoice) {
+        guard !cam.recording else { return }
+        if let msg = MicRouter.apply(c) {
+            show(notice: msg)
+            return
+        }
+        settings.mic = c.id
+        applyConfig()
+    }
+
+    /// 前回選んだマイクに戻す。つながっていなければ内蔵（自動）にして知らせる
+    private func restoreMic() {
+        let id = settings.mic
+        guard id != MicChoice.auto.id, id != MicChoice.silent.id else { return }
+        // 入力の一覧は録音できる設定のときに出るので、先に設定する
+        MicRouter.prepare()
+        if let c = MicRouter.find(id), MicRouter.apply(c) == nil { return }
+        settings.mic = MicChoice.auto.id
+        _ = MicRouter.apply(.auto)
+        show(notice: "前に選んだマイクが見つからないので、内蔵マイクにしました")
+    }
+
+    /// マイクの抜き差し（F17）。選んだマイクが外れたら内蔵（自動）に戻して知らせる
+    private func routeChanged() {
+        let id = settings.mic
+        guard id != MicChoice.auto.id, id != MicChoice.silent.id, MicRouter.find(id) == nil else { return }
+        settings.mic = MicChoice.auto.id
+        _ = MicRouter.apply(.auto)
+        show(notice: "マイクが外れたので、内蔵マイクに戻しました")
+        if !cam.recording { applyConfig() }
     }
 
     init(settings: AppSettings, host: HostActions, lockedStore: LockedStore? = nil) {
@@ -95,12 +150,25 @@ final class CameraModel {
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
         }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.routeChanged() }
+        }
     }
 
     private func apply(_ s: CameraState) {
         cam = s
-        // 前回の状態として覚える（F6、docs/01 §7）
-        settings.front = s.front
+        // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）
+        if s.running, s.mode == .video,
+           (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
+            settings.videoKind = .normal
+            applyConfig()
+        }
+        // スロー・空間ビデオは背面で録るので、前面の設定は書き換えない
+        if !(s.mode == .video && settings.videoKind != .normal) {
+            settings.front = s.front
+        }
         if s.running { settings.zoom = s.displayZoom }
     }
 
@@ -122,6 +190,7 @@ final class CameraModel {
         }
         guard permission == .allowed else { return }
         refreshMicStatus()
+        restoreMic()
         engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
         await loadLatestThumbnail()
     }
@@ -132,6 +201,17 @@ final class CameraModel {
     }
 
     // MARK: - モード・記録形式（F2・F3）
+
+    /// モードの列のビデオ・スロー・空間ビデオ（F13）
+    func setVideoKind(_ k: VideoKind) {
+        guard !cam.recording, !(settings.mode == .video && settings.videoKind == k) else { return }
+        settings.videoKind = k
+        if settings.mode == .video {
+            applyConfig()
+        } else {
+            setMode(.video)
+        }
+    }
 
     func setMode(_ m: CaptureMode) {
         guard m != settings.mode, !cam.recording else { return }

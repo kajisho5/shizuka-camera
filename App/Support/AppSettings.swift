@@ -24,6 +24,9 @@ final class AppSettings {
         static let aspect = "camera.aspect"
         static let raw = "camera.raw"
         static let burst = "camera.burst"
+        static let videoLog = "camera.videoLog"
+        static let videoKind = "camera.videoKind"
+        static let mic = "camera.mic"
     }
 
     private let defaults: UserDefaults
@@ -62,8 +65,13 @@ final class AppSettings {
             defaults.set(video.resolution.rawValue, forKey: Key.videoResolution)
             defaults.set(video.fps, forKey: Key.videoFps)
             defaults.set(video.hdr, forKey: Key.videoHDR)
+            defaults.set(video.log, forKey: Key.videoLog)
         }
     }
+    /// ビデオの種類（ふつう・スロー・空間ビデオ。F13）。モードの列で選ぶ
+    var videoKind: VideoKind { didSet { defaults.set(videoKind.rawValue, forKey: Key.videoKind) } }
+    /// 録音に使うマイク（F17）。MicChoice.id。既定は内蔵（自動）
+    var mic: String { didSet { defaults.set(mic, forKey: Key.mic) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -74,6 +82,7 @@ final class AppSettings {
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
             Key.safeZone: SafeZone.off.rawValue, Key.docAuto: true,
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
+            Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -92,12 +101,19 @@ final class AppSettings {
         raw = defaults.bool(forKey: Key.raw)
         burst = defaults.bool(forKey: Key.burst)
         safeZone = SafeZone(rawValue: defaults.string(forKey: Key.safeZone) ?? "") ?? .off
-        let fps = defaults.integer(forKey: Key.videoFps)
-        video = VideoSpec(
-            resolution: VideoResolution(rawValue: defaults.string(forKey: Key.videoResolution) ?? "") ?? .uhd,
-            fps: VideoSpec.frameRates.contains(fps) ? fps : 60,
-            hdr: defaults.bool(forKey: Key.videoHDR)
-        )
+        video = Self.videoSpec(resolution: defaults.string(forKey: Key.videoResolution), fps: defaults.integer(forKey: Key.videoFps),
+                               hdr: defaults.bool(forKey: Key.videoHDR), log: defaults.bool(forKey: Key.videoLog))
+        videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
+        mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
+    }
+
+    /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
+    private static func videoSpec(resolution: String?, fps: Int, hdr: Bool, log: Bool) -> VideoSpec {
+        let res = VideoResolution(rawValue: resolution ?? "") ?? .uhd
+        if log {
+            return VideoSpec(resolution: res, fps: VideoSpec.logFrameRates.contains(fps) ? fps : 30, hdr: false, log: true)
+        }
+        return VideoSpec(resolution: res, fps: VideoSpec.frameRates.contains(fps) ? fps : 60, hdr: hdr)
     }
 
     /// ロック中の拡張へ渡す設定（F10）
@@ -106,7 +122,8 @@ final class AppSettings {
                        haptic: haptic, dim: dim, photoResolution: photoResolution.rawValue,
                        videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
                        safeZone: safeZone.rawValue, docAuto: docAuto,
-                       aspect: aspect.rawValue, raw: raw, burst: burst)
+                       aspect: aspect.rawValue, raw: raw, burst: burst,
+                       videoLog: video.log, videoKind: videoKind.rawValue, mic: mic)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -126,9 +143,9 @@ final class AppSettings {
         haptic = c.haptic
         dim = c.dim
         photoResolution = PhotoResolution(rawValue: c.photoResolution) ?? .mp48
-        video = VideoSpec(resolution: VideoResolution(rawValue: c.videoResolution) ?? .uhd,
-                          fps: VideoSpec.frameRates.contains(c.videoFps) ? c.videoFps : 60,
-                          hdr: c.videoHDR)
+        video = Self.videoSpec(resolution: c.videoResolution, fps: c.videoFps, hdr: c.videoHDR, log: c.videoLog ?? false)
+        videoKind = c.videoKind.flatMap(VideoKind.init(rawValue:)) ?? .normal
+        mic = c.mic ?? MicChoice.auto.id
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off
         docAuto = c.docAuto
         aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3

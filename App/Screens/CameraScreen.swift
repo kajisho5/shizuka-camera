@@ -148,7 +148,7 @@ struct CameraScreen: View {
                 .foregroundStyle(Theme.ink)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("無音で撮影します")
-                if isVideo && model.micDenied && model.permission == .allowed {
+                if isVideo && (model.micDenied || settings.mic == MicChoice.silent.id) && model.permission == .allowed {
                     HStack(spacing: 4) {
                         Image(systemName: "mic.slash.fill")
                         Text("マイクなし")
@@ -415,13 +415,25 @@ struct CameraScreen: View {
 
     // MARK: - 下
 
-    /// モードの列（写真・ビデオ）。機種が対応するモードだけを並べる（F13）
+    /// モードの列。機種が対応するモードだけを並べる（F13）。入りきらないときは左右にスクロールする（design-spec §3）
     private var modeRow: some View {
+        ViewThatFits(in: .horizontal) {
+            modeItems
+            ScrollView(.horizontal, showsIndicators: false) {
+                modeItems
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var modeItems: some View {
         HStack(spacing: 8) {
             // 書類（PDF の共有）はロック中は使わない（F10）
             if !model.host.locked { modeButton("書類", .document) }
             modeButton("写真", .photo)
-            modeButton("ビデオ", .video)
+            kindButton("ビデオ", .normal)
+            if model.cam.slowAvailable { kindButton("スロー", .slow) }
+            if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
         }
         .padding(.horizontal, 8)
         .background(Capsule().fill(Theme.pill))
@@ -430,10 +442,16 @@ struct CameraScreen: View {
     }
 
     private func modeButton(_ title: String, _ mode: CaptureMode) -> some View {
-        let on = settings.mode == mode
-        return Button {
-            model.setMode(mode)
-        } label: {
+        modeLabel(title, on: settings.mode == mode) { model.setMode(mode) }
+    }
+
+    /// ビデオ・スロー・空間ビデオ（どれもビデオのモードで、記録の種類だけが違う）
+    private func kindButton(_ title: String, _ kind: VideoKind) -> some View {
+        modeLabel(title, on: isVideo && settings.videoKind == kind) { model.setVideoKind(kind) }
+    }
+
+    private func modeLabel(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             VStack(spacing: 3) {
                 Text(title)
                     .font(.subheadline.weight(on ? .bold : .medium))
@@ -497,7 +515,8 @@ struct CameraScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("撮ったページを確かめて PDF にします")
                 }
-            } else if model.cam.recording {
+            } else if model.cam.recording || (isVideo && settings.videoKind != .normal) {
+                // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)
             } else if model.permission == .allowed && model.cam.running {
                 Button {

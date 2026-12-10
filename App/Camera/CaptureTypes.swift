@@ -52,17 +52,80 @@ enum VideoResolution: String, CaseIterable, Identifiable {
     var height: Int32 { self == .uhd ? 2160 : 1080 }
 }
 
-/// ビデオの記録形式：解像度・フレームレート・色（SDR／HDR）
+/// ビデオの種類（F13）
+enum VideoKind: String, CaseIterable, Identifiable {
+    /// ふつうのビデオ
+    case normal
+    /// スローモーション（1080p・240fps）
+    case slow
+    /// 空間ビデオ（1080p・30fps。Apple Vision Pro などで立体で見られる）
+    case spatial
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .normal: return "ビデオ"
+        case .slow: return "スロー"
+        case .spatial: return "空間"
+        }
+    }
+}
+
+/// ビデオの記録形式：解像度・フレームレート・色（SDR／HDR／Log）・種類
 struct VideoSpec: Hashable {
     var resolution: VideoResolution
     var fps: Int
     var hdr: Bool
+    /// ProRes・Apple Log で記録する（F13。4K30 まで）。hdr とは同時に使わない
+    var log = false
+    var kind: VideoKind = .normal
 
-    /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」）
-    var label: String { "\(resolution.rawValue) \(fps)" + (hdr ? " HDR" : "") }
+    /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」「4K 30 Log」「スロー 240」）
+    var label: String {
+        switch kind {
+        case .slow: return "スロー \(fps)"
+        case .spatial: return "空間 \(resolution.rawValue) \(fps)"
+        case .normal: return "\(resolution.rawValue) \(fps)" + (log ? " Log" : hdr ? " HDR" : "")
+        }
+    }
 
-    /// 選べるフレームレート（F2 は 60fps まで。120fps 以上はスロー（後のフェーズ））
-    static let frameRates = [24, 30, 60]
+    /// ふつうのビデオで選べるフレームレート（120fps は機種が対応するときだけ。F13 の 4K・120fps）
+    static let frameRates = [24, 30, 60, 120]
+    /// Log（ProRes）で選べるフレームレート（4K60 の ProRes は本体への記録で落ちた。Phase 0 の T7g1）
+    static let logFrameRates = [24, 30]
+    static let slow = VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
+    static let spatial = VideoSpec(resolution: .hd, fps: 30, hdr: false, kind: .spatial)
+}
+
+/// 録音に使うマイク（F17）。id は保存に使う文字
+enum MicChoice: Hashable, Identifiable {
+    /// 内蔵マイク（自動）
+    case auto
+    /// 内蔵マイクのうち、名前で選ぶもの（画面側・カメラ側など。AVAudioSession の dataSource）
+    case builtIn(dataSourceID: Int, name: String)
+    /// 外部マイク（USB-C・有線・Bluetooth）。uid はポートの識別子
+    case port(uid: String, name: String)
+    /// 音声なし
+    case silent
+
+    var id: String {
+        switch self {
+        case .auto: return "auto"
+        case .builtIn(let d, _): return "builtin:\(d)"
+        case .port(let uid, _): return "port:\(uid)"
+        case .silent: return "none"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .auto: return "内蔵マイク（自動）"
+        case .builtIn(_, let n): return n
+        case .port(_, let n): return n
+        case .silent: return "音声なし"
+        }
+    }
 }
 
 /// カメラに頼む構成。画面の設定から作り、CaptureEngine がこれに合わせてセッションを組む。
@@ -73,6 +136,10 @@ struct CaptureConfig: Equatable {
     var video: VideoSpec
     /// Apple ProRAW（DNG）で撮る（F13）。機種が対応しないときは HEIF のまま
     var raw = false
+    /// 録音しない（F17 の「音声なし」）
+    var noAudio = false
+    /// マイクを選んだので、音声の設定をアプリが受け持つ（F17）
+    var manualAudio = false
 }
 
 /// 写真の縦横比（F14）。名前は「長い辺:短い辺」ではなく一般の呼び方。縦持ちでは縦長、横持ちでは横長になる。

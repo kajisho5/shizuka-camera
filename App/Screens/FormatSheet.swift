@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// S-03 記録形式（シート）。選んだ瞬間に効くので「完了」は置かない（design-spec §2）。
@@ -172,69 +173,183 @@ struct FormatSheet: View {
         VideoResolution.allCases.filter { r in cam.videoOptions.contains { $0.resolution == r } }
     }
 
-    /// この解像度で選べるフレームレート（色は問わない。選んだ色で録れないときは SDR にする）
+    /// この解像度・形式で選べるフレームレート（色は問わない。選んだ色で録れないときは SDR にする）
     private var frameRates: [Int] {
-        VideoSpec.frameRates.filter { f in cam.videoOptions.contains { $0.resolution == current.resolution && $0.fps == f } }
+        VideoSpec.frameRates.filter { f in
+            cam.videoOptions.contains { $0.resolution == current.resolution && $0.log == current.log && $0.fps == f }
+        }
     }
 
     private var hdrAvailable: Bool {
-        cam.videoOptions.contains(VideoSpec(resolution: current.resolution, fps: current.fps, hdr: true))
+        !current.log && cam.videoOptions.contains(VideoSpec(resolution: current.resolution, fps: current.fps, hdr: true))
     }
+
+    /// Log（ProRes）を選べるか。機種が対応しないときは行ごと出さない（F13）
+    private var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
 
     @ViewBuilder
     private var videoForm: some View {
-        if cam.videoOptions.isEmpty {
+        switch settings.videoKind {
+        case .slow, .spatial:
             List {
-                Text("このカメラで録れる記録形式が見つかりません。")
-                    .foregroundStyle(Theme.secondaryText)
+                Section {
+                    row(title: current.label, detail: "\(current.resolution.width) × \(current.resolution.height)・\(current.fps)fps",
+                        selected: true) {}
+                } footer: {
+                    Text(settings.videoKind == .slow
+                         ? "スローは 1080p・240fps で、背面のカメラで録ります。"
+                         : "空間ビデオは 1080p・30fps で、背面の 2 つのカメラを使って録ります。Apple Vision Pro などで立体で見られます。iPhone を横に持って録ってください。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                micSection
             }
-        } else {
-            Form {
-                Section("解像度") {
-                    Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
-                        ForEach(resolutions) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+        case .normal:
+            if cam.videoOptions.isEmpty {
+                List {
+                    Text("このカメラで録れる記録形式が見つかりません。")
+                        .foregroundStyle(Theme.secondaryText)
+                    micSection
                 }
-                Section("フレームレート") {
-                    Picker("フレームレート", selection: Binding(get: { current.fps }, set: { choose(fps: $0) })) {
-                        ForEach(frameRates, id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                if hdrAvailable {
-                    Section {
-                        Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
-                            Text("SDR").tag(false)
-                            Text("HDR").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    } header: {
-                        Text("色")
-                    } footer: {
-                        Text("HDR は Dolby Vision で記録します。形式は HEVC です。")
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
+            } else {
+                normalVideoForm
             }
         }
     }
 
-    /// 選んだ組み合わせが録れないときは、近いもの（フレームレートを保ち、色を SDR に）にする
-    private func choose(resolution: VideoResolution? = nil, fps: Int? = nil, hdr: Bool? = nil) {
+    private var normalVideoForm: some View {
+        Form {
+            Section("解像度") {
+                Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
+                    ForEach(resolutions) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            if logAvailable {
+                Section {
+                    Picker("形式", selection: Binding(get: { current.log }, set: { choose(log: $0) })) {
+                        Text("HEVC").tag(false)
+                        Text("ProRes Log").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("形式")
+                } footer: {
+                    Text(current.log
+                         ? "ProRes 422 HQ・Apple Log で記録します。24・30fps だけです。ファイルがとても大きくなり、色は編集アプリで仕上げる前提の淡い色になります。"
+                         : "ふだんは HEVC がおすすめです。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            Section("フレームレート") {
+                Picker("フレームレート", selection: Binding(get: { current.fps }, set: { choose(fps: $0) })) {
+                    ForEach(frameRates, id: \.self) { Text("\($0)").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            if hdrAvailable {
+                Section {
+                    Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
+                        Text("SDR").tag(false)
+                        Text("HDR").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("色")
+                } footer: {
+                    Text("HDR は Dolby Vision で記録します。形式は HEVC です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            micSection
+        }
+    }
+
+    /// マイク（F17）。押すとマイクの一覧に進む
+    private var micSection: some View {
+        Section {
+            NavigationLink {
+                MicList(model: model)
+            } label: {
+                LabeledContent("マイク", value: model.currentMic.name)
+            }
+        } footer: {
+            if model.micDenied {
+                Text("マイクの使用が許可されていないので、音なしで録ります。設定アプリで許可できます。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+    }
+
+    /// 選んだ組み合わせが録れないときは、近いもの（形式と解像度を保ち、色を SDR に、近いフレームレートに）にする
+    private func choose(resolution: VideoResolution? = nil, fps: Int? = nil, hdr: Bool? = nil, log: Bool? = nil) {
         var s = current
+        s.kind = .normal
         if let resolution { s.resolution = resolution }
         if let fps { s.fps = fps }
         if let hdr { s.hdr = hdr }
+        if let log {
+            s.log = log
+            if log { s.hdr = false }
+        }
         if !cam.videoOptions.contains(s) { s.hdr = false }
         if !cam.videoOptions.contains(s) {
-            let same = cam.videoOptions.filter { $0.resolution == s.resolution && $0.hdr == s.hdr }
-            if let near = same.min(by: { abs($0.fps - s.fps) < abs($1.fps - s.fps) }) { s = near }
+            let same = cam.videoOptions.filter { $0.resolution == s.resolution && $0.log == s.log && $0.hdr == s.hdr }
+            let pool = same.isEmpty ? cam.videoOptions.filter { $0.log == s.log } : same
+            if let near = pool.min(by: { abs($0.fps - s.fps) < abs($1.fps - s.fps) }) { s = near }
         }
         guard cam.videoOptions.contains(s) else { return }
         settings.video = s
+    }
+}
+
+/// マイクを選ぶ（F17。記録形式のシートの中で進む画面 S-03-mic）
+private struct MicList: View {
+    @Bindable var model: CameraModel
+    @State private var choices: [MicChoice] = []
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(choices) { c in
+                    Button {
+                        model.chooseMic(c)
+                    } label: {
+                        HStack {
+                            Text(c.name)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if model.currentMic == c {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.currentMic == c ? .isSelected : [])
+                    .disabled(model.cam.recording)
+                }
+            } footer: {
+                Text("つないでいるマイクだけが出ます。録画中は切り替えられません。マイクが外れたら内蔵マイクに戻します。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .navigationTitle("マイク")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
+            reload()
+        }
+    }
+
+    private func reload() {
+        MicRouter.prepare()
+        choices = MicRouter.choices()
     }
 }

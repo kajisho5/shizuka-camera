@@ -37,4 +37,8 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var aspect: String?
     var raw: Bool?
     var burst: Bool?
+    /// 後から足した項目（F13・F17）
+    var videoLog: Bool?
+    var videoKind: String?
+    var mic: String?
 }
