@@ -248,6 +248,66 @@ def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None):
 
 
 # ============================================================
+# LUT（色の変換表）
+# ============================================================
+LUTS = [("なし", None), ("しずか", "#6B7378"), ("あたたかい", "#8A6A4A"), ("モノクロ", "#777777")]
+
+
+def lut_tint(x, y, w, h, name):
+    """LUT を当てたプレビューの近似（色の薄い膜）。実装では CIColorCubeWithColorSpace で 1 コマずつ当てる。"""
+    col = {"しずか": "#5F7C8A", "あたたかい": "#C08040", "モノクロ": "#808080"}.get(name)
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{col}" fill-opacity="0.28"/>' if col else ""
+
+
+def lut_chip_w(name):
+    return min(len("LUT") * 8.6 + 24 if name is None else 34 + len(name) * 13 + 24, 116)
+
+
+def zoom_cx(items, lut_name):
+    """倍率のカプセルの中心。LUT ボタンと 12pt 以上空ける。"""
+    pw = len(items) * 44 + (len(items) - 1) * 6 + 12
+    return max(220, 16 + lut_chip_w(lut_name) + 12 + pw / 2)
+
+
+def lut_chip(cy, name=None, x=16):
+    """プレビュー左下の LUT ボタン。オンのときは白地に黒（ほかの切り替えと同じ）。"""
+    label = f"LUT {name}" if name else "LUT"
+    w = lut_chip_w(name)
+    on = name is not None
+    return chip(x + w / 2, cy, label, fill=INK if on else PILL, size=13, w=w, fg="#000" if on else INK)
+
+
+def lut_picker(y, sel="しずか", strength=80):
+    """LUT を選ぶ帯（LUT ボタンを押すと倍率のカプセルの位置に出る）。"""
+    b = f'<rect x="12" y="{y}" width="416" height="150" rx="24" fill="{PILL}"/>'
+    items = LUTS + [("読み込む", "add")]
+    for i, (n, col) in enumerate(items):
+        cx = 52 + i * 84
+        if col is None:
+            b += (f'<defs><linearGradient id="lutn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/>'
+                  f'<stop offset="1" stop-color="#2E2520"/></linearGradient></defs>'
+                  f'<rect x="{cx-26}" y="{y+14}" width="52" height="52" rx="12" fill="url(#lutn)"/>')
+        elif col == "add":
+            b += f'<rect x="{cx-26}" y="{y+14}" width="52" height="52" rx="12" fill="{SURF}"/>'
+            b += f'<path d="M{cx} {y+30} v20 M{cx-10} {y+40} h20" stroke="{INK}" stroke-width="2.4" stroke-linecap="round"/>'
+        else:
+            b += f'<rect x="{cx-26}" y="{y+14}" width="52" height="52" rx="12" fill="{col}"/>'
+        on = n == sel
+        if on:
+            b += f'<rect x="{cx-30}" y="{y+10}" width="60" height="60" rx="15" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        b += T(cx, y + 88, n, 12, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+    # 強さ
+    b += T(32, y + 128, "強さ", 13, DIM, 600, bg=PILL)
+    b += T(408, y + 128, f"{strength}%", 13, INK, 600, "end", bg=PILL, font=NUM)
+    x0, x1 = 72, 360
+    xk = x0 + (x1 - x0) * strength / 100
+    b += f'<line x1="{x0}" y1="{y+124}" x2="{x1}" y2="{y+124}" stroke="{FAINT}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<line x1="{x0}" y1="{y+124}" x2="{xk}" y2="{y+124}" stroke="{INK}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<circle cx="{xk}" cy="{y+124}" r="12" fill="{INK}"/>'
+    return b
+
+
+# ============================================================
 # 場面：書類（机の上の紙。架空の見本の文書）
 # ============================================================
 
@@ -351,15 +411,18 @@ def camera_photo(state=""):
             if mw > 0.5 and mh > 0.5:
                 b += f'<rect x="{mx:.1f}" y="{my:.1f}" width="{mw:.1f}" height="{mh:.1f}" fill="#000" fill-opacity="0.7"/>'
         b += f'<rect x="{cx0:.1f}" y="{cy0:.1f}" width="{cw:.1f}" height="{ch:.1f}" fill="none" stroke="{INK}" stroke-opacity="0.6" stroke-width="1"/>'
-    if state not in ("portrait", "qr", "lock"):
+    lut = "しずか" if state in ("lut", "luton") else None
+    if lut:
+        b += lut_tint(0, PY, 440, PH, lut)
+    if state not in ("portrait", "qr", "lock", "lut"):
         b += grid(cx0, cy0, cw, ch)
-    if state != "qr":
+    if state not in ("qr", "lut"):
         b += ic_level(220, 405)
     b += top_row(fmt, timer_on=(state == "timer"), ratio=ratio)
     hud = state in ("hud", "hud24")
     if hud:
         b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")])
-    zy = 660
+    zy = min(660, cy0 + ch - 34)   # 倍率のカプセルは切り抜く枠の内側に置く
     if state == "portrait":
         # 被写体の枠（四隅のかぎ）と、ぼかしの状態
         fx, fy, fw, fh = 92, 470, 260, 150
@@ -395,7 +458,12 @@ def camera_photo(state=""):
         b += chip(220, 150, "タイマー 3 秒", fill=PILL, size=13, w=126)
     if state == "burst":
         b += chip(220, 150, "連写 12 枚", fill=PILL, size=15, w=120)
-    b += zoom_pill(220, zy, zooms, zsel)
+    if state == "lut":
+        b += lut_picker(540)
+    else:
+        b += zoom_pill(zoom_cx(zooms, lut), zy, zooms, zsel)
+        if state not in ("noperm",):
+            b += lut_chip(zy, lut)
     if hud:
         b += hud_bottom(724, "残り 2,418 枚" if state == "hud" else "残り 4,960 枚", "水平 0.3°")
     if state == "ax5":
@@ -439,7 +507,7 @@ def camera_video(state=""):
     hud = state.endswith("hud") or state == "hud"
     b = scene(0, VY, 440, 782, "v")
     b += ic_level(220, 497)
-    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30"}.get(state, "4K 60 HDR")
+    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30", "luton": "4K 60 SDR"}.get(state, "4K 60 HDR")
     if rec:
         b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
         b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
@@ -455,7 +523,11 @@ def camera_video(state=""):
     if state == "spatial":
         b += chip(220, 150, "2 つのカメラで記録します", fill=PILL, size=13, w=196)
     zy = 680 if hud else 700
-    b += zoom_pill(220, zy, ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"]), "1")
+    if state == "luton":
+        b += lut_tint(0, VY, 440, 782, "しずか")
+    vl = "しずか" if state == "luton" else None
+    vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
+    b += lut_chip(zy, vl) + zoom_pill(zoom_cx(vz, vl), zy, vz, "1")
     if hud:
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
@@ -663,11 +735,13 @@ def pages_screen(mode, ax5=False):
         b += f'<rect x="346" y="64" width="78" height="40" rx="20" fill="{p["CHIP"]}"/>' + T(385, 90, "編集", 17, p["LABEL"], 400, "middle", bg=p["CHIP"])
         b += T(24, 176, "2026-12-10", 58, p["LABEL"], 700, bg=p["BG"], font=NUM)
         b += T(24, 244, "の書類", 58, p["LABEL"], 700, bg=p["BG"])
-        b += T(24, 306, "撮った順に", 44, p["SUB"], 400, bg=p["BG"])
-        b += T(24, 362, "並んでいます。", 44, p["SUB"], 400, bg=p["BG"])
-        b += f'<rect x="90" y="392" width="260" height="346" rx="6" fill="#E4DED3" stroke="{p["SEP"]}"/>'
-        for j in range(12):
-            b += f'<rect x="114" y="{424 + j*24}" width="{100 if not j else 200 - (60 if j % 4 == 3 else 0)}" height="{6 if not j else 4}" rx="2" fill="{"#6E665C" if not j else "#A39B90"}"/>'
+        for k, ln in enumerate(["撮った順に", "並んでいます。", "「編集」で並べ", "替え・削除が", "できます。"]):
+            b += T(24, 306 + k * 54, ln, 44, p["SUB"], 400, bg=p["BG"])
+        # ページ（スクロールで続く。「写真アプリにも 3 枚を保存します」はページの下にあり、スクロールで見える）
+        b += f'<rect x="90" y="560" width="260" height="346" rx="6" fill="#E4DED3" stroke="{p["SEP"]}"/>'
+        for j in range(8):
+            b += f'<rect x="114" y="{592 + j*24}" width="{100 if not j else 200 - (60 if j % 4 == 3 else 0)}" height="{6 if not j else 4}" rx="2" fill="{"#6E665C" if not j else "#A39B90"}"/>'
+        b += f'<rect x="0" y="756" width="{W}" height="200" fill="{p["BG"]}"/>'
         b += f'<rect x="24" y="772" width="392" height="150" rx="40" fill="{p["ACC"]}"/>'
         b += T(220, 836, "PDF にして", 53, "#FFFFFF", 600, "middle", bg=p["ACC"])
         b += T(220, 898, "共有", 53, "#FFFFFF", 600, "middle", bg=p["ACC"])
@@ -720,6 +794,8 @@ def settings(mode, ax5=False):
         b += T(32, yy, "写真の", 53, p["LABEL"], 400, bg=p["CELL"])
         b += T(32, yy + 64, "解像度", 53, p["LABEL"], 400, bg=p["CELL"])
         b += T(32, yy + 128, "48MP", 53, p["SUB"], 400, bg=p["CELL"], font=NUM)
+        b += (f'<path d="M190 {yy+96} l9 -9 l9 9 M190 {yy+112} l9 9 l9 -9" fill="none" stroke="{p["SUB"]}" '
+              f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
         b += f'<line x1="32" y1="{yy+160}" x2="424" y2="{yy+160}" stroke="{p["SEP"]}"/>'
         yy += 230
         b += T(32, yy, "数値を表示", 53, p["LABEL"], 400, bg=p["CELL"])
@@ -731,7 +807,7 @@ def settings(mode, ax5=False):
         b += T(24, 900, "（下へスクロールすると続きの項目）", 13, p["SUB"], 400, bg=p["BG"])
         return b
     groups = [
-        ("撮影", [("写真の解像度", "48MP", "menu"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
+        ("撮影", [("写真の解像度", "48MP", "menu"), ("LUT", "4 個", "chev"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
          ["数値の帯には ISO・シャッター速度・ホワイトバランス・", "残り枚数・水平の角度を出します。"]),
         ("撮れたときの合図", [("振動", True, "tog"), ("画面を一瞬暗くする", True, "tog")],
          ["音は鳴らしません。どちらも切ると、撮れたことは", "サムネイルが変わることだけで分かります。"]),
@@ -767,6 +843,37 @@ def settings(mode, ax5=False):
                 b += T(32, y + 22 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
             y += 12 + 18 * len(foot)
         y += 14
+    return b
+
+
+def lut_list(mode):
+    """S-09 LUT の管理（設定のシートの中で進む画面）。内蔵の LUT と読み込んだ LUT。"""
+    p = sheet_pal(mode)
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+    b += T(220, 90, "LUT", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    b += f'<rect x="346" y="64" width="78" height="40" rx="20" fill="{p["CHIP"]}"/>' + T(385, 90, "編集", 17, p["LABEL"], 400, "middle", bg=p["CHIP"])
+    groups = [("内蔵", [("しずか", "色を抑えた落ち着いた色", "#6B7378"), ("あたたかい", "電球の下のような暖かい色", "#8A6A4A"),
+                       ("モノクロ", "白黒", "#777777")]),
+              ("読み込んだ LUT", [("夕方テスト", "33 × 33 × 33・.cube", "#5A4E6E")])]
+    y = 128
+    for title, rows in groups:
+        b += T(32, y + 18, title, 13, p["SUB"], 600, bg=p["BG"])
+        y += 28
+        b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*64}" rx="14" fill="{p["CELL"]}"/>'
+        for i, (n, sub, col) in enumerate(rows):
+            ry = y + i * 64
+            if i:
+                b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+            b += f'<rect x="32" y="{ry+14}" width="36" height="36" rx="8" fill="{col}"/>'
+            b += T(84, ry + 29, n, 17, p["LABEL"], 400, bg=p["CELL"])
+            b += T(84, ry + 50, sub, 13, p["SUB"], 400, bg=p["CELL"], font=NUM)
+        y += len(rows) * 64 + 14
+    b += f'<rect x="16" y="{y+8}" width="408" height="52" rx="14" fill="{p["CELL"]}"/>'
+    b += T(32, y + 41, "ファイルから読み込む…", 17, "#0062CC" if mode == "light" else "#409CFF", 400, bg=p["CELL"])
+    for k, ln in enumerate(["読み込めるのは .cube 形式の 3D LUT です。", "LUT はこの端末の中だけに保存します。",
+                            "写真とビデオ（SDR）に当てて保存します。", "ProRAW のあいだは使えません。"]):
+        b += T(32, y + 84 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
     return b
 
 
@@ -947,7 +1054,7 @@ def cam(name, body):
 def sys_screen(name, fn, **kw):
     for m in ("light", "dark"):
         p = PAL[m]
-        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith("S-07") else p["BG"]
+        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith(("S-07", "S-09")) else p["BG"]
         write(f"iphone-large-{name}-{m}.svg", doc(W, H, bg, fn(m, **kw), name, island=ISLAND, home_fill=p["LABEL"]))
 
 
@@ -955,9 +1062,9 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.svg"):
         f.unlink()
-    for st in ["", "r45", "r11", "r169", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
+    for st in ["", "r45", "r11", "r169", "lut", "luton", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
         cam("S-01" + (f"-{st}" if st else ""), camera_photo(st))
-    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial"]:
+    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial", "luton"]:
         cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
     cam("S-03-photo", format_sheet("photo"))
     cam("S-03-video", format_sheet("video"))
@@ -971,6 +1078,7 @@ if __name__ == "__main__":
     sys_screen("S-07", settings)
     sys_screen("S-07-ax5", settings, ax5=True)
     sys_screen("S-08", onboarding)
+    sys_screen("S-09", lut_list)
     sys_screen("S-08-ax5", onboarding, ax5=True)
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
