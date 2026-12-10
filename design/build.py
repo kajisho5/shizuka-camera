@@ -263,10 +263,10 @@ def lut_chip_w(name):
     return min(len("LUT") * 8.6 + 24 if name is None else 34 + len(name) * 13 + 24, 116)
 
 
-def zoom_cx(items, lut_name):
+def zoom_cx(items, lut_name, x0=16):
     """倍率のカプセルの中心。LUT ボタンと 12pt 以上空ける。"""
     pw = len(items) * 44 + (len(items) - 1) * 6 + 12
-    return max(220, 16 + lut_chip_w(lut_name) + 12 + pw / 2)
+    return max(220, x0 + lut_chip_w(lut_name) + 12 + pw / 2)
 
 
 def lut_chip(cy, name=None, x=16):
@@ -459,11 +459,13 @@ def camera_photo(state=""):
     if state == "burst":
         b += chip(220, 150, "連写 12 枚", fill=PILL, size=15, w=120)
     if state == "lut":
-        b += lut_picker(540)
+        # 帯は LUT ボタンの上に出す。LUT ボタンは見えたまま残り、もう一度押すと帯が閉じる
+        b += lut_picker(486) + lut_chip(zy, lut)
     else:
-        b += zoom_pill(zoom_cx(zooms, lut), zy, zooms, zsel)
+        lx = max(16, cx0 + 8)   # 切り抜く枠の内側に置く
+        b += zoom_pill(zoom_cx(zooms, lut, lx), zy, zooms, zsel)
         if state not in ("noperm",):
-            b += lut_chip(zy, lut)
+            b += lut_chip(zy, lut, x=lx)
     if hud:
         b += hud_bottom(724, "残り 2,418 枚" if state == "hud" else "残り 4,960 枚", "水平 0.3°")
     if state == "ax5":
@@ -527,7 +529,9 @@ def camera_video(state=""):
         b += lut_tint(0, VY, 440, 782, "しずか")
     vl = "しずか" if state == "luton" else None
     vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
-    b += lut_chip(zy, vl) + zoom_pill(zoom_cx(vz, vl), zy, vz, "1")
+    if not rec:   # 録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
+        b += lut_chip(zy, vl)
+    b += zoom_pill(zoom_cx(vz, vl) if not rec else 220, zy, vz, "1")
     if hud:
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
@@ -948,7 +952,7 @@ def duo_outer():
     b = scene(0, 60, 380, 507, "do") + grid(0, 60, 380, 507) + ic_level(190, 314)
     b += ic_silent(16, 22) + T(44, 37, "無音", 15, INK, 600)
     b += chip(160, 31, "HEIF 48MP") + chip(250, 31, "4:3", w=56)
-    b += zoom_pill(190, 530, ["0.5", "1", "2"], "1")
+    b += zoom_pill(190, 530, ["0.5", "1", "2"], "1") + lut_chip(530, x=16)
     b += T(190, 610, "書類　ポートレート", 15, DIM, 500, "end", bg=GROUND)
     b += T(222, 610, "写真", 15, INK, 700, "middle") + f'<circle cx="222" cy="622" r="2.5" fill="{INK}"/>'
     b += T(254, 610, "ビデオ　スロー", 15, DIM, 500, bg=GROUND)
@@ -970,13 +974,13 @@ def duo_inner_portrait(folded=False):
     b += round_btn(525, 35, ic_timer(525, 34)) + round_btn(577, 35, ic_torch(577, 35)) + round_btn(629, 35, ic_gear(629, 35))
     if not folded:
         b += scene(64.5, 70, 540, 720, "dip") + grid(64.5, 70, 540, 720) + ic_level(334.5, 430)
-        b += zoom_pill(334.5, 750, ["0.5", "1", "2"], "1")
+        b += zoom_pill(334.5, 750, ["0.5", "1", "2"], "1") + lut_chip(750, x=80)
         b += mode_row(824, "写真", cx=334.5, width=669)
         b += thumb(80, 862, uid="dip") + shutter(334.5, 886) + round_btn(589, 886, ic_flip(589, 886), r=24)
         return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 S-01", home=True)
     b += scene(192, 72, 285, 380, "dipf") + grid(192, 72, 285, 380) + ic_level(334.5, 262)
     b += f'<line x1="0" y1="475.5" x2="{w}" y2="475.5" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
-    b += zoom_pill(334.5, 540, ["0.5", "1", "2"], "1")
+    b += zoom_pill(334.5, 540, ["0.5", "1", "2"], "1") + lut_chip(540, x=150)
     b += mode_row(616, "写真", cx=334.5, width=669)
     b += thumb(96, 712, s=48, uid="dipf") + shutter(334.5, 736, r=44) + round_btn(573, 736, ic_flip(573, 736), r=24)
     return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 半分折り S-01", home=True)
@@ -990,14 +994,14 @@ def duo_inner(folded=False):
         b += f'<rect x="22" y="31" width="96" height="34" rx="17" fill="{PILL}"/>'
         b += ic_silent(34, 39) + T(62, 54, "無音", 15, INK, 600, bg=PILL)
         b += chip(396, 48, "HEIF 48MP") + chip(486, 48, "4:3", w=56)
-        b += zoom_pill(426, 600, ["0.5", "1", "2"], "1")
+        b += zoom_pill(426, 600, ["0.5", "1", "2"], "1") + lut_chip(600, x=26)
         b += side_column(898, 60, 640)
         return doc(w, h, GROUND, b, "iPhone Duo 内側 横 S-01", home=False)
     # 半分折った：中央（x 475.5 ±13）に何も置かない。左はプレビュー、右は操作。
     b = scene(14, 162, 448, 336, "dif") + grid(14, 162, 448, 336) + ic_level(238, 330)
     b += ic_silent(24, 117) + T(52, 132, "無音", 15, INK, 600)
     b += chip(300, 126, "HEIF 48MP") + chip(394, 126, "4:3", w=56)
-    b += zoom_pill(238, 560, ["0.5", "1", "2"], "1")
+    b += zoom_pill(238, 560, ["0.5", "1", "2"], "1") + lut_chip(560, x=30)
     b += f'<line x1="475.5" y1="0" x2="475.5" y2="{h}" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
     rx = 489
     b += round_btn(rx + 40, 60, ic_gear(rx + 40, 60)) + round_btn(rx + 90, 60, ic_torch(rx + 90, 60)) + round_btn(rx + 140, 60, ic_timer(rx + 140, 59))
@@ -1014,7 +1018,7 @@ def ipad_landscape():
     b += f'<rect x="1250" y="24" width="112" height="{h-48}" rx="56" fill="{PILL}"/>'
     b += f'<rect x="20" y="29" width="96" height="34" rx="17" fill="{PILL}"/>'
     b += ic_silent(32, 37) + T(60, 52, "無音", 15, INK, 600, bg=PILL) + chip(588, 46, "HEIF 48MP", fill=PILL) + chip(678, 46, "4:3", fill=PILL, w=56)
-    b += zoom_pill(618, 980, ["0.5", "1", "2"], "1")
+    b += zoom_pill(618, 980, ["0.5", "1", "2"], "1") + lut_chip(980, x=20)
     cx = 1306
     b += round_btn(cx, 60, ic_gear(cx, 60)) + round_btn(cx, 110, ic_torch(cx, 110)) + round_btn(cx, 160, ic_timer(cx, 159))
     for i, m in enumerate(["書類", "ポートレート", "写真", "ビデオ", "スロー"]):
@@ -1032,7 +1036,7 @@ def ipad_narrow():
     b += ic_silent(22, 33) + T(50, 48, "無音", 15, INK, 600)
     b += chip(250, 42, "HEIF 48MP") + chip(340, 42, "4:3", w=56)
     b += round_btn(560, 42, ic_gear(560, 42)) + round_btn(508, 42, ic_torch(508, 42)) + round_btn(456, 42, ic_timer(456, 41))
-    b += zoom_pill(300, 840, ["0.5", "1", "2"], "1")
+    b += zoom_pill(300, 840, ["0.5", "1", "2"], "1") + lut_chip(840, x=16)
     b += mode_row(912, "写真", cx=300, width=600, modes=["書類", "ポートレート", "写真", "ビデオ", "スロー"])
     b += thumb(60, 942, uid="ipn") + shutter(300, 966, r=34) + round_btn(540, 966, ic_flip(540, 966), r=22)
     return doc(w, h, GROUND, b, "iPad 細いウィンドウ S-01", home=True)
