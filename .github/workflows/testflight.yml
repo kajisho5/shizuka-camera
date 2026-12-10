@@ -21,6 +21,6 @@ jobs:
       project: ShizukaCamera.xcodeproj
       scheme: ShizukaCamera
       xcode: "27"
-      runner: macos-26
+      runner: xcode-27
       pre_build: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
     secrets: inherit
