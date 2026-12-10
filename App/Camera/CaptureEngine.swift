@@ -6,6 +6,7 @@ import UIKit
 struct CameraState: Equatable {
     var running = false
     var front = false
+    var mode: CaptureMode = .photo
     /// 倍率のボタン（画面の表示の倍率。例 0.5、1、2、4）
     var zoomPresets: [Double] = [1]
     var displayZoom: Double = 1
@@ -17,11 +18,58 @@ struct CameraState: Equatable {
     var exposureBias: Float = 0
     var minBias: Float = -2
     var maxBias: Float = 2
+
+    // 写真（F3）
+    /// 背面カメラで選べる写真の解像度（機種が対応するものだけ。F13）
+    var photoOptions: [PhotoResolution] = []
+    /// いま使っている写真の解像度。24MP／48MP 以外（前面、対応しない機種）は nil
+    var photoResolution: PhotoResolution?
+    /// いま撮る写真の寸法
+    var photoWidth: Int32 = 0
+    var photoHeight: Int32 = 0
+    /// 48MP のあいだ 0.5 倍（超広角）を選べるか
+    var ultraWideIn48 = false
+    /// 24MP で使える望遠の倍率（無ければ nil）。記録形式のシートの説明に使う
+    var telephotoZoom: Double?
+
+    // ビデオ（F2）
+    /// このカメラで録れる記録形式（機種が対応するものだけ）
+    var videoOptions: [VideoSpec] = []
+    /// いま使っている記録形式
+    var video: VideoSpec?
+    var recording = false
+    /// 録画に音が入るか（マイクの許可があり、マイクをつないだか）
+    var audio = false
+
+    /// 記録形式のボタンの文字
+    var formatLabel: String {
+        switch mode {
+        case .video:
+            return video?.label ?? ""
+        case .photo:
+            if let photoResolution { return photoResolution.label }
+            let mp = (Double(photoWidth) * Double(photoHeight) / 1_000_000).rounded()
+            return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
+        }
+    }
+}
+
+/// 撮った写真のデータ。isProxy は後から仕上げる方式（24MP）の仮の画像（写真アプリが仕上げる）
+struct CapturedPhoto {
+    let data: Data
+    let isProxy: Bool
 }
 
 /// 撮影の結果
 enum CaptureResult {
-    case success(Data)
+    case success(CapturedPhoto)
+    case failure(String)
+}
+
+/// 録画の結果
+enum RecordingResult {
+    /// 録れたファイル。note は途中で止まったときの知らせ（空き容量が尽きたなど）
+    case recorded(URL, note: String?)
     case failure(String)
 }
 
@@ -31,47 +79,68 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "shizuka.capture.session")
     private let photoOutput = AVCapturePhotoOutput()
+    private let movieOutput = AVCaptureMovieFileOutput()
     private var input: AVCaptureDeviceInput?
+    private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private var processors: [Int64: PhotoProcessor] = [:]
+    private var recorder: MovieRecorder?
     private var state = CameraState()
-    private var configured = false
+    private var config: CaptureConfig?
+    private var observingErrors = false
     private var subjectObserver: NSObjectProtocol?
     private var runtimeObserver: NSObjectProtocol?
+    /// 画面の表示の倍率 = videoZoomFactor × displayScale
+    private var displayScale: Double = 1
+    /// 48MP の単体カメラの構成か（F3）
+    private var in48 = false
+    /// 24MP（後から仕上げる方式）がこの機種で使えないと分かった
+    private var deferredUnsupported = false
+    /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
+    private var wantTorch = false
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
 
     // MARK: - 開始・停止
 
-    /// 前回の状態（前面／背面、倍率、ライト）でセッションを組み立てて動かす
-    func start(front: Bool, zoom: Double, torch: Bool) {
+    /// 前回の状態（モード、前面／背面、解像度、倍率、ライト）でセッションを組み立てて動かす
+    func start(config c: CaptureConfig, zoom: Double, torch: Bool) {
         queue.async {
-            if !self.configured {
-                self.session.beginConfiguration()
-                self.session.sessionPreset = .photo
-                if self.session.canAddOutput(self.photoOutput) { self.session.addOutput(self.photoOutput) }
-                self.session.commitConfiguration()
-                self.photoOutput.maxPhotoQualityPrioritization = .quality
-                self.configured = true
+            if !self.observingErrors {
                 self.observeRuntimeErrors()
+                self.observingErrors = true
             }
-            self.useCamera(front: front)
-            self.applyZoom(display: zoom, ramp: false)
-            if torch { self.applyTorch(true) }
+            self.wantTorch = torch
+            self.config = c
+            self.reconfigure(c, zoom: zoom)
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
+            // 動き出してからでないとライトを付けられない機種があるので、もう一度付ける
+            if self.wantTorch { self.applyTorch(true) }
             self.publish()
         }
     }
 
     func stop() {
         queue.async {
+            // 録画中なら止める（そこまでを保存する。黙って捨てない）
+            if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
+            self.publish()
+        }
+    }
+
+    /// モード・前面／背面・解像度・ビデオの記録形式を変える
+    func apply(config c: CaptureConfig, zoom: Double) {
+        queue.async {
+            guard !self.movieOutput.isRecording else { return }
+            self.config = c
+            self.reconfigure(c, zoom: zoom)
             self.publish()
         }
     }
@@ -87,10 +156,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     // MARK: - カメラの選択
 
     /// 背面は倍率を滑らかに切り替えられる仮想カメラを優先する（docs/03 §3）
-    private func findCamera(front: Bool) -> AVCaptureDevice? {
-        if front {
-            return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-        }
+    private func virtualBack() -> AVCaptureDevice? {
         let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
         for t in types {
             if let d = AVCaptureDevice.default(t, for: .video, position: .back) { return d }
@@ -98,50 +164,276 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return nil
     }
 
-    private func useCamera(front: Bool) {
-        guard let dev = findCamera(front: front) ?? findCamera(front: !front),
-              let newInput = try? AVCaptureDeviceInput(device: dev) else { return }
+    private func mainBack() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    }
+
+    private func ultraBack() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
+    }
+
+    private func frontCamera() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+    }
+
+    /// 超広角に対するメインのカメラの倍率（仮想カメラの最初の切り替え点）。超広角を含む仮想カメラが無ければ nil
+    private func ultraToMainRatio() -> Double? {
+        for t in [AVCaptureDevice.DeviceType.builtInTripleCamera, .builtInDualWideCamera] {
+            if let d = AVCaptureDevice.default(t, for: .video, position: .back),
+               let f = d.virtualDeviceSwitchOverVideoZoomFactors.first {
+                return f.doubleValue
+            }
+        }
+        return nil
+    }
+
+    /// 写真で指定の寸法を出せるフォーマット（Phase 0 の T3・T5 と同じ選び方）
+    private static func format(of d: AVCaptureDevice, photo dims: CMVideoDimensions) -> AVCaptureDevice.Format? {
+        d.formats.last { f in
+            f.supportedMaxPhotoDimensions.contains { $0.width == dims.width && $0.height == dims.height }
+        }
+    }
+
+    /// 背面で選べる写真の解像度
+    private func computePhotoOptions() -> [PhotoResolution] {
+        var r: [PhotoResolution] = []
+        if !deferredUnsupported, let v = virtualBack(), Self.format(of: v, photo: PhotoResolution.mp24.dimensions) != nil {
+            r.append(.mp24)
+        }
+        if let m = mainBack(), Self.format(of: m, photo: PhotoResolution.mp48.dimensions) != nil {
+            r.append(.mp48)
+        }
+        return r
+    }
+
+    /// 48MP のあいだ 0.5 倍（超広角の 48MP）を使えるか
+    private func ultraWide48Available() -> Bool {
+        guard ultraToMainRatio() != nil, let u = ultraBack() else { return false }
+        return Self.format(of: u, photo: PhotoResolution.mp48.dimensions) != nil
+    }
+
+    /// 構成をまとめて組み直す。キューの上で呼ぶ。
+    private func reconfigure(_ c: CaptureConfig, zoom: Double) {
+        let photoOptions = computePhotoOptions()
+        state.photoOptions = photoOptions
+        state.mode = c.mode
+
+        var photoRes: PhotoResolution?
+        var target: AVCaptureDevice?
+        switch c.mode {
+        case .photo:
+            if c.front {
+                target = frontCamera()
+            } else {
+                // 選んだ解像度が使えない機種では、使えるほうにする（どちらも無ければ機種の標準）
+                photoRes = photoOptions.contains(c.photoResolution) ? c.photoResolution : photoOptions.last
+                if photoRes == .mp48 {
+                    let useUltra = zoom < 0.95 && ultraWide48Available()
+                    target = useUltra ? ultraBack() : mainBack()
+                } else {
+                    target = virtualBack()
+                }
+            }
+        case .video:
+            target = c.front ? frontCamera() : virtualBack()
+        }
+        // 前面（または背面）が無い機種では、もう一方を使う
+        if target == nil {
+            photoRes = nil
+            target = c.front ? virtualBack() : frontCamera()
+        }
+        guard let dev = target else { return }
+
+        if photoOutput.isAutoDeferredPhotoDeliveryEnabled {
+            photoOutput.isAutoDeferredPhotoDeliveryEnabled = false
+        }
+
         session.beginConfiguration()
-        if let input { session.removeInput(input) }
-        if session.canAddInput(newInput) {
-            session.addInput(newInput)
-            input = newInput
-            device = dev
-        } else if let input, session.canAddInput(input) {
-            session.addInput(input)
+        if device != dev {
+            let old = input
+            if let old { session.removeInput(old) }
+            if let newInput = try? AVCaptureDeviceInput(device: dev), session.canAddInput(newInput) {
+                session.addInput(newInput)
+                input = newInput
+                device = dev
+            } else if let old, session.canAddInput(old) {
+                session.addInput(old)
+            }
+        }
+        if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+        }
+        if c.mode == .video {
+            if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
+                session.addOutput(movieOutput)
+            }
+            attachAudioIfAllowed()
+        } else {
+            if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
+            if let audioInput {
+                session.removeInput(audioInput)
+                self.audioInput = nil
+            }
+            state.audio = false
+        }
+        // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
+        session.automaticallyConfiguresCaptureDeviceForWideColor = c.mode == .photo
+        let usesPreset = c.mode == .photo && photoRes == nil
+        if usesPreset, session.canSetSessionPreset(.photo) {
+            session.sessionPreset = .photo
         }
         session.commitConfiguration()
 
-        // 写真の寸法：Phase 0 で無音を確かめた 12MP（4032×3024）を使う。
-        // 24MP／48MP の切り替えは Phase 2（F3）で入れる。
-        if let d = device {
-            let dims = d.activeFormat.supportedMaxPhotoDimensions
-            let target = dims.first { $0.width == 4032 && $0.height == 3024 }
-                ?? dims.filter { Int($0.width) * Int($0.height) <= 4032 * 3024 }.max { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }
-                ?? dims.first
-            if let target { photoOutput.maxPhotoDimensions = target }
+        guard let device else { return }
+        let isMain48 = c.mode == .photo && photoRes == .mp48
+        in48 = isMain48
+
+        // フォーマットと写真の寸法
+        var photoDims: CMVideoDimensions?
+        switch c.mode {
+        case .photo:
+            if let r = photoRes, let fmt = Self.format(of: device, photo: r.dimensions) {
+                setActiveFormat(fmt, fps: nil, colorSpace: nil)
+                photoDims = r.dimensions
+            } else {
+                photoRes = nil
+                // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの
+                let dims = device.activeFormat.supportedMaxPhotoDimensions
+                photoDims = dims.first { $0.width == 4032 && $0.height == 3024 }
+                    ?? dims.filter { Int($0.width) * Int($0.height) <= 4032 * 3024 }.max { Self.pixels($0) < Self.pixels($1) }
+                    ?? dims.first
+            }
+            state.videoOptions = []
+            state.video = nil
+        case .video:
+            let hevc = movieOutput.availableVideoCodecTypes.contains(.hevc)
+            let options = Self.videoOptions(for: device, hevc: hevc)
+            let spec = Self.nearest(c.video, in: options)
+            if let spec, let fmt = Self.videoFormat(device, spec) {
+                let space: AVCaptureColorSpace = spec.hdr ? .HLG_BT2020 : (fmt.supportedColorSpaces.contains(.sRGB) ? .sRGB : .P3_D65)
+                setActiveFormat(fmt, fps: spec.fps, colorSpace: space)
+            }
+            state.videoOptions = options
+            state.video = spec
+            // 録画中の静止画：このフォーマットで出せる一番大きい寸法（Phase 0 では 4K 録画中に約 10MP）
+            photoDims = device.activeFormat.supportedMaxPhotoDimensions.max { Self.pixels($0) < Self.pixels($1) }
+            if let conn = movieOutput.connection(with: .video) {
+                if hevc {
+                    movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                }
+                if conn.isVideoStabilizationSupported {
+                    conn.preferredVideoStabilizationMode = .auto
+                }
+            }
         }
 
-        state.front = device?.position == .front
+        photoOutput.maxPhotoQualityPrioritization = .quality
+        if let photoDims, device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
+            photoOutput.maxPhotoDimensions = photoDims
+        }
+        // 24MP は後から仕上げる方式にしないと 24MP で返らない（docs/03 §2.2.2 の注）。
+        // その方式が使えない構成なら 24MP を選べなくして組み直す（12MP を 24MP と偽らない）
+        if photoRes == .mp24 {
+            if photoOutput.isAutoDeferredPhotoDeliverySupported {
+                photoOutput.isAutoDeferredPhotoDeliveryEnabled = true
+            } else {
+                deferredUnsupported = true
+                reconfigure(c, zoom: zoom)
+                return
+            }
+        }
+
+        let actual = photoOutput.maxPhotoDimensions
+        state.photoWidth = actual.width
+        state.photoHeight = actual.height
+        state.photoResolution = c.mode == .photo ? photoRes : nil
+        state.ultraWideIn48 = ultraWide48Available()
+        state.telephotoZoom = telephotoDisplayZoom()
+        state.front = device.position == .front
         state.locked = false
         state.exposureBias = 0
         state.torchOn = false
-        if let d = device {
-            state.minBias = max(d.minExposureTargetBias, -2)
-            state.maxBias = min(d.maxExposureTargetBias, 2)
-            state.torchAvailable = d.hasTorch
+        state.minBias = max(device.minExposureTargetBias, -2)
+        state.maxBias = min(device.maxExposureTargetBias, 2)
+        state.torchAvailable = device.hasTorch
+
+        if isMain48 {
+            displayScale = device.deviceType == .builtInUltraWideCamera ? 1 / (ultraToMainRatio() ?? 1) : 1
+        } else {
+            displayScale = Double(device.displayVideoZoomFactorMultiplier)
         }
         configureZoomRange()
         resetFocus()
         observeSubjectArea()
         makeRotationCoordinator()
+        applyZoom(display: zoom, ramp: false, allowSwitch: false)
+        if wantTorch { applyTorch(true) }
     }
 
-    func switchCamera() {
-        queue.async {
-            self.useCamera(front: !self.state.front)
-            self.applyZoom(display: 1, ramp: false)
-            self.publish()
+    private func setActiveFormat(_ fmt: AVCaptureDevice.Format, fps: Int?, colorSpace: AVCaptureColorSpace?) {
+        guard let device else { return }
+        do {
+            try device.lockForConfiguration()
+            if device.activeFormat != fmt { device.activeFormat = fmt }
+            if let fps {
+                let d = CMTime(value: 1, timescale: CMTimeScale(fps))
+                device.activeVideoMinFrameDuration = d
+                device.activeVideoMaxFrameDuration = d
+            }
+            if let colorSpace, fmt.supportedColorSpaces.contains(colorSpace) {
+                device.activeColorSpace = colorSpace
+            }
+            device.unlockForConfiguration()
+        } catch {
+            // 設定できなかったときは今のフォーマットのまま（状態は実際の値から作る）
+        }
+    }
+
+    private static func pixels(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+
+    /// 10bit の形式か（HDR に使う）
+    private static func is10Bit(_ f: AVCaptureDevice.Format) -> Bool {
+        let t = CMFormatDescriptionGetMediaSubType(f.formatDescription)
+        return t == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || t == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+    }
+
+    /// その記録形式で録れるフォーマット。SDR は 8bit、HDR は 10bit を優先し、同じなら静止画が大きいもの
+    private static func videoFormat(_ d: AVCaptureDevice, _ s: VideoSpec) -> AVCaptureDevice.Format? {
+        let candidates = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            guard dim.width == s.resolution.width, dim.height == s.resolution.height else { return false }
+            let fps = Double(s.fps)
+            guard f.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }) else { return false }
+            return s.hdr ? f.supportedColorSpaces.contains(.HLG_BT2020) : true
+        }
+        let preferred = candidates.filter { is10Bit($0) == s.hdr }
+        let pool = preferred.isEmpty ? candidates : preferred
+        func best(_ f: AVCaptureDevice.Format) -> Int { f.supportedMaxPhotoDimensions.map(pixels).max() ?? 0 }
+        return pool.max { best($0) < best($1) }
+    }
+
+    /// このカメラで録れる記録形式の一覧。HDR は HEVC で記録するので、HEVC が使えるときだけ
+    private static func videoOptions(for d: AVCaptureDevice, hevc: Bool) -> [VideoSpec] {
+        var out: [VideoSpec] = []
+        for res in VideoResolution.allCases {
+            for fps in VideoSpec.frameRates {
+                for hdr in [false, true] where !hdr || hevc {
+                    let s = VideoSpec(resolution: res, fps: fps, hdr: hdr)
+                    if videoFormat(d, s) != nil { out.append(s) }
+                }
+            }
+        }
+        return out
+    }
+
+    /// 選んだ記録形式が録れないカメラ（前面など）では、解像度・色・フレームレートの順に近いものを使う
+    private static func nearest(_ want: VideoSpec, in options: [VideoSpec]) -> VideoSpec? {
+        if options.contains(want) { return want }
+        return options.min { a, b in
+            func cost(_ s: VideoSpec) -> Int {
+                (s.resolution == want.resolution ? 0 : 1000) + (s.hdr == want.hdr ? 0 : 100) + abs(s.fps - want.fps)
+            }
+            return cost(a) < cost(b)
         }
     }
 
@@ -151,24 +443,57 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
     }
 
+    // MARK: - 前面／背面
+
+    func switchCamera() {
+        queue.async {
+            guard var c = self.config, !self.movieOutput.isRecording else { return }
+            c.front = !self.state.front
+            self.config = c
+            self.wantTorch = false
+            self.reconfigure(c, zoom: 1)
+            self.publish()
+        }
+    }
+
     // MARK: - 倍率（F5）
 
-    /// 画面の表示の倍率 = videoZoomFactor × displayVideoZoomFactorMultiplier
-    private var multiplier: Double {
-        guard let device else { return 1 }
-        return Double(device.displayVideoZoomFactorMultiplier)
+    /// 24MP で使える望遠の倍率（仮想カメラの最後の切り替え点。メインより長いときだけ）
+    private func telephotoDisplayZoom() -> Double? {
+        guard let v = virtualBack(), v.virtualDeviceSwitchOverVideoZoomFactors.count >= 2,
+              let last = v.virtualDeviceSwitchOverVideoZoomFactors.last else { return nil }
+        let z = last.doubleValue * Double(v.displayVideoZoomFactorMultiplier)
+        return z > 2 ? (z * 10).rounded() / 10 : nil
     }
 
     private func configureZoomRange() {
         guard let device else { return }
-        let m = multiplier
+        let m = displayScale
         let minF = Double(device.minAvailableVideoZoomFactor)
+        let maxF = Double(device.maxAvailableVideoZoomFactor)
+        if in48 {
+            // 48MP は単体カメラ：0.5 倍は超広角、1〜2 倍はメインのカメラ（2 倍は中央の切り出し）。F3
+            var presets: [Double] = []
+            if ultraWide48Available(), let ratio = ultraToMainRatio() {
+                presets.append(((1 / ratio) * 10).rounded() / 10)
+            }
+            presets += [1, 2]
+            state.zoomPresets = presets
+            if device.deviceType == .builtInUltraWideCamera {
+                // 超広角のあいだのピンチは 0.5〜1 倍まで（1 倍のボタンでメインに戻る）
+                state.minDisplayZoom = minF * m
+                state.maxDisplayZoom = min(maxF * m, 1)
+            } else {
+                state.minDisplayZoom = minF * m
+                state.maxDisplayZoom = min(maxF * m, 2)
+            }
+            return
+        }
         var presets: [Double] = [minF * m]
         for f in device.virtualDeviceSwitchOverVideoZoomFactors { presets.append(f.doubleValue * m) }
         // メインのカメラの 2 倍（中央の切り出し）
         let mainDisplay = presets.count > 1 ? presets[1] : presets[0]
         presets.append(mainDisplay * 2)
-        let maxF = Double(device.maxAvailableVideoZoomFactor)
         let top = min(maxF * m, max(presets.max() ?? 1, 1) * 2.5)
         presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).filter { $0 <= top }.sorted()
         if device.position == .front { presets = [presets.first ?? 1] }
@@ -177,18 +502,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.maxDisplayZoom = top
     }
 
-    /// 倍率を変える。ボタンは滑らかに、ピンチはそのまま。
+    /// 倍率を変える。ボタンは滑らかに（48MP では超広角とメインを切り替える）、ピンチはそのまま。
     func setZoom(display: Double, ramp: Bool) {
         queue.async {
-            self.applyZoom(display: display, ramp: ramp)
+            self.applyZoom(display: display, ramp: ramp, allowSwitch: ramp)
             self.publish()
         }
     }
 
-    private func applyZoom(display: Double, ramp: Bool) {
+    private func applyZoom(display: Double, ramp: Bool, allowSwitch: Bool) {
+        if in48, allowSwitch, let c = config, !movieOutput.isRecording {
+            let wantUltra = display < 0.95 && ultraWide48Available()
+            let onUltra = device?.deviceType == .builtInUltraWideCamera
+            if wantUltra != onUltra {
+                reconfigure(c, zoom: display)
+                return
+            }
+        }
         guard let device else { return }
         let clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
-        let factor = CGFloat(clamped / multiplier)
+        let factor = CGFloat(clamped / displayScale)
         do {
             try device.lockForConfiguration()
             if ramp {
@@ -308,6 +641,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     func setTorch(_ on: Bool) {
         queue.async {
+            self.wantTorch = on
             self.applyTorch(on)
             self.publish()
         }
@@ -329,7 +663,80 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    // MARK: - 撮影（F1）
+    // MARK: - マイク（F2）
+
+    /// マイクの許可があれば録画に音を入れる。beginConfiguration の中で呼ぶ。
+    private func attachAudioIfAllowed() {
+        defer { state.audio = audioInput != nil }
+        guard audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+              let mic = AVCaptureDevice.default(for: .audio),
+              let ai = try? AVCaptureDeviceInput(device: mic), session.canAddInput(ai) else { return }
+        session.addInput(ai)
+        audioInput = ai
+    }
+
+    /// マイクの許可が出たあとに呼ぶ（ビデオのときだけマイクをつなぐ）
+    func refreshAudio() {
+        queue.async {
+            guard self.state.mode == .video, !self.movieOutput.isRecording else { return }
+            self.session.beginConfiguration()
+            self.attachAudioIfAllowed()
+            self.session.commitConfiguration()
+            self.publish()
+        }
+    }
+
+    // MARK: - 録画（F2）
+
+    /// 録画を始める。録画の開始・終了は音が鳴らない（Phase 0 の T4a）。
+    /// started は録り始めた時、finished はファイルを閉じた時（どちらもメインスレッド）。
+    func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+        queue.async {
+            guard self.state.mode == .video, !self.movieOutput.isRecording,
+                  let conn = self.movieOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
+                Task { @MainActor in finished(.failure("録画の準備ができていません")) }
+                return
+            }
+            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+            // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
+            let rec = MovieRecorder(started: {
+                self.queue.async {
+                    self.state.recording = true
+                    self.publish()
+                }
+                Task { @MainActor in started() }
+            }, finished: { result in
+                self.queue.async {
+                    self.recorder = nil
+                    self.state.recording = false
+                    self.publish()
+                }
+                Task { @MainActor in finished(result) }
+            })
+            self.recorder = rec
+            self.movieOutput.startRecording(to: url, recordingDelegate: rec)
+        }
+    }
+
+    func stopRecording() {
+        queue.async {
+            if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+        }
+    }
+
+    /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。
+    func recordingProgress(_ done: @escaping @MainActor (Int64, Double) -> Void) {
+        queue.async {
+            let size = self.movieOutput.recordedFileSize
+            let seconds = self.movieOutput.recordedDuration.seconds
+            Task { @MainActor in done(size, seconds.isFinite ? seconds : 0) }
+        }
+    }
+
+    // MARK: - 撮影（F1、録画中の静止画）
 
     /// 無音で 1 枚撮る。willCapture は撮れる瞬間（合図を出す時）、done は保存用のデータができた時（どちらもメインスレッド）。
     func capturePhoto(willCapture: @escaping @MainActor () -> Void, done: @escaping @MainActor (CaptureResult) -> Void) {
@@ -351,7 +758,6 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             settings.photoQualityPrioritization = .quality
             settings.flashMode = .off
             let id = settings.uniqueID
-            // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
             let processor = PhotoProcessor(willCapture: willCapture) { result in
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(result) }
@@ -372,7 +778,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let willCapture: @MainActor () -> Void
     private let completion: (CaptureResult) -> Void
-    private var data: Data?
+    private var photo: CapturedPhoto?
     private var errorText: String?
 
     init(willCapture: @escaping @MainActor () -> Void, completion: @escaping (CaptureResult) -> Void) {
@@ -392,17 +798,67 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         if let error {
             errorText = error.localizedDescription
         } else if let d = photo.fileDataRepresentation() {
-            data = d
+            self.photo = CapturedPhoto(data: d, isProxy: false)
+        } else {
+            errorText = "画像のデータを取り出せませんでした"
+        }
+    }
+
+    /// 後から仕上げる方式（24MP）：仮の画像を受け取る。写真アプリに渡すと、写真アプリが仕上げる
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCapturingDeferredPhotoProxy deferredPhotoProxy: AVCaptureDeferredPhotoProxy?, error: Error?) {
+        if let error {
+            errorText = error.localizedDescription
+        } else if let d = deferredPhotoProxy?.fileDataRepresentation() {
+            photo = CapturedPhoto(data: d, isProxy: true)
         } else {
             errorText = "画像のデータを取り出せませんでした"
         }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        if let data {
-            completion(.success(data))
+        if let photo {
+            completion(.success(photo))
         } else {
             completion(.failure(errorText ?? error?.localizedDescription ?? "撮影できませんでした"))
+        }
+    }
+}
+
+/// 1 本ごとの録画の受け取り
+private final class MovieRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
+    private let started: () -> Void
+    private let finished: (RecordingResult) -> Void
+
+    init(started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
+        self.started = started
+        self.finished = finished
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        started()
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
+        guard let error else {
+            finished(.recorded(outputFileURL, note: nil))
+            return
+        }
+        let ns = error as NSError
+        // 途中で止まっても、そこまでが使えるファイルなら保存する（黙って捨てない）
+        if (ns.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true {
+            let note: String
+            switch AVError.Code(rawValue: ns.code) {
+            case .diskFull:
+                note = "空き容量がなくなったため、録画を止めて保存しました。"
+            case .maximumFileSizeReached, .maximumDurationReached:
+                note = "録画できる長さの上限に達したため、録画を止めて保存しました。"
+            default:
+                note = "録画が途中で止まったため、そこまでを保存しました。"
+            }
+            finished(.recorded(outputFileURL, note: note))
+        } else {
+            try? FileManager.default.removeItem(at: outputFileURL)
+            finished(.failure("録画できませんでした（\(ns.localizedDescription)）"))
         }
     }
 }

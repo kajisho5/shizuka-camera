@@ -30,15 +30,39 @@ final class CameraModel {
     /// 画面の上に一時的に出す知らせ（保存できなかったときなど）
     private(set) var notice: String?
 
+    // ビデオ（F2）
+    /// 録り始めた時刻（経過時間の表示に使う）。録画中でなければ nil
+    private(set) var recordStart: Date?
+    /// 録画の開始・終了の処理中（二度押しを防ぐ）
+    private(set) var recordBusy = false
+    /// 空き容量が少ないときの、録れる残りの分数の見積もり（少なくなければ nil）
+    private(set) var lowSpaceMinutes: Int?
+    /// 録画が途中で止まったときの知らせ（アラートで出す。design-spec §2）
+    var recordingAlert: String?
+    /// マイクの許可が無い（録画は音なしで続ける。design-spec §2）
+    private(set) var micDenied = false
+
     private var countdownTask: Task<Void, Never>?
     private var pinchBase: Double?
     private var dragStartBias: Float = 0
     private var dragging = false
     private var noticeTask: Task<Void, Never>?
+    private var spaceTask: Task<Void, Never>?
+    /// 直近の録画の 1 秒あたりのバイト数（空き容量の見積もりに使う）
+    private var bytesPerSecond: Double?
+
+    /// 空き容量の注意を出す目安（録れる残りがこの分数を切ったら）
+    static let lowSpaceThresholdMinutes = 15.0
 
     /// 仕上げ中にさらに撮れる上限（これ以上はシャッターを薄くして待つ。docs/01 §6）
     static let maxInFlight = 3
     var shutterEnabled: Bool { permission == .allowed && cam.running && inFlight < Self.maxInFlight }
+    var recordEnabled: Bool { permission == .allowed && cam.running && !recordBusy }
+
+    /// 画面の設定から作る、カメラに頼む構成
+    var config: CaptureConfig {
+        CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: settings.photoResolution, video: settings.video)
+    }
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -67,13 +91,35 @@ final class CameraModel {
             permission = .denied
         }
         guard permission == .allowed else { return }
-        engine.start(front: settings.front, zoom: settings.zoom, torch: settings.torch)
+        refreshMicStatus()
+        engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
         await loadLatestThumbnail()
     }
 
     func stop() {
         cancelCountdown()
         engine.stop()
+    }
+
+    // MARK: - モード・記録形式（F2・F3）
+
+    func setMode(_ m: CaptureMode) {
+        guard m != settings.mode, !cam.recording else { return }
+        cancelCountdown()
+        focusPoint = nil
+        settings.mode = m
+        applyConfig()
+    }
+
+    /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
+    func applyConfig() {
+        guard permission == .allowed, !cam.recording else { return }
+        engine.apply(config: config, zoom: cam.displayZoom)
+    }
+
+    private func refreshMicStatus() {
+        let s = AVCaptureDevice.authorizationStatus(for: .audio)
+        micDenied = s == .denied || s == .restricted
     }
 
     func loadLatestThumbnail() async {
@@ -125,8 +171,8 @@ final class CameraModel {
         }, done: { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let data):
-                Task { await self.finish(data) }
+            case .success(let photo):
+                Task { await self.finish(photo) }
             case .failure(let text):
                 self.inFlight -= 1
                 self.show(notice: text)
@@ -142,12 +188,13 @@ final class CameraModel {
         if settings.dim { flashCount += 1 }
     }
 
-    private func finish(_ data: Data) async {
+    private func finish(_ photo: CapturedPhoto) async {
         // サムネイルは保存を待たずに出す（体感で待たせない。F1）
+        let data = photo.data
         let thumb = await Task.detached(priority: .userInitiated) { Self.makeThumbnail(data) }.value
         if let thumb { thumbnail = thumb }
         do {
-            try await library.savePhoto(data)
+            try await library.savePhoto(photo)
         } catch {
             show(notice: error.localizedDescription)
         }
@@ -163,6 +210,108 @@ final class CameraModel {
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)
+    }
+
+    // MARK: - 録画（F2）
+
+    /// 録画ボタン。録画中なら止める。
+    func recordPressed() {
+        if cam.recording {
+            guard !recordBusy else { return }
+            recordBusy = true
+            engine.stopRecording()
+            return
+        }
+        guard recordEnabled else { return }
+        recordBusy = true
+        Task { await beginRecording() }
+    }
+
+    private func beginRecording() async {
+        // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる
+        guard await library.ensureAddPermission() else {
+            recordBusy = false
+            show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
+            return
+        }
+        // マイクの許可は初めて録るときに求める（design-spec §2）。断られたら音なしで録る
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            if await AVCaptureDevice.requestAccess(for: .audio) { engine.refreshAudio() }
+        }
+        refreshMicStatus()
+        engine.startRecording(started: { [weak self] in
+            guard let self else { return }
+            self.recordStart = Date()
+            self.recordBusy = false
+            if self.settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            self.watchSpace()
+        }, finished: { [weak self] result in
+            guard let self else { return }
+            Task { await self.recordingFinished(result) }
+        })
+    }
+
+    private func recordingFinished(_ result: RecordingResult) async {
+        spaceTask?.cancel()
+        spaceTask = nil
+        recordStart = nil
+        recordBusy = false
+        if settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        switch result {
+        case .recorded(let url, let note):
+            if let thumb = await Self.videoThumbnail(url) { thumbnail = thumb }
+            if let note { recordingAlert = note }
+            do {
+                try await library.saveVideo(url)
+            } catch {
+                show(notice: error.localizedDescription)
+            }
+            updateLowSpace()
+        case .failure(let text):
+            show(notice: text)
+        }
+    }
+
+    /// 録画中、ファイルの増え方から録れる残りの時間を見積もり、少なければ注意を出す
+    private func watchSpace() {
+        spaceTask?.cancel()
+        spaceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, !Task.isCancelled else { return }
+                self.engine.recordingProgress { [weak self] size, seconds in
+                    guard let self, seconds >= 3, size > 0 else { return }
+                    self.bytesPerSecond = Double(size) / seconds
+                    self.updateLowSpace()
+                }
+            }
+        }
+    }
+
+    /// 空きの注意は時間では消さない。録画を止めても、空きが少ないあいだは出したまま（design-spec §2）
+    private func updateLowSpace() {
+        guard let rate = bytesPerSecond, rate > 0, let free = Self.freeBytes() else { return }
+        let minutes = Double(free) / rate / 60
+        lowSpaceMinutes = minutes < Self.lowSpaceThresholdMinutes ? Int(minutes) : nil
+    }
+
+    nonisolated private static func freeBytes() -> Int64? {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory())
+        return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
+    nonisolated private static func videoThumbnail(_ url: URL) async -> UIImage? {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 200, height: 200)
+        guard let result = try? await gen.image(at: .zero) else { return nil }
+        return UIImage(cgImage: result.image)
+    }
+
+    /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）
+    func stillDuringRecording() {
+        guard cam.recording, inFlight < Self.maxInFlight else { return }
+        takePhoto()
     }
 
     func show(notice text: String) {
@@ -237,6 +386,7 @@ final class CameraModel {
     }
 
     func switchCamera() {
+        guard !cam.recording else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false

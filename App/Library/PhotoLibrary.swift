@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import UIKit
 
@@ -57,19 +58,45 @@ final class PhotoLibrary: @unchecked Sendable {
     // MARK: - 保存
 
     /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「しずかカメラ」に入れる。
-    func savePhoto(_ data: Data) async throws {
+    /// 後から仕上げる方式（24MP）の仮の画像は photoProxy として渡し、写真アプリに仕上げてもらう。
+    func savePhoto(_ photo: CapturedPhoto) async throws {
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let req = PHAssetCreationRequest.forAsset()
-                req.addResource(with: .photo, data: data, options: nil)
+                req.addResource(with: photo.isProxy ? .photoProxy : .photo, data: photo.data, options: nil)
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {
             throw SaveError.failed("写真アプリに保存できませんでした（\(error.localizedDescription)）")
         }
         guard let id = box.value else { return }
+        await putInAlbum(id)
+    }
+
+    /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
+    /// 保存できたら一時ファイルは写真アプリに移る（残らない）。失敗したときは一時ファイルを消す。
+    func saveVideo(_ url: URL) async throws {
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard await ensureAddPermission() else { throw SaveError.notAllowed }
+        let box = IDBox()
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                let opts = PHAssetResourceCreationOptions()
+                opts.shouldMoveFile = true
+                req.addResource(with: .video, fileURL: url, options: opts)
+                box.value = req.placeholderForCreatedAsset?.localIdentifier
+            }
+        } catch {
+            throw SaveError.failed("写真アプリにビデオを保存できませんでした（\(error.localizedDescription)）")
+        }
+        guard let id = box.value else { return }
+        await putInAlbum(id)
+    }
+
+    private func putInAlbum(_ id: String) async {
         if canReadWrite {
             do {
                 try await addToAlbum([id])
@@ -146,12 +173,12 @@ final class PhotoLibrary: @unchecked Sendable {
 
     // MARK: - 一覧・削除
 
-    /// アルバムの写真（新しい順）。読み書きの許可が無ければ空。
+    /// アルバムの写真とビデオ（新しい順）。読み書きの許可が無ければ空。
     func albumAssets() -> [PHAsset] {
         guard let album = existingAlbum() else { return [] }
         let opts = PHFetchOptions()
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        opts.predicate = NSPredicate(format: "mediaType = %d", PHAssetMediaType.image.rawValue)
+        opts.predicate = NSPredicate(format: "mediaType = %d OR mediaType = %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         let result = PHAsset.fetchAssets(in: album, options: opts)
         var list: [PHAsset] = []
         list.reserveCapacity(result.count)
@@ -191,6 +218,35 @@ final class PhotoLibrary: @unchecked Sendable {
             PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: mode, options: opts) { image, _ in
                 cont.resume(returning: image)
             }
+        }
+    }
+
+    /// ビデオを再生するための項目（端末にあるものだけ。iCloud からは読まない）
+    func playerItem(for asset: PHAsset) async -> AVPlayerItem? {
+        let opts = PHVideoRequestOptions()
+        opts.isNetworkAccessAllowed = false
+        opts.version = .current
+        opts.deliveryMode = .highQualityFormat
+        return await withCheckedContinuation { cont in
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: opts) { item, _ in
+                cont.resume(returning: item)
+            }
+        }
+    }
+
+    /// 共有用にビデオの元のファイルを一時フォルダに書き出す
+    func exportVideo(_ asset: PHAsset) async -> URL? {
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let res = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(res.filename)
+        try? FileManager.default.removeItem(at: url)
+        let opts = PHAssetResourceRequestOptions()
+        opts.isNetworkAccessAllowed = false
+        do {
+            try await PHAssetResourceManager.default().writeData(for: res, toFile: url, options: opts)
+            return url
+        } catch {
+            return nil
         }
     }
 

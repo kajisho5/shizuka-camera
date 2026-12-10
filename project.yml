@@ -36,6 +36,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
+        NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
         NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「しずかカメラ」アルバムに保存します。
         NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
     settings:

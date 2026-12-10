@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// S-07 設定（カメラから開くシート。変えた設定はすぐに効く）。
-/// Phase 1 にある項目だけを出す（解像度・数値・撮影場所・LUT などは後のフェーズで足す）。
+/// いまあるフェーズの項目だけを出す（数値・撮影場所・LUT などは後のフェーズで足す）。
 struct SettingsScreen: View {
     @Bindable var settings: AppSettings
+    /// 背面カメラで選べる写真の解像度（機種が対応するものだけ。F13）
+    let photoOptions: [PhotoResolution]
     @Environment(\.dismiss) private var dismiss
 
     private var version: String {
@@ -13,6 +15,17 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                if photoOptions.count > 1 {
+                    Section {
+                        Picker("写真の解像度", selection: $settings.photoResolution) {
+                            ForEach(photoOptions) { Text("\($0.rawValue)MP").tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                    } footer: {
+                        Text("背面カメラの写真の解像度です。撮影中はカメラ画面の記録形式のボタンからも変えられます。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
                 Section("撮影") {
                     Toggle("グリッド", isOn: $settings.grid)
                     Toggle("水準器", isOn: $settings.level)

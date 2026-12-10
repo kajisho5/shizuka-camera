@@ -14,6 +14,11 @@ final class AppSettings {
         static let torch = "camera.torch"
         static let front = "camera.front"
         static let zoom = "camera.zoom"
+        static let mode = "camera.mode"
+        static let photoResolution = "camera.photoResolution"
+        static let videoResolution = "camera.videoResolution"
+        static let videoFps = "camera.videoFps"
+        static let videoHDR = "camera.videoHDR"
     }
 
     private let defaults: UserDefaults
@@ -32,12 +37,26 @@ final class AppSettings {
     var front: Bool { didSet { defaults.set(front, forKey: Key.front) } }
     /// 画面に出す倍率（0.5、1、2 など）
     var zoom: Double { didSet { defaults.set(zoom, forKey: Key.zoom) } }
+    /// 前回のモード（写真／ビデオ）
+    var mode: CaptureMode { didSet { defaults.set(mode.rawValue, forKey: Key.mode) } }
+    /// 写真の解像度（F3）。既定は 48MP（design-spec の S-07。Phase 0 で無音を確かめた寸法）
+    var photoResolution: PhotoResolution { didSet { defaults.set(photoResolution.rawValue, forKey: Key.photoResolution) } }
+    /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
+    var video: VideoSpec {
+        didSet {
+            defaults.set(video.resolution.rawValue, forKey: Key.videoResolution)
+            defaults.set(video.fps, forKey: Key.videoFps)
+            defaults.set(video.hdr, forKey: Key.videoHDR)
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
             Key.onboarded: false, Key.grid: true, Key.level: true, Key.haptic: true, Key.dim: true,
             Key.timer: 0, Key.torch: false, Key.front: false, Key.zoom: 1.0,
+            Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
+            Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -49,6 +68,14 @@ final class AppSettings {
         torch = defaults.bool(forKey: Key.torch)
         front = defaults.bool(forKey: Key.front)
         zoom = defaults.double(forKey: Key.zoom)
+        mode = CaptureMode(rawValue: defaults.string(forKey: Key.mode) ?? "") ?? .photo
+        photoResolution = PhotoResolution(rawValue: defaults.integer(forKey: Key.photoResolution)) ?? .mp48
+        let fps = defaults.integer(forKey: Key.videoFps)
+        video = VideoSpec(
+            resolution: VideoResolution(rawValue: defaults.string(forKey: Key.videoResolution) ?? "") ?? .uhd,
+            fps: VideoSpec.frameRates.contains(fps) ? fps : 60,
+            hdr: defaults.bool(forKey: Key.videoHDR)
+        )
     }
 
     /// タイマーを オフ → 3 秒 → 10 秒 → オフ の順に進める

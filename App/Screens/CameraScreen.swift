@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// S-01 カメラ（写真）。DESIGN.md の案 A「ファインダー」。
-/// Phase 1 は写真だけ。ビデオ・書類・記録形式・縦横比・LUT は後のフェーズで足す（動かないボタンは出さない）。
+/// S-01 カメラ（写真）と S-02 カメラ（ビデオ）。DESIGN.md の案 A「ファインダー」。
+/// Phase 2 は写真とビデオ。書類・縦横比・LUT などは後のフェーズで足す（動かないボタンは出さない）。
 struct CameraScreen: View {
     @Bindable var model: CameraModel
     @Bindable var settings: AppSettings
     @State private var level = LevelMonitor()
     @State private var showSettings = false
     @State private var showViewer = false
+    @State private var showFormat = false
     @State private var dimOpacity: Double = 0
     @State private var frameFlash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,22 +17,38 @@ struct CameraScreen: View {
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let previewHeight = width * 4 / 3
-            VStack(spacing: 0) {
-                topBar
-                    .frame(height: 56)
-                ZStack {
-                    preview
-                    overlays(size: CGSize(width: width, height: previewHeight))
+            // 写真は 4:3、ビデオは 16:9（design-spec §2 の S-01・S-02）
+            let previewHeight = min(width * (isVideo ? 16 / 9 : 4 / 3), geo.size.height - Self.topBarHeight)
+            // ビデオのプレビューは下の操作の後ろまで伸びるので、倍率などをその上に出す
+            let controlsTop = geo.size.height - Self.controlsHeight
+            let covered = max(0, Self.topBarHeight + previewHeight - controlsTop)
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: Self.topBarHeight)
+                    ZStack {
+                        preview
+                        overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
+                    }
+                    .frame(width: width, height: previewHeight)
+                    .clipped()
+                    Spacer(minLength: 0)
                 }
-                .frame(width: width, height: previewHeight)
-                .clipped()
-                Spacer(minLength: 0)
-                modeRow
-                    .padding(.vertical, 10)
-                bottomRow
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                VStack(spacing: 0) {
+                    topBar
+                        .frame(height: Self.topBarHeight)
+                    Spacer(minLength: 0)
+                    VStack(spacing: 0) {
+                        if !model.cam.recording {
+                            modeRow
+                                .padding(.vertical, 8)
+                        }
+                        Spacer(minLength: 0)
+                        bottomRow
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                    }
+                    .frame(height: Self.controlsHeight)
+                }
             }
         }
         .background(Theme.ground.ignoresSafeArea())
@@ -39,8 +56,21 @@ struct CameraScreen: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
         .sheet(isPresented: $showSettings) {
-            SettingsScreen(settings: settings)
+            SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions)
         }
+        .sheet(isPresented: $showFormat) {
+            FormatSheet(model: model, settings: settings)
+        }
+        .alert("録画を止めました", isPresented: Binding(
+            get: { model.recordingAlert != nil },
+            set: { if !$0 { model.recordingAlert = nil } }
+        )) {
+            Button("OK") { model.recordingAlert = nil }
+        } message: {
+            Text(model.recordingAlert ?? "")
+        }
+        .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
+        .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
@@ -62,24 +92,78 @@ struct CameraScreen: View {
         }
     }
 
+    private static let topBarHeight: CGFloat = 56
+    /// モードの列とシャッターの列の高さ
+    private static let controlsHeight: CGFloat = 148
+
+    private var isVideo: Bool { settings.mode == .video }
+
     // MARK: - 上の行
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "speaker.slash.fill")
-                Text("無音")
+        ZStack {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.slash.fill")
+                    Text("無音")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("無音で撮影します")
+                if isVideo && model.micDenied && model.permission == .allowed {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mic.slash.fill")
+                        Text("マイクなし")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("マイクなし。音を入れずに録画します")
+                }
+                if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty {
+                    formatChip
+                }
+                Spacer()
+                topButtons
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.ink)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("無音で撮影します")
-            Spacer()
+            if let start = model.recordStart {
+                ElapsedTime(start: start)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    /// 記録形式のボタン（S-03 を開く）。録画中は出さない（変えられないため）
+    private var formatChip: some View {
+        Button {
+            showFormat = true
+        } label: {
+            Text(model.cam.formatLabel)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(Capsule().fill(Theme.surf))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("記録形式")
+        .accessibilityValue(model.cam.formatLabel)
+    }
+
+    @ViewBuilder
+    private var topButtons: some View {
+        HStack(spacing: 12) {
             if model.permission != .denied {
-                roundButton(symbol: "timer", on: settings.timer > 0,
+                if !isVideo {
+                    roundButton(symbol: "timer", on: settings.timer > 0,
                             label: "タイマー", value: settings.timer > 0 ? "\(settings.timer) 秒" : "オフ") {
-                    settings.nextTimer()
-                    model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
+                        settings.nextTimer()
+                        model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
+                    }
                 }
                 if model.cam.torchAvailable {
                     roundButton(symbol: model.cam.torchOn ? "flashlight.on.fill" : "flashlight.off.fill", on: model.cam.torchOn,
@@ -88,11 +172,12 @@ struct CameraScreen: View {
                     }
                 }
             }
-            roundButton(symbol: "gearshape", on: false, label: "設定", value: nil) {
-                showSettings = true
+            if !model.cam.recording {
+                roundButton(symbol: "gearshape", on: false, label: "設定", value: nil) {
+                    showSettings = true
+                }
             }
         }
-        .padding(.horizontal, 16)
     }
 
     private func roundButton(symbol: String, on: Bool, label: String, value: String?, action: @escaping () -> Void) -> some View {
@@ -157,7 +242,7 @@ struct CameraScreen: View {
     }
 
     @ViewBuilder
-    private func overlays(size: CGSize) -> some View {
+    private func overlays(size: CGSize, bottomInset: CGFloat) -> some View {
         if model.permission == .allowed {
             ZStack {
                 if settings.grid { GridLines().allowsHitTesting(false) }
@@ -173,6 +258,9 @@ struct CameraScreen: View {
                         .allowsHitTesting(false)
                 }
                 VStack(spacing: 8) {
+                    if let m = model.lowSpaceMinutes, isVideo {
+                        WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
+                    }
                     if model.cam.locked {
                         chip(Label("AE/AF ロック", systemImage: "lock.fill"))
                     }
@@ -186,7 +274,8 @@ struct CameraScreen: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 12 + bottomInset)
                 if let c = model.countdown {
                     Text("\(c)")
                         .font(.system(size: 96, weight: .semibold, design: .default).monospacedDigit())
@@ -229,28 +318,65 @@ struct CameraScreen: View {
 
     // MARK: - 下
 
+    /// モードの列（写真・ビデオ）。機種が対応するモードだけを並べる（F13）
     private var modeRow: some View {
-        VStack(spacing: 4) {
-            Text("写真")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-            Circle().fill(Theme.ink).frame(width: 4, height: 4)
+        HStack(spacing: 8) {
+            modeButton("写真", .photo)
+            modeButton("ビデオ", .video)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("モード、写真")
+        .padding(.horizontal, 8)
+        .background(Capsule().fill(Theme.pill))
+        .opacity(model.permission == .allowed ? 1 : 0.4)
+        .disabled(model.permission != .allowed)
+    }
+
+    private func modeButton(_ title: String, _ mode: CaptureMode) -> some View {
+        let on = settings.mode == mode
+        return Button {
+            model.setMode(mode)
+        } label: {
+            VStack(spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(on ? .bold : .medium))
+                    .foregroundStyle(on ? Theme.ink : Theme.dim)
+                Circle().fill(on ? Theme.ink : Color.clear).frame(width: 4, height: 4)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint("モードを切り替えます")
     }
 
     private var bottomRow: some View {
         HStack {
-            ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0) {
-                showViewer = true
+            if model.cam.recording {
+                // 録画中の静止画（白い輪）。design-spec §2 の S-02
+                StillButton(enabled: model.inFlight < CameraModel.maxInFlight) {
+                    model.stillDuringRecording()
+                }
+            } else {
+                ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0) {
+                    showViewer = true
+                }
             }
             Spacer()
-            ShutterButton(enabled: model.shutterEnabled, counting: model.countdown != nil) {
-                model.shutterPressed()
+            if isVideo {
+                RecordButton(recording: model.cam.recording, enabled: model.recordEnabled || model.cam.recording) {
+                    model.recordPressed()
+                }
+            } else {
+                ShutterButton(enabled: model.shutterEnabled, counting: model.countdown != nil) {
+                    model.shutterPressed()
+                }
             }
             Spacer()
-            if model.permission == .allowed && model.cam.running {
+            if model.cam.recording {
+                Color.clear.frame(width: 48, height: 48)
+            } else if model.permission == .allowed && model.cam.running {
                 Button {
                     model.switchCamera()
                 } label: {
@@ -362,6 +488,86 @@ private struct ZoomPill: View {
         }
         .padding(.horizontal, 6)
         .background(Capsule().fill(Theme.pill))
+    }
+}
+
+/// 録画中の経過時間（赤）。design-spec §2 の S-02（色だけでなく文字で伝える）
+private struct ElapsedTime: View {
+    let start: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 1)) { ctx in
+            let t = max(0, Int(ctx.date.timeIntervalSince(start)))
+            Text(String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60))
+                .font(.headline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 22)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(Theme.rec))
+                .accessibilityLabel("録画中")
+                .accessibilityValue("\(t / 60) 分 \(t % 60) 秒")
+        }
+    }
+}
+
+/// 注意の帯（琥珀＋三角＋文）。時間では消さない
+private struct WarnBand: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(Capsule().fill(Theme.warn))
+            .padding(.horizontal, 16)
+    }
+}
+
+/// 録画（赤い円）／停止（赤い四角）
+private struct RecordButton: View {
+    let recording: Bool
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 78, height: 78)
+                if recording {
+                    RoundedRectangle(cornerRadius: 6).fill(Theme.rec).frame(width: 30, height: 30)
+                } else {
+                    Circle().fill(Theme.rec).frame(width: 64, height: 64)
+                }
+            }
+            .opacity(enabled ? 1 : 0.4)
+            .frame(width: 84, height: 84)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(recording ? "録画を止める" : "録画")
+    }
+}
+
+/// 録画中の静止画のボタン
+private struct StillButton: View {
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle().strokeBorder(Theme.ink, lineWidth: 2.5)
+                .frame(width: 40, height: 40)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(Theme.surf))
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel("静止画を撮る")
     }
 }
 

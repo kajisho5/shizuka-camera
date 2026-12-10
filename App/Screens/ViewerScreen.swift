@@ -1,7 +1,8 @@
+import AVKit
 import Photos
 import SwiftUI
 
-/// S-06 ビューア。アルバム「しずかカメラ」の写真を見返す・共有する・消す（F11）。
+/// S-06 ビューア。アルバム「しずかカメラ」の写真とビデオを見返す・共有する・消す（F11）。
 /// 初めて開くときに写真の読み書きの許可を求める（design-spec §2）。
 struct ViewerScreen: View {
     let library: PhotoLibrary
@@ -62,14 +63,20 @@ struct ViewerScreen: View {
             }
         } else if assets.isEmpty {
             emptyState(title: "まだ写真はありません",
-                       body: "撮った写真はここと、写真アプリの「しずかカメラ」に入ります。",
+                       body: "撮った写真とビデオはここと、写真アプリの「しずかカメラ」に入ります。",
                        button: "カメラに戻る") { dismiss() }
         } else {
             VStack(spacing: 0) {
                 TabView(selection: $selection) {
                     ForEach(assets, id: \.localIdentifier) { a in
-                        AssetImage(library: library, asset: a)
-                            .tag(Optional(a.localIdentifier))
+                        Group {
+                            if a.mediaType == .video {
+                                AssetVideo(library: library, asset: a, active: a.localIdentifier == current?.localIdentifier)
+                            } else {
+                                AssetImage(library: library, asset: a)
+                            }
+                        }
+                        .tag(Optional(a.localIdentifier))
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -170,7 +177,12 @@ struct ViewerScreen: View {
     }
 
     private func share() async {
-        guard let a = current, let data = await library.originalData(for: a) else { return }
+        guard let a = current else { return }
+        if a.mediaType == .video {
+            if let url = await library.exportVideo(a) { shareItem = ShareFile(url: url) }
+            return
+        }
+        guard let data = await library.originalData(for: a) else { return }
         let name = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
@@ -198,8 +210,16 @@ struct ViewerScreen: View {
     }
 
     static func timeText(_ a: PHAsset) -> String {
+        if a.mediaType == .video {
+            return "\(clock(a.creationDate))・ビデオ \(durationText(a.duration))"
+        }
         let mp = Double(a.pixelWidth * a.pixelHeight) / 1_000_000
         return "\(clock(a.creationDate))・\(Int(mp.rounded()))MP"
+    }
+
+    static func durationText(_ seconds: TimeInterval) -> String {
+        let t = Int(seconds.rounded())
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
 }
 
@@ -230,6 +250,60 @@ private struct AssetImage: View {
     }
 }
 
+/// ビデオ：自動で再生しない。中央の再生ボタンで再生し、標準の動画プレーヤーの部品で操作する（design-spec §2）
+private struct AssetVideo: View {
+    let library: PhotoLibrary
+    let asset: PHAsset
+    /// いま表示しているページか（ほかのページへ移ったら止める）
+    let active: Bool
+    @State private var poster: UIImage?
+    @State private var player: AVPlayer?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                if let poster {
+                    Image(uiImage: poster).resizable().scaledToFit()
+                } else {
+                    Rectangle().fill(Color(.secondarySystemBackground))
+                }
+                Button {
+                    Task { await play() }
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white)
+                        .frame(width: 72, height: 72)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(failed ? "再生できませんでした" : "再生")
+                .disabled(failed)
+            }
+        }
+        .task(id: asset.localIdentifier) {
+            poster = await library.displayImage(for: asset, size: CGSize(width: 1320, height: 2868))
+        }
+        .onChange(of: active) { _, now in
+            if !now { player?.pause() }
+        }
+        .onDisappear { player?.pause() }
+    }
+
+    private func play() async {
+        guard let item = await library.playerItem(for: asset) else {
+            failed = true
+            return
+        }
+        let p = AVPlayer(playerItem: item)
+        player = p
+        p.play()
+    }
+}
+
 private struct AssetThumb: View {
     let library: PhotoLibrary
     let asset: PHAsset
@@ -255,6 +329,9 @@ private struct InfoSheet: View {
             List {
                 LabeledContent("日時", value: ViewerScreen.dayText(asset.creationDate) + " " + ViewerScreen.clock(asset.creationDate))
                 LabeledContent("寸法", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                if asset.mediaType == .video {
+                    LabeledContent("長さ", value: ViewerScreen.durationText(asset.duration))
+                }
                 if let name = PHAssetResource.assetResources(for: asset).first?.filename {
                     LabeledContent("ファイル", value: name)
                 }
