@@ -1,0 +1,356 @@
+import AVFoundation
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import UIKit
+
+/// 小窓の置き場所（F16。4 つの角だけ）
+enum PiPCorner: String, CaseIterable, Identifiable {
+    case topLeft, topRight, bottomLeft, bottomRight
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .topLeft: return "左上"
+        case .topRight: return "右上"
+        case .bottomLeft: return "左下"
+        case .bottomRight: return "右下"
+        }
+    }
+
+    var isTop: Bool { self == .topLeft || self == .topRight }
+    var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+
+    /// 画面（縦長のプレビュー）に対する小窓の位置と大きさ。原点は左上、値は幅・高さに対する割合。
+    /// design-spec §2：128×170pt、左右は端から 24pt、上は 20pt、下は倍率・LUT のボタンの上（約 14%）。幅 393pt の画面を基準にした比率
+    func rect(width w: CGFloat, height h: CGFloat) -> CGRect {
+        let pw = w * 128 / 393
+        let ph = pw * 170 / 128
+        let mx = w * 24 / 393
+        let x = isLeft ? mx : w - mx - pw
+        let y = isTop ? w * 20 / 393 : h - h * 0.14 - ph
+        return CGRect(x: x, y: y, width: pw, height: ph)
+    }
+}
+
+/// 前と後ろのカメラで同時に録る（F16）。AVCaptureMultiCamSession で 2 つのカメラのコマを受け取り、
+/// 大きい画面に小窓を重ねた 1 本のビデオにする（Core Image で合成し、AVAssetWriter で記録）。
+/// 記録は 1080p・30fps・SDR の HEVC、縦向き。LUT を当てているときは合成した画面に当てる。
+/// 無音かどうかは実機で未確認（F16 の確かめること）。
+final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    static var isSupported: Bool {
+        AVCaptureMultiCamSession.isMultiCamSupported
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
+    }
+
+    static let spec = VideoSpec(resolution: .hd, fps: 30, hdr: false)
+
+    let session = AVCaptureMultiCamSession()
+    let presenter = FramePresenter()
+    /// 状態が変わったとき（メインスレッド）
+    var onState: (@MainActor (CameraState) -> Void)?
+
+    private let sessionQueue = DispatchQueue(label: "shizuka.dual.session")
+    private let queue = DispatchQueue(label: "shizuka.dual.frames", qos: .userInitiated)
+    private let backOut = AVCaptureVideoDataOutput()
+    private let frontOut = AVCaptureVideoDataOutput()
+    private let audioOut = AVCaptureAudioDataOutput()
+    private var configured = false
+    private var micInput: AVCaptureDeviceInput?
+    private var state = CameraState()
+
+    private let lock = NSLock()
+    private var swap = false
+    private var corner: PiPCorner = .topLeft
+    private var cube: LUTCube?
+    private var strength: Double = 1
+
+    // コマ（queue の上で触る）
+    private var latestBack: CIImage?
+    private var latestFront: CIImage?
+    private var latestComposite: CIImage?
+    private var writer: LUTMovieWriter?
+    private var recording = false
+
+    override init() {
+        super.init()
+        for o in [backOut, frontOut] {
+            o.alwaysDiscardsLateVideoFrames = true
+            o.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            o.setSampleBufferDelegate(self, queue: queue)
+        }
+        audioOut.setSampleBufferDelegate(self, queue: queue)
+        state.mode = .video
+        state.dual = true
+        state.zoomPresets = []
+        state.videoOptions = [Self.spec]
+        state.video = Self.spec
+    }
+
+    // MARK: - 設定
+
+    func set(swap: Bool, corner: PiPCorner) {
+        lock.lock()
+        self.swap = swap
+        self.corner = corner
+        lock.unlock()
+    }
+
+    func setLUT(_ cube: LUTCube?, strength: Double) {
+        lock.lock()
+        self.cube = cube
+        self.strength = strength
+        lock.unlock()
+    }
+
+    private func publish() {
+        let s = state
+        Task { @MainActor [onState] in onState?(s) }
+    }
+
+    // MARK: - 開始・停止
+
+    /// 動かす。失敗したら理由の文を返す（メインスレッド）
+    func start(withAudio: Bool, manualAudio: Bool, failed: @escaping @MainActor (String) -> Void) {
+        sessionQueue.async {
+            if !self.configured {
+                if let why = self.configure() {
+                    Task { @MainActor in failed(why) }
+                    return
+                }
+                self.configured = true
+            }
+            self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
+            self.setAudio(withAudio)
+            if !self.session.isRunning { self.session.startRunning() }
+            self.state.running = self.session.isRunning
+            self.state.audio = self.micInput != nil
+            self.publish()
+            if !self.session.isRunning {
+                Task { @MainActor in failed("前と後ろのカメラを同時に動かせませんでした") }
+            }
+        }
+    }
+
+    /// 止める。録画中ならそこまでを保存する。止まったら then を呼ぶ（メインスレッド）
+    func stop(then: (@MainActor () -> Void)? = nil) {
+        queue.async {
+            if self.recording { self.writer?.finish() }
+        }
+        sessionQueue.async {
+            if self.session.isRunning { self.session.stopRunning() }
+            self.state.running = false
+            self.publish()
+            if let then { Task { @MainActor in then() } }
+        }
+    }
+
+    /// 2 つのカメラと出力をつなぐ（sessionQueue の上で）。できなければ理由を返す
+    private func configure() -> String? {
+        guard Self.isSupported,
+              let back = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
+            return "この機種では前と後ろのカメラを同時に使えません"
+        }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        for (dev, out, mirror) in [(back, backOut, false), (front, frontOut, true)] {
+            guard let fmt = Self.format(dev) else { return "同時撮影に使える形式が見つかりません" }
+            do {
+                try dev.lockForConfiguration()
+                dev.activeFormat = fmt
+                let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
+                dev.activeVideoMinFrameDuration = d
+                dev.activeVideoMaxFrameDuration = d
+                dev.unlockForConfiguration()
+            } catch {
+                return "カメラを設定できませんでした"
+            }
+            guard let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) else {
+                return "カメラをつなげませんでした"
+            }
+            session.addInputWithNoConnections(input)
+            guard session.canAddOutput(out) else { return "カメラをつなげませんでした" }
+            session.addOutputWithNoConnections(out)
+            guard let port = input.ports(for: .video, sourceDeviceType: dev.deviceType, sourceDevicePosition: dev.position).first else {
+                return "カメラをつなげませんでした"
+            }
+            let conn = AVCaptureConnection(inputPorts: [port], output: out)
+            guard session.canAddConnection(conn) else { return "カメラをつなげませんでした" }
+            session.addConnection(conn)
+            // 縦向きで受け取る。前面は鏡に映したように（画面のプレビューと同じ）
+            if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+            if conn.isVideoMirroringSupported {
+                conn.automaticallyAdjustsVideoMirroring = false
+                conn.isVideoMirrored = mirror
+            }
+        }
+        // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）
+        if session.hardwareCost > 1 {
+            return "この機種では、この画質で前と後ろを同時に録れません"
+        }
+        return nil
+    }
+
+    /// 1080p・30fps を出せて、同時撮影に使えるフォーマット（8bit を優先）
+    private static func format(_ d: AVCaptureDevice) -> AVCaptureDevice.Format? {
+        let ok = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return f.isMultiCamSupported && dim.width == 1920 && dim.height == 1080
+                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
+        }
+        let eight = ok.filter {
+            let t = CMFormatDescriptionGetMediaSubType($0.formatDescription)
+            return t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        }
+        return eight.first ?? ok.first
+    }
+
+    /// マイクをつなぐ・外す（sessionQueue の上で）
+    private func setAudio(_ on: Bool) {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        if !on {
+            if let micInput {
+                session.removeInput(micInput)
+                self.micInput = nil
+            }
+            if session.outputs.contains(audioOut) { session.removeOutput(audioOut) }
+            return
+        }
+        guard micInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+              let mic = AVCaptureDevice.default(for: .audio),
+              let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) else { return }
+        session.addInputWithNoConnections(input)
+        if !session.outputs.contains(audioOut), session.canAddOutput(audioOut) { session.addOutputWithNoConnections(audioOut) }
+        guard let port = input.ports(for: .audio, sourceDeviceType: mic.deviceType, sourceDevicePosition: .unspecified).first
+                ?? input.ports.first(where: { $0.mediaType == .audio }) else {
+            session.removeInput(input)
+            return
+        }
+        let conn = AVCaptureConnection(inputPorts: [port], output: audioOut)
+        if session.canAddConnection(conn) {
+            session.addConnection(conn)
+            micInput = input
+        } else {
+            session.removeInput(input)
+        }
+    }
+
+    // MARK: - コマ
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === audioOut {
+            writer?.appendAudio(sampleBuffer)
+            return
+        }
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let image = CIImage(cvPixelBuffer: pb)
+        if output === frontOut {
+            latestFront = image
+            return
+        }
+        // 後ろのカメラのコマを時計にして合成する
+        latestBack = image
+        guard let front = latestFront else {
+            presenter.present(image)
+            return
+        }
+        lock.lock()
+        let (swap, corner, cube, strength) = (self.swap, self.corner, self.cube, self.strength)
+        lock.unlock()
+        var out = Self.compose(big: swap ? front : image, small: swap ? image : front, corner: corner)
+        if let cube { out = LUTApply.apply(cube, strength: strength, to: out) }
+        latestComposite = out
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        writer?.appendVideo(out, width: Int(out.extent.width), height: Int(out.extent.height), at: pts, context: presenter.context)
+        presenter.present(out)
+    }
+
+    /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す
+    static func compose(big: CIImage, small: CIImage, corner: PiPCorner) -> CIImage {
+        let ext = big.extent
+        let w = ext.width, h = ext.height
+        // 画面の座標（左上が原点）から Core Image の座標（左下が原点）へ
+        let r = corner.rect(width: w, height: h)
+        let rect = CGRect(x: ext.minX + r.minX, y: ext.minY + h - r.maxY, width: r.width, height: r.height)
+        let se = small.extent
+        let scale = max(rect.width / se.width, rect.height / se.height)
+        let tx = rect.midX - (se.midX * scale)
+        let ty = rect.midY - (se.midY * scale)
+        let placed = small.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+            .cropped(to: rect)
+        let radius = rect.width * 16 / 128
+        let maskGen = CIFilter.roundedRectangleGenerator()
+        maskGen.extent = rect
+        maskGen.radius = Float(radius)
+        maskGen.color = .white
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = placed
+        blend.backgroundImage = big
+        blend.maskImage = maskGen.outputImage
+        var out = blend.outputImage ?? big
+        let stroke = CIFilter.roundedRectangleStrokeGenerator()
+        stroke.extent = rect
+        stroke.radius = Float(radius)
+        stroke.color = .white
+        stroke.width = Float(rect.width * 2 / 128)
+        if let s = stroke.outputImage { out = s.composited(over: out) }
+        return out.cropped(to: ext)
+    }
+
+    // MARK: - 録画
+
+    func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+        sessionQueue.async {
+            let withAudio = self.micInput != nil
+            self.queue.async {
+                guard !self.recording else { return }
+                self.recording = true
+                let audio = withAudio ? self.audioOut.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
+                // 縦向きのコマをそのまま記録する（回さない）
+                self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, started: {
+                    self.sessionQueue.async {
+                        self.state.recording = true
+                        self.publish()
+                    }
+                    Task { @MainActor in started() }
+                }, finished: { result in
+                    self.queue.async {
+                        self.writer = nil
+                        self.recording = false
+                    }
+                    self.sessionQueue.async {
+                        self.state.recording = false
+                        self.publish()
+                    }
+                    Task { @MainActor in finished(result) }
+                })
+            }
+        }
+    }
+
+    func stopRecording() {
+        queue.async { self.writer?.finish() }
+    }
+
+    func progress(_ done: @escaping @MainActor (Int64, Double) -> Void) {
+        queue.async {
+            let (size, seconds) = self.writer.map { ($0.fileSize, $0.seconds) } ?? (0, 0)
+            Task { @MainActor in done(size, seconds) }
+        }
+    }
+
+    /// 録画中の静止画：いま画面に出している合成のコマを HEIF にする（F16 の決定：合成した画面をそのまま撮る）
+    func snapshot(_ done: @escaping @MainActor (Data?) -> Void) {
+        queue.async {
+            var data: Data?
+            if let img = self.latestComposite {
+                data = self.presenter.context.heifRepresentation(of: img, format: .RGBA8, colorSpace: LUTApply.colorSpace)
+            }
+            Task { @MainActor in done(data) }
+        }
+    }
+}

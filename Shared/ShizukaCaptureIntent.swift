@@ -44,4 +44,7 @@ struct CaptureContext: Codable, Sendable, Equatable {
     /// LUT（F15）。ロック中は内蔵の LUT だけ読める（読み込んだ LUT はアプリの中にあるため）
     var lut: String?
     var lutStrength: Double?
+    /// 前後同時撮影（F16）
+    var dual: Bool?
+    var dualCorner: String?
 }

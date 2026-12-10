@@ -17,15 +17,9 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private let lock = NSLock()
     private var cube: LUTCube?
     private var strength: Double = 1
-    private let device = MTLCreateSystemDefaultDevice()
-    private lazy var commandQueue = device?.makeCommandQueue()
-    private lazy var context: CIContext = device.map { CIContext(mtlDevice: $0, options: [.cacheIntermediates: false]) }
-        ?? CIContext(options: [.cacheIntermediates: false])
-    /// プレビューを描く層と、その画素の大きさ（このキューの上で触る）
-    private weak var display: CAMetalLayer?
-    private var displaySize: CGSize = .zero
-    /// GPU に渡したまま終わっていないプレビューのコマの数の上限（超えたらそのコマのプレビューは描かない）
-    private let inFlight = DispatchSemaphore(value: 3)
+    /// プレビューを描く（メインスレッドで LUTPreview につなぐ）
+    let presenter = FramePresenter()
+    private var context: CIContext { presenter.context }
     /// 録画中（このキューの上だけで触る）
     private var writer: LUTMovieWriter?
 
@@ -42,20 +36,6 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         self.cube = cube
         self.strength = strength
         lock.unlock()
-    }
-
-    /// プレビューの層を受け取る（メインスレッドから）
-    func attach(display layer: CAMetalLayer) {
-        layer.device = device
-        layer.pixelFormat = .bgra8Unorm
-        layer.framebufferOnly = false
-        layer.colorspace = LUTApply.colorSpace
-        queue.async { self.display = layer }
-    }
-
-    /// 層の画素の大きさが変わったとき（メインスレッドから）
-    func displayResized(_ size: CGSize) {
-        queue.async { self.displaySize = size }
     }
 
     private func current() -> (LUTCube?, Double) {
@@ -79,34 +59,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         if let writer {
             writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context)
         }
-        showPreview(image)
-    }
-
-    /// カメラのプレビューと同じ切り取り（aspect fill）で、層いっぱいに描く
-    private func showPreview(_ image: CIImage) {
-        let size = displaySize
-        guard let layer = display, size.width > 0, size.height > 0, let commandQueue else { return }
-        guard inFlight.wait(timeout: .now()) == .success else { return }
-        guard let drawable = layer.nextDrawable(), let cb = commandQueue.makeCommandBuffer() else {
-            inFlight.signal()
-            return
-        }
-        let sem = inFlight
-        cb.addCompletedHandler { _ in sem.signal() }
-        let ext = image.extent
-        let scale = max(size.width / ext.width, size.height / ext.height)
-        let tx = (size.width - ext.width * scale) / 2
-        let ty = (size.height - ext.height * scale) / 2
-        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
-        let dest = CIRenderDestination(width: Int(size.width), height: Int(size.height), pixelFormat: layer.pixelFormat,
-                                       commandBuffer: cb, mtlTextureProvider: { drawable.texture })
-        do {
-            _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size), to: dest, at: .zero)
-            cb.present(drawable)
-        } catch {
-            // このコマのプレビューは描けなかった（次のコマで描き直す）
-        }
-        cb.commit()
+        presenter.present(image)
     }
 
     // MARK: - 録画
@@ -304,24 +257,90 @@ final class LUTMovieWriter {
     }
 }
 
-/// LUT を当てたプレビュー。カメラのプレビューと同じ大きさ・同じ切り取り（aspect fill）で上に重ねる
-struct LUTPreview: UIViewRepresentable {
-    let pipeline: LUTPipeline
+/// CIImage を Metal の層に、層いっぱい（aspect fill）に描く。LUT のプレビューと前後同時撮影で使う
+final class FramePresenter: @unchecked Sendable {
+    private let device = MTLCreateSystemDefaultDevice()
+    private let commandQueue: MTLCommandQueue?
+    let context: CIContext
+    private let lock = NSLock()
+    private weak var layer: CAMetalLayer?
+    private var size: CGSize = .zero
+    /// GPU に渡したまま終わっていないコマの数の上限（超えたらそのコマは描かない）
+    private let inFlight = DispatchSemaphore(value: 3)
 
-    func makeUIView(context: Context) -> LUTDisplayView {
-        let v = LUTDisplayView()
+    init() {
+        commandQueue = device?.makeCommandQueue()
+        context = device.map { CIContext(mtlDevice: $0, options: [.cacheIntermediates: false]) }
+            ?? CIContext(options: [.cacheIntermediates: false])
+    }
+
+    /// 描く層を受け取る（メインスレッドから）
+    func attach(_ layer: CAMetalLayer) {
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = false
+        layer.colorspace = LUTApply.colorSpace
+        lock.lock()
+        self.layer = layer
+        lock.unlock()
+    }
+
+    /// 層の画素の大きさ（メインスレッドから）
+    func resized(_ size: CGSize) {
+        lock.lock()
+        self.size = size
+        lock.unlock()
+    }
+
+    /// 1 コマ描く（どのスレッドからでもよい）
+    func present(_ image: CIImage) {
+        lock.lock()
+        let layer = self.layer
+        let size = self.size
+        lock.unlock()
+        guard let layer, size.width > 0, size.height > 0, let commandQueue else { return }
+        guard inFlight.wait(timeout: .now()) == .success else { return }
+        guard let drawable = layer.nextDrawable(), let cb = commandQueue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        let sem = inFlight
+        cb.addCompletedHandler { _ in sem.signal() }
+        let ext = image.extent
+        let scale = max(size.width / ext.width, size.height / ext.height)
+        let tx = (size.width - ext.width * scale) / 2 - ext.minX * scale
+        let ty = (size.height - ext.height * scale) / 2 - ext.minY * scale
+        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+        let dest = CIRenderDestination(width: Int(size.width), height: Int(size.height), pixelFormat: layer.pixelFormat,
+                                       commandBuffer: cb, mtlTextureProvider: { drawable.texture })
+        do {
+            _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size), to: dest, at: .zero)
+            cb.present(drawable)
+        } catch {
+            // このコマは描けなかった（次のコマで描き直す）
+        }
+        cb.commit()
+    }
+}
+
+/// FramePresenter で描くプレビュー。カメラのプレビューと同じ大きさ・同じ切り取り（aspect fill）
+struct FramePreview: UIViewRepresentable {
+    let presenter: FramePresenter
+
+    func makeUIView(context: Context) -> FrameDisplayView {
+        let v = FrameDisplayView()
         v.isUserInteractionEnabled = false
         v.isAccessibilityElement = false
         v.isOpaque = false
-        pipeline.attach(display: v.metalLayer)
-        v.onSize = { [pipeline] in pipeline.displayResized($0) }
+        presenter.attach(v.metalLayer)
+        v.onSize = { [presenter] in presenter.resized($0) }
         return v
     }
 
-    func updateUIView(_ uiView: LUTDisplayView, context: Context) {}
+    func updateUIView(_ uiView: FrameDisplayView, context: Context) {}
 }
 
-final class LUTDisplayView: UIView {
+final class FrameDisplayView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metalLayer: CAMetalLayer {
         // layerClass で必ずこの型になる

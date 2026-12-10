@@ -279,6 +279,12 @@ struct CameraScreen: View {
                         model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
                     }
                 }
+                if model.dualAvailable && !model.cam.recording {
+                    // 前後同時撮影（F16）。オンのあいだ白地に黒
+                    roundButton(symbol: "pip", on: settings.dual, label: "同時", value: settings.dual ? "オン" : "オフ") {
+                        model.toggleDual()
+                    }
+                }
                 if model.cam.torchAvailable {
                     roundButton(symbol: model.cam.torchOn ? "flashlight.on.fill" : "flashlight.off.fill", on: model.cam.torchOn,
                                 label: "ライト", value: model.cam.torchOn ? "オン" : "オフ") {
@@ -328,9 +334,18 @@ struct CameraScreen: View {
             )
             .background(Theme.surf)
             .overlay {
+                // 前後同時撮影（F16）：2 つのカメラを合成したプレビュー
+                if model.dualRunning {
+                    FramePreview(presenter: model.dual.presenter)
+                        .background(Color.black)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
                 // LUT を当てたプレビュー（F15）。同じ大きさ・同じ切り取りで上に重ね、操作は下のプレビューが受ける
-                if model.lutActive {
-                    LUTPreview(pipeline: model.engine.lut)
+                if model.lutActive && !model.dualRunning {
+                    FramePreview(presenter: model.engine.lut.presenter)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -382,6 +397,9 @@ struct CameraScreen: View {
                     LevelMark(angle: level.angle, isLevel: level.isLevel)
                         .position(x: size.width / 2, y: size.height / 2)
                         .allowsHitTesting(false)
+                }
+                if model.dualRunning {
+                    PiPHandle(corner: settings.dualCorner, size: size, swapped: model.dualSwapped) { model.moveDual(to: $0) }
                 }
                 if let p = model.focusPoint {
                     FocusBox(locked: model.cam.locked, bias: model.cam.exposureBias)
@@ -581,6 +599,20 @@ struct CameraScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("撮ったページを確かめて PDF にします")
                 }
+            } else if model.dualRunning {
+                // 同時撮影のあいだは「前後の入れ替え」（録画中もできる。F16）
+                Button {
+                    model.swapDual()
+                } label: {
+                    Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(Theme.surf))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("前後を入れ替え")
+                .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
             } else if model.cam.recording || (isVideo && settings.videoKind != .normal) {
                 // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)
@@ -1073,5 +1105,46 @@ private struct AspectMask: View {
                 .position(x: rect.midX, y: rect.midY)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// 同時撮影の小窓の上に重ねる、置き場所を変えるための透明な部品（F16）。
+/// 押すと置き場所のメニュー、ドラッグして離すといちばん近い角へ寄せる。録画中も動かせる
+private struct PiPHandle: View {
+    let corner: PiPCorner
+    let size: CGSize
+    let swapped: Bool
+    let move: (PiPCorner) -> Void
+    @State private var drag: CGSize = .zero
+
+    var body: some View {
+        let r = corner.rect(width: size.width, height: size.height)
+        Menu {
+            ForEach(PiPCorner.allCases) { c in
+                Button(c.name) { move(c) }
+            }
+        } label: {
+            Color.clear
+                .frame(width: r.width, height: r.height)
+                .contentShape(Rectangle())
+        }
+        .position(x: r.midX + drag.width, y: r.midY + drag.height)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { drag = $0.translation }
+                .onEnded { v in
+                    let x = r.midX + v.translation.width
+                    let y = r.midY + v.translation.height
+                    drag = .zero
+                    move(PiPCorner.allCases.min { a, b in
+                        let ra = a.rect(width: size.width, height: size.height)
+                        let rb = b.rect(width: size.width, height: size.height)
+                        return hypot(ra.midX - x, ra.midY - y) < hypot(rb.midX - x, rb.midY - y)
+                    } ?? corner)
+                }
+        )
+        .accessibilityLabel(swapped ? "後ろのカメラ" : "前のカメラ")
+        .accessibilityValue(corner.name)
+        .accessibilityHint("ダブルタップで置き場所を選びます")
     }
 }

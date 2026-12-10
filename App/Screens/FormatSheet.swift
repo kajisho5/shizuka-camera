@@ -218,6 +218,14 @@ struct FormatSheet: View {
 
     private var normalVideoForm: some View {
         Form {
+            if model.dualRunning {
+                Section {
+                    EmptyView()
+                } footer: {
+                    Text("同時撮影のあいだは SDR の HEVC だけです。1080p・30fps で、縦向きの 1 本のビデオにします。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
             Section("解像度") {
                 Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
                     ForEach(resolutions) { Text($0.rawValue).tag($0) }

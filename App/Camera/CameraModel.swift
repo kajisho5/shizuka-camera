@@ -11,6 +11,12 @@ final class CameraModel {
     enum Permission { case unknown, allowed, denied }
 
     let engine = CaptureEngine()
+    /// 前後同時撮影（F16）。オンのあいだは engine を止めて、こちらを動かす
+    let dual = DualCamera()
+    /// いま動かしているのが同時撮影か
+    private(set) var dualRunning = false
+    /// 同時撮影で、前のカメラを大きい画面にしているか（オンにするたびに後ろが大きい画面で始まる）
+    private(set) var dualSwapped = false
     let library = PhotoLibrary()
     /// 書類モード（F7）
     let doc = DocumentSession()
@@ -110,6 +116,65 @@ final class CameraModel {
     private func pushLUT() {
         let cube = lutActive ? settings.lut.flatMap { LUTStore.shared.cube($0) } : nil
         engine.setLUT(cube, strength: lutStrength)
+        dual.setLUT(cube, strength: lutStrength)
+    }
+
+    // MARK: - 前後同時撮影（F16）
+
+    /// 「同時」のボタンを出すか：ふつうのビデオで、機種が対応するとき。録画中は出さない
+    var dualAvailable: Bool {
+        settings.mode == .video && settings.videoKind == .normal && DualCamera.isSupported
+    }
+
+    /// 同時撮影にするか（設定と今のモードから）
+    private var wantsDual: Bool { dualAvailable && settings.dual }
+
+    func toggleDual() {
+        guard dualAvailable, !cam.recording else { return }
+        settings.dual.toggle()
+        dualSwapped = false
+        syncBackend()
+    }
+
+    /// 前後の入れ替え（録画中もできる。記録にもそのまま入る）
+    func swapDual() {
+        guard dualRunning else { return }
+        dualSwapped.toggle()
+        dual.set(swap: dualSwapped, corner: settings.dualCorner)
+    }
+
+    /// 小窓の置き場所（録画中もできる）
+    func moveDual(to corner: PiPCorner) {
+        settings.dualCorner = corner
+        dual.set(swap: dualSwapped, corner: corner)
+    }
+
+    /// 設定に合わせて、ふつうのカメラと同時撮影を入れ替える
+    private func syncBackend() {
+        guard permission == .allowed, !cam.recording else { return }
+        if wantsDual && !dualRunning {
+            dualRunning = true
+            focusPoint = nil
+            dual.set(swap: dualSwapped, corner: settings.dualCorner)
+            pushLUT()
+            let mic = currentMic
+            // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
+            engine.stop { [weak self] in
+                guard let self, self.dualRunning else { return }
+                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic)) { [weak self] why in
+                    guard let self else { return }
+                    self.show(notice: why)
+                    self.settings.dual = false
+                    self.syncBackend()
+                }
+            }
+        } else if !wantsDual && dualRunning {
+            dualRunning = false
+            dual.stop { [weak self] in
+                guard let self, !self.dualRunning else { return }
+                self.engine.start(config: self.config, zoom: self.settings.zoom, torch: self.settings.torch)
+            }
+        }
     }
 
     /// LUT を選ぶ（nil は「なし」）。ビデオでは記録の経路が変わるので組み直す
@@ -194,7 +259,12 @@ final class CameraModel {
         self.host = host
         library.lockedStore = lockedStore
         engine.onState = { [weak self] s in
-            self?.apply(s)
+            guard let self, !self.dualRunning else { return }
+            self.apply(s)
+        }
+        dual.onState = { [weak self] s in
+            guard let self, self.dualRunning else { return }
+            self.cam = s
         }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
@@ -250,13 +320,23 @@ final class CameraModel {
         restoreMic()
         validateLUT()
         pushLUT()
-        engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
+        if wantsDual {
+            dualRunning = false
+            syncBackend()
+        } else {
+            engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
+        }
         await loadLatestThumbnail()
     }
 
     func stop() {
         cancelCountdown()
         engine.stop()
+        if dualRunning {
+            dual.stop()
+            // 次に start() したときに同時撮影から動かし直す
+            dualRunning = false
+        }
     }
 
     // MARK: - モード・記録形式（F2・F3）
@@ -279,7 +359,10 @@ final class CameraModel {
         doc.reset()
         settings.mode = m
         // 書類は 1 倍で（超広角の歪みで四隅がずれないように）
-        if m == .document {
+        if dualRunning {
+            // ほかのモードへ移ると同時撮影は止まる（ビデオに戻るとオンに戻る。design-spec §2）
+            syncBackend()
+        } else if m == .document {
             pushLUT()
             engine.apply(config: config, zoom: 1)
         } else {
@@ -291,6 +374,10 @@ final class CameraModel {
     func applyConfig() {
         guard permission == .allowed, !cam.recording else { return }
         pushLUT()
+        if wantsDual || dualRunning {
+            syncBackend()
+            if dualRunning { return }
+        }
         engine.apply(config: config, zoom: cam.displayZoom)
     }
 
@@ -495,7 +582,7 @@ final class CameraModel {
     private func finish(_ original: CapturedPhoto) async {
         var photo = original
         // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない
-        if lutActive && !photo.isRAW && !photo.isProxy, let id = settings.lut, let cube = LUTStore.shared.cube(id) {
+        if lutActive && !photo.isRAW && !photo.isProxy && !photo.finished, let id = settings.lut, let cube = LUTStore.shared.cube(id) {
             let src = photo.data
             let strength = lutStrength
             if let out = await Task.detached(priority: .userInitiated, operation: { PhotoLUT.apply(src, cube: cube, strength: strength) }).value {
@@ -506,7 +593,7 @@ final class CameraModel {
         }
         // 縦横比（F14）：4:3 以外は中央を切り抜く。ProRAW と仮の画像（24MP）は切り抜かない
         let aspect = settings.aspect
-        if aspect != .r4x3 && !photo.isRAW && !photo.isProxy {
+        if aspect != .r4x3 && !photo.isRAW && !photo.isProxy && !photo.finished {
             let src = photo.data
             if let cropped = await Task.detached(priority: .userInitiated, operation: { PhotoCrop.crop(src, to: aspect) }).value {
                 photo = CapturedPhoto(data: cropped, isProxy: false)
@@ -544,7 +631,7 @@ final class CameraModel {
         if cam.recording {
             guard !recordBusy else { return }
             recordBusy = true
-            engine.stopRecording()
+            if dualRunning { dual.stopRecording() } else { engine.stopRecording() }
             return
         }
         guard recordEnabled else { return }
@@ -564,13 +651,14 @@ final class CameraModel {
             if await AVCaptureDevice.requestAccess(for: .audio) { engine.refreshAudio() }
         }
         refreshMicStatus()
-        engine.startRecording(started: { [weak self] in
+        let start = dualRunning ? dual.startRecording : engine.startRecording
+        start({ [weak self] in
             guard let self else { return }
             self.recordStart = Date()
             self.recordBusy = false
             if self.settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
             self.watchSpace()
-        }, finished: { [weak self] result in
+        }, { [weak self] result in
             guard let self else { return }
             Task { await self.recordingFinished(result) }
         })
@@ -604,7 +692,8 @@ final class CameraModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, !Task.isCancelled else { return }
-                self.engine.recordingProgress { [weak self] size, seconds in
+                let progress = self.dualRunning ? self.dual.progress : self.engine.recordingProgress
+                progress { [weak self] size, seconds in
                     guard let self, seconds >= 3, size > 0 else { return }
                     self.bytesPerSecond = Double(size) / seconds
                     self.updateLowSpace()
@@ -636,6 +725,23 @@ final class CameraModel {
     /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）
     func stillDuringRecording() {
         guard cam.recording, inFlight < Self.maxInFlight else { return }
+        if dualRunning {
+            // 合成した画面をそのまま撮る（F16 の決定）
+            inFlight += 1
+            signalCaptured()
+            dual.snapshot { [weak self] data in
+                guard let self else { return }
+                guard let data else {
+                    self.inFlight -= 1
+                    self.show(notice: "静止画を撮れませんでした")
+                    return
+                }
+                var photo = CapturedPhoto(data: data, isProxy: false)
+                photo.finished = true
+                Task { await self.finish(photo) }
+            }
+            return
+        }
         takePhoto()
     }
 
@@ -652,6 +758,8 @@ final class CameraModel {
     // MARK: - ピント・明るさ（F4）
 
     func tap(at viewPoint: CGPoint, devicePoint: CGPoint) {
+        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
+        guard !dualRunning else { return }
         guard permission == .allowed else { return }
         if cam.locked {
             // ロック中のタップは解除（F4）
@@ -665,6 +773,8 @@ final class CameraModel {
     }
 
     func longPress(at viewPoint: CGPoint, devicePoint: CGPoint) {
+        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
+        guard !dualRunning else { return }
         guard permission == .allowed else { return }
         focusPoint = viewPoint
         focusStamp = Date()
@@ -674,6 +784,8 @@ final class CameraModel {
 
     /// 上になぞると明るく、下になぞると暗く。150pt で 1EV。
     func verticalDrag(_ dy: CGFloat, ended: Bool) {
+        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
+        guard !dualRunning else { return }
         guard permission == .allowed else { return }
         if !dragging {
             dragging = true
@@ -691,6 +803,8 @@ final class CameraModel {
     }
 
     func pinch(_ scale: CGFloat, ended: Bool) {
+        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
+        guard !dualRunning else { return }
         let base = pinchBase ?? cam.displayZoom
         pinchBase = ended ? nil : base
         engine.setZoom(display: base * Double(scale), ramp: false)

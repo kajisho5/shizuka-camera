@@ -39,6 +39,8 @@ struct CameraState: Equatable {
     /// スロー（1080p・240fps）と空間ビデオを録れる機種か（F13。モードの列に出すか）
     var slowAvailable = false
     var spatialAvailable = false
+    /// 前後同時撮影（F16）で動いている
+    var dual = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -53,7 +55,7 @@ struct CameraState: Equatable {
     var formatLabel: String {
         switch mode {
         case .video:
-            return video?.label ?? ""
+            return (dual ? "同時 " : "") + (video?.label ?? "")
         case .document:
             return ""
         case .photo:
@@ -71,6 +73,8 @@ struct CapturedPhoto {
     let isProxy: Bool
     /// Apple ProRAW の DNG（切り抜かない・色を変えない）
     var isRAW = false
+    /// もう仕上げてある（前後同時撮影の静止画。LUT も当ててある）。切り抜き・LUT をしない
+    var finished = false
 }
 
 /// 撮影の結果
@@ -167,8 +171,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    func stop() {
+    func stop(then: (@MainActor () -> Void)? = nil) {
         queue.async {
+            defer { if let then { Task { @MainActor in then() } } }
             // 録画中なら止める（そこまでを保存する。黙って捨てない）
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }

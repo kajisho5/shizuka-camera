@@ -29,6 +29,8 @@ final class AppSettings {
         static let mic = "camera.mic"
         static let lut = "camera.lut"
         static let lutStrengths = "camera.lutStrengths"
+        static let dual = "camera.dual"
+        static let dualCorner = "camera.dualCorner"
     }
 
     private let defaults: UserDefaults
@@ -80,6 +82,10 @@ final class AppSettings {
     var lutStrengths: [String: Double] { didSet { defaults.set(lutStrengths, forKey: Key.lutStrengths) } }
 
     func lutStrength(_ id: String) -> Double { lutStrengths[id] ?? 1 }
+    /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
+    var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
+    /// 小窓の置き場所。既定は左上（design-spec §2）
+    var dualCorner: PiPCorner { didSet { defaults.set(dualCorner.rawValue, forKey: Key.dualCorner) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -115,6 +121,8 @@ final class AppSettings {
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         lut = defaults.string(forKey: Key.lut)
         lutStrengths = (defaults.dictionary(forKey: Key.lutStrengths) as? [String: Double]) ?? [:]
+        dual = defaults.bool(forKey: Key.dual)
+        dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
@@ -134,7 +142,7 @@ final class AppSettings {
                        safeZone: safeZone.rawValue, docAuto: docAuto,
                        aspect: aspect.rawValue, raw: raw, burst: burst,
                        videoLog: video.log, videoKind: videoKind.rawValue, mic: mic,
-                       lut: lut, lutStrength: lut.map(lutStrength))
+                       lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -159,6 +167,8 @@ final class AppSettings {
         mic = c.mic ?? MicChoice.auto.id
         lut = c.lut
         if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }
+        dual = c.dual ?? false
+        dualCorner = c.dualCorner.flatMap(PiPCorner.init(rawValue:)) ?? .topLeft
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off
         docAuto = c.docAuto
         aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3
