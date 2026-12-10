@@ -1,6 +1,7 @@
 import AVKit
 import Photos
 import SwiftUI
+import VisionKit
 
 /// S-06 ビューア。アルバム「しずかカメラ」の写真とビデオを見返す・共有する・消す（F11）。
 /// 初めて開くときに写真の読み書きの許可を求める（design-spec §2）。
@@ -13,6 +14,8 @@ struct ViewerScreen: View {
     @State private var loaded = false
     @State private var shareItem: ShareFile?
     @State private var showInfo = false
+    /// 写真の中の文字を目立たせる（F9）。長押しでの選択は、これがオフでも使える
+    @State private var highlightText = false
 
     private var current: PHAsset? {
         assets.first { $0.localIdentifier == selection } ?? assets.first
@@ -73,7 +76,7 @@ struct ViewerScreen: View {
                             if a.mediaType == .video {
                                 AssetVideo(library: library, asset: a, active: a.localIdentifier == current?.localIdentifier)
                             } else {
-                                AssetImage(library: library, asset: a)
+                                AssetImage(library: library, asset: a, highlight: highlightText && a.localIdentifier == current?.localIdentifier)
                             }
                         }
                         .tag(Optional(a.localIdentifier))
@@ -118,6 +121,18 @@ struct ViewerScreen: View {
         HStack {
             toolButton("square.and.arrow.up", "共有") { Task { await share() } }
             toolButton("info.circle", "情報") { showInfo = true }
+            if ImageAnalyzer.isSupported {
+                Button {
+                    highlightText.toggle()
+                } label: {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 19))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(current?.mediaType != .image)
+                .accessibilityLabel("文字を選ぶ")
+                .accessibilityValue(highlightText ? "オン" : "オフ")
+            }
             toolButton("trash", "削除") { Task { await deleteCurrent() } }
         }
         .padding(.horizontal, 8)
@@ -231,12 +246,17 @@ private struct ShareFile: Identifiable {
 private struct AssetImage: View {
     let library: PhotoLibrary
     let asset: PHAsset
+    var highlight = false
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit()
+                if ImageAnalyzer.isSupported {
+                    LiveTextImage(image: image, highlight: highlight)
+                } else {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
             } else {
                 Rectangle().fill(Color(.secondarySystemBackground))
             }
@@ -301,6 +321,50 @@ private struct AssetVideo: View {
         let p = AVPlayer(playerItem: item)
         player = p
         p.play()
+    }
+}
+
+/// 写真の中の文字を長押しで選んでコピーできる画像（F9、VisionKit の Live Text）。解析は端末の中だけで行う
+private struct LiveTextImage: UIViewRepresentable {
+    let image: UIImage
+    let highlight: Bool
+
+    func makeUIView(context: Context) -> UIImageView {
+        let v = UIImageView()
+        v.contentMode = .scaleAspectFit
+        v.isUserInteractionEnabled = true
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        let interaction = ImageAnalysisInteraction()
+        interaction.preferredInteractionTypes = .automatic
+        v.addInteraction(interaction)
+        context.coordinator.interaction = interaction
+        return v
+    }
+
+    func updateUIView(_ v: UIImageView, context: Context) {
+        let c = context.coordinator
+        c.interaction?.selectableItemsHighlighted = highlight
+        guard v.image !== image else { return }
+        v.image = image
+        c.interaction?.analysis = nil
+        c.task?.cancel()
+        c.task = Task { @MainActor in
+            let config = ImageAnalyzer.Configuration([.text])
+            let analysis = try? await c.analyzer.analyze(image, configuration: config)
+            guard !Task.isCancelled else { return }
+            c.interaction?.analysis = analysis
+            c.interaction?.selectableItemsHighlighted = highlight
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator {
+        let analyzer = ImageAnalyzer()
+        var interaction: ImageAnalysisInteraction?
+        var task: Task<Void, Never>?
     }
 }
 

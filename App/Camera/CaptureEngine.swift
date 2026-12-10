@@ -86,6 +86,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 書類の四隅の検出に使うプレビューのフレーム（F7）
     private let dataOutput = AVCaptureVideoDataOutput()
     private let detector = DocumentDetector()
+    /// QR の読み取り（F8）。写真のモードのあいだだけつなぐ
+    private let metadataOutput = AVCaptureMetadataOutput()
+    private let qrReader = QRReader()
     private var input: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?
@@ -109,6 +112,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
+
+    /// QR を読み取ったとき（メインスレッドで呼ぶ）
+    var onQR: (@MainActor (String) -> Void)? {
+        get { qrReader.onRead }
+        set { qrReader.onRead = newValue }
+    }
 
     /// 書類のモードで紙の四隅を検出したとき（見つからなければ nil。メインスレッドで呼ぶ）
     var onDocument: (@MainActor (DocQuad?) -> Void)? {
@@ -287,6 +296,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(dataOutput) {
             session.removeOutput(dataOutput)
             detector.reset()
+        }
+        if c.mode == .photo {
+            if !session.outputs.contains(metadataOutput), session.canAddOutput(metadataOutput) {
+                session.addOutput(metadataOutput)
+                metadataOutput.setMetadataObjectsDelegate(qrReader, queue: qrReader.queue)
+            }
+            if metadataOutput.availableMetadataObjectTypes.contains(.qr) {
+                metadataOutput.metadataObjectTypes = [.qr]
+            }
+        } else if session.outputs.contains(metadataOutput) {
+            session.removeOutput(metadataOutput)
         }
         if c.mode == .video {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
@@ -893,6 +913,19 @@ private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBu
         }
         let cb = onQuad
         Task { @MainActor in cb?(quad) }
+    }
+}
+
+/// QR の読み取り（F8）。同じ内容は続けて送らない（画面のバナーが点滅しないように、消すのは画面側の時間で決める）
+private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+    let queue = DispatchQueue(label: "shizuka.qr")
+    var onRead: (@MainActor (String) -> Void)?
+
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        guard let code = metadataObjects.compactMap({ $0 as? AVMetadataMachineReadableCodeObject }).first(where: { $0.type == .qr }),
+              let text = code.stringValue, !text.isEmpty else { return }
+        let cb = onRead
+        Task { @MainActor in cb?(text) }
     }
 }
 

@@ -76,6 +76,9 @@ final class CameraModel {
             self.doc.update(q, auto: self.settings.docAuto && self.settings.mode == .document && !self.reviewingDocument,
                             canCapture: self.shutterEnabled)
         }
+        engine.onQR = { [weak self] text in
+            self?.qrSeen(text)
+        }
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
         }
@@ -200,6 +203,61 @@ final class CameraModel {
                 self.show(notice: text)
             }
         })
+    }
+
+    // MARK: - QR（F8）
+
+    /// 読み取った QR の内容（バナーに出す）。見えなくなって少し経ったら消す
+    private(set) var qrText: String?
+    private var qrLastSeen = Date.distantPast
+    private var qrTask: Task<Void, Never>?
+    /// QR が見えなくなってからバナーを消すまで（秒）。同じ内容のあいだは出したまま（点滅させない）
+    static let qrHold = 1.5
+
+    private func qrSeen(_ text: String) {
+        guard settings.mode == .photo else { return }
+        qrLastSeen = Date()
+        if qrText != text { qrText = text }
+        if qrTask == nil {
+            qrTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard let self else { return }
+                    if Date().timeIntervalSince(self.qrLastSeen) > Self.qrHold || self.settings.mode != .photo {
+                        self.qrText = nil
+                        self.qrTask = nil
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    /// QR の内容が開ける URL（http／https）なら返す
+    var qrURL: URL? {
+        guard let t = qrText, let u = URL(string: t), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return u
+    }
+
+    func copyQR() {
+        guard let t = qrText else { return }
+        UIPasteboard.general.string = t
+        show(notice: "コピーしました")
+    }
+
+    func openQR() {
+        guard let u = qrURL else { return }
+        UIApplication.shared.open(u)
+    }
+
+    // MARK: - ボタンで撮る（F10）
+
+    /// 音量ボタン・カメラコントロールで撮る。画面のシャッター・録画ボタンと同じ動き
+    func hardwareShutter() {
+        switch settings.mode {
+        case .video: recordPressed()
+        case .photo, .document: shutterPressed()
+        }
     }
 
     // MARK: - 書類（F7）

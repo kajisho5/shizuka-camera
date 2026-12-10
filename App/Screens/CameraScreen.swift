@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// S-01 カメラ（写真）と S-02 カメラ（ビデオ）。DESIGN.md の案 A「ファインダー」。
@@ -77,6 +78,10 @@ struct CameraScreen: View {
             Button("OK") { model.recordingAlert = nil }
         } message: {
             Text(model.recordingAlert ?? "")
+        }
+        .onCameraCaptureEvent { event in
+            // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る
+            if event.phase == .ended { model.hardwareShutter() }
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
@@ -296,6 +301,9 @@ struct CameraScreen: View {
                         chip(Text(n))
                     }
                     Spacer()
+                    if !isVideo && !isDocument, let qr = model.qrText {
+                        QRBanner(text: qr, canOpen: model.qrURL != nil, copy: model.copyQR, open: model.openQR)
+                    }
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
                     }
@@ -588,6 +596,54 @@ private struct SafeZoneOverlay: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name) で隠れやすい場所の目安を表示中")
+    }
+}
+
+/// QR のバナー（S-01-qr）。読み取った内容と「コピー」「開く」
+private struct QRBanner: View {
+    let text: String
+    let canOpen: Bool
+    let copy: () -> Void
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "qrcode")
+                .font(.system(size: 20))
+                .foregroundStyle(Theme.ink)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(canOpen ? "QR コード・Web サイト" : "QR コード・テキスト")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+                Text(canOpen ? (URL(string: text)?.host() ?? text) : text)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            bannerButton("コピー", action: copy)
+            if canOpen { bannerButton("開く", action: open) }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .frame(minHeight: 52)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.pill))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("QR コード")
+    }
+
+    private func bannerButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(Capsule().fill(Theme.ink))
+            .frame(minHeight: 44)
+            .buttonStyle(.plain)
     }
 }
 
