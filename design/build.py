@@ -255,7 +255,11 @@ def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None):
 # ============================================================
 # LUT（色の変換表）
 # ============================================================
-LUTS = [("なし", None), ("しずか", "#6B7378"), ("あたたかい", "#8A6A4A"), ("モノクロ", "#777777")]
+# 内蔵の LUT は 6 つ（2026-12-10 利用者が決定）。自作のみ。
+LUTS_BUILTIN = [("しずか", "色を抑えた落ち着いた色", "#6B7378"), ("あたたかい", "電球の下のような暖かい色", "#8A6A4A"),
+                ("すずしい", "青に寄せた涼しい色", "#5C6F86"), ("フィルム", "少し色あせたフィルムのような色", "#8C8170"),
+                ("くっきり", "明暗をはっきりさせる", "#4E5A52"), ("モノクロ", "白黒", "#777777")]
+LUTS = [("なし", None)] + [(n, c) for n, _, c in LUTS_BUILTIN]
 
 
 def lut_tint(x, y, w, h, name):
@@ -285,9 +289,13 @@ def lut_chip(cy, name=None, x=16):
 def lut_picker(y, sel="しずか", strength=80):
     """LUT を選ぶ帯（LUT ボタンを押すと倍率のカプセルの位置に出る）。"""
     b = f'<rect x="12" y="{y}" width="416" height="150" rx="24" fill="{PILL}"/>'
+    # 見本は横にスクロールする。右端で 6 つ目が切れて見えることで、続きがあると分かる
+    b += f'<defs><clipPath id="lutclip"><rect x="12" y="{y}" width="416" height="100" rx="24"/></clipPath></defs><g clip-path="url(#lutclip)">'
     items = LUTS + [("読み込む", "add")]
     for i, (n, col) in enumerate(items):
-        cx = 52 + i * 84
+        cx = 52 + i * 76
+        if cx - 30 > 428:
+            break
         if col is None:
             b += (f'<defs><linearGradient id="lutn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/>'
                   f'<stop offset="1" stop-color="#2E2520"/></linearGradient></defs>'
@@ -300,7 +308,9 @@ def lut_picker(y, sel="しずか", strength=80):
         on = n == sel
         if on:
             b += f'<rect x="{cx-30}" y="{y+10}" width="60" height="60" rx="15" fill="none" stroke="{INK}" stroke-width="2.5"/>'
-        b += T(cx, y + 88, n, 12, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+        if cx + 30 <= 428:   # 右端で切れる見本は名前を出さない（スクロールすると出る）
+            b += T(cx, y + 88, n, 12, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+    b += '</g>'
     # 強さ
     b += T(32, y + 128, "強さ", 13, DIM, 600, bg=PILL)
     b += T(408, y + 128, f"{strength}%", 13, INK, 600, "end", bg=PILL, font=NUM)
@@ -559,9 +569,9 @@ def camera_video(state=""):
     vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
     if dual:
         vz = ["0.5", "1", "2"]   # 後ろのカメラだけ倍率を変える。選べる倍率は実機で確かめてから決める（F16）
-    if not rec:   # 録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
+    if not rec and state not in ("slow", "spatial"):   # スロー・空間ビデオでは LUT を使わない（2026-12-10 決定）。録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
         b += lut_chip(zy, vl)
-    b += zoom_pill(zoom_cx(vz, vl) if not rec else 220, zy, vz, "1")
+    b += zoom_pill(zoom_cx(vz, vl) if not rec and state not in ("slow", "spatial") else 220, zy, vz, "1")
     if hud:
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
@@ -835,9 +845,9 @@ def settings(mode, ax5=False):
               f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
         b += f'<line x1="32" y1="{yy+160}" x2="424" y2="{yy+160}" stroke="{p["SEP"]}"/>'
         yy += 230
-        # LUT の行（標準の S-07 と同じ位置）。名前を大きく、「4 個」と chevron は次の行へ
+        # LUT の行（標準の S-07 と同じ位置）。名前を大きく、「7 個」と chevron は次の行へ
         b += T(32, yy, "LUT", 53, p["LABEL"], 400, bg=p["CELL"])
-        b += T(32, yy + 64, "4 個", 53, p["SUB"], 400, bg=p["CELL"])
+        b += T(32, yy + 64, "7 個", 53, p["SUB"], 400, bg=p["CELL"])
         b += (f'<path d="M150 {yy+30} l12 12 l-12 12" fill="none" stroke="{p["SUB"]}" '
               f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
         b += f'<line x1="32" y1="{yy+96}" x2="424" y2="{yy+96}" stroke="{p["SEP"]}"/>'
@@ -852,7 +862,7 @@ def settings(mode, ax5=False):
         b += T(24, 900, "（下へスクロールすると続きの項目）", 13, p["SUB"], 400, bg=p["BG"])
         return b
     groups = [
-        ("撮影", [("写真の解像度", "48MP", "menu"), ("LUT", "4 個", "chev"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
+        ("撮影", [("写真の解像度", "48MP", "menu"), ("LUT", "7 個", "chev"), ("数値を表示", False, "tog"), ("グリッド", True, "tog"), ("水準器", True, "tog")],
          ["数値の帯には ISO・シャッター速度・ホワイトバランス・", "残り枚数・水平の角度を出します。"]),
         ("撮れたときの合図", [("振動", True, "tog"), ("画面を一瞬暗くする", True, "tog")],
          ["音は鳴らしません。どちらも切ると、撮れたことは", "サムネイルが変わることだけで分かります。"]),
@@ -898,8 +908,7 @@ def lut_list(mode):
     b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
     b += T(220, 90, "LUT", 17, p["LABEL"], 600, "middle", bg=p["BG"])
     b += f'<rect x="346" y="64" width="78" height="40" rx="20" fill="{p["CHIP"]}"/>' + T(385, 90, "編集", 17, p["LABEL"], 400, "middle", bg=p["CHIP"])
-    groups = [("内蔵", [("しずか", "色を抑えた落ち着いた色", "#6B7378"), ("あたたかい", "電球の下のような暖かい色", "#8A6A4A"),
-                       ("モノクロ", "白黒", "#777777")]),
+    groups = [("内蔵", LUTS_BUILTIN),
               ("読み込んだ LUT", [("夕方テスト", "33 × 33 × 33・.cube", "#5A4E6E")])]
     y = 128
     for title, rows in groups:
