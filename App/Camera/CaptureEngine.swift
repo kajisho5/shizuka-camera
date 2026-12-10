@@ -4,6 +4,31 @@ import UIKit
 import Vision
 
 /// カメラの状態のうち、画面に出すもの。CaptureEngine がメインスレッドで渡す。
+/// 数値の帯に出す露出の値（DESIGN.md の案 B、S-01-hud）
+struct ExposureReading: Equatable {
+    var iso: Float
+    /// シャッター速度（秒）
+    var duration: Double
+    /// ホワイトバランスの色温度（K）。求められないときは nil
+    var kelvin: Float?
+    /// 露出補正（EV）
+    var bias: Float
+
+    /// 「1/60」「1/4000」「0.5"」の形
+    var shutterText: String {
+        guard duration.isFinite, duration > 0 else { return "—" }
+        if duration >= 0.5 { return String(format: "%.1f\"", duration) }
+        return "1/\(Int((1 / duration).rounded()))"
+    }
+    var isoText: String { "\(Int(iso.rounded()))" }
+    /// 100K 単位に丸める（細かく揺れて読みにくいため）
+    var kelvinText: String { kelvin.map { "\(Int(($0 / 100).rounded()) * 100)K" } ?? "—" }
+    var biasText: String {
+        let v = (Double(bias) * 10).rounded() / 10
+        return v == 0 ? "±0.0" : String(format: "%+.1f", v)
+    }
+}
+
 struct CameraState: Equatable {
     var running = false
     var front = false
@@ -1008,6 +1033,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。
+    /// 数値の帯（DESIGN.md の案 B）に出す、いまの露出の値を読む。カメラが動いていなければ nil
+    func readExposure(_ done: @escaping @MainActor (ExposureReading?) -> Void) {
+        queue.async {
+            guard let d = self.device, self.session.isRunning else {
+                Task { @MainActor in done(nil) }
+                return
+            }
+            let gains = d.deviceWhiteBalanceGains
+            let tt = d.temperatureAndTintValues(for: gains)
+            let r = ExposureReading(iso: d.iso, duration: d.exposureDuration.seconds,
+                                    kelvin: tt.temperature.isFinite ? tt.temperature : nil,
+                                    bias: d.exposureTargetBias)
+            Task { @MainActor in done(r) }
+        }
+    }
+
     func recordingProgress(_ done: @escaping @MainActor (Int64, Double) -> Void) {
         queue.async {
             if self.lutRecording {

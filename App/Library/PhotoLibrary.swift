@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import Photos
 import UIKit
 
@@ -72,7 +73,8 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「しずかカメラ」に入れる。
     /// 後から仕上げる方式（24MP）の仮の画像は photoProxy として渡し、写真アプリに仕上げてもらう。
-    func savePhoto(_ photo: CapturedPhoto) async throws {
+    /// location は撮影場所（設定でオンにして許可があるときだけ。ロック中は付けない）。
+    func savePhoto(_ photo: CapturedPhoto, location: CLLocation? = nil) async throws {
         if let store = lockedStore {
             try await saveLocked(photo, store: store)
             return
@@ -83,6 +85,7 @@ final class PhotoLibrary: @unchecked Sendable {
             try await PHPhotoLibrary.shared().performChanges {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: photo.isProxy ? .photoProxy : .photo, data: photo.data, options: nil)
+                if let location { req.location = location }
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {
@@ -94,7 +97,7 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
     /// 保存できたら一時ファイルは写真アプリに移る（残らない）。失敗したときは一時ファイルを消す。
-    func saveVideo(_ url: URL) async throws {
+    func saveVideo(_ url: URL, location: CLLocation? = nil) async throws {
         if let store = lockedStore {
             try await saveLocked(video: url, store: store)
             return
@@ -108,6 +111,7 @@ final class PhotoLibrary: @unchecked Sendable {
                 let opts = PHAssetResourceCreationOptions()
                 opts.shouldMoveFile = true
                 req.addResource(with: .video, fileURL: url, options: opts)
+                if let location { req.location = location }
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {

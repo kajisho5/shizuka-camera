@@ -1,12 +1,17 @@
+import CoreLocation
 import SwiftUI
 
 /// S-07 設定（カメラから開くシート。変えた設定はすぐに効く）。
-/// いまあるフェーズの項目だけを出す（数値・撮影場所などは後のフェーズで足す）。
+/// 並びは design-spec の S-07（解像度、数値を表示、LUT、グリッド、水準器、合図、撮影場所、保存先、注意、バージョン）。
 struct SettingsScreen: View {
     @Bindable var settings: AppSettings
     /// 背面カメラで選べる写真の解像度（機種が対応するものだけ。F13）
     let photoOptions: [PhotoResolution]
+    let location: LocationRecorder
+    let openSystemSettings: @MainActor () -> Void
     @Environment(\.dismiss) private var dismiss
+    /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
+    @State private var locationRefused = false
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -27,14 +32,15 @@ struct SettingsScreen: View {
                     }
                 }
                 Section("撮影") {
-                    Toggle("グリッド", isOn: $settings.grid)
-                    Toggle("水準器", isOn: $settings.level)
+                    Toggle("数値を表示", isOn: $settings.numbers)
                     // LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
                     NavigationLink {
                         LUTManageScreen(settings: settings, store: LUTStore.shared)
                     } label: {
                         LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
                     }
+                    Toggle("グリッド", isOn: $settings.grid)
+                    Toggle("水準器", isOn: $settings.level)
                 }
                 Section {
                     Picker("SNS の目安を表示", selection: $settings.safeZone) {
@@ -56,6 +62,24 @@ struct SettingsScreen: View {
                     Text("音は鳴らしません。どちらも切ると、撮れたことはサムネイルが変わることだけで分かります。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+                Section {
+                    Toggle("撮影場所を記録", isOn: $settings.location)
+                    LabeledContent("保存先", value: "写真アプリの「\(PhotoLibrary.albumTitle)」")
+                } header: {
+                    Text("保存")
+                } footer: {
+                    if locationRefused {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("位置情報の使用が許可されていません")
+                                .foregroundStyle(Theme.secondaryText)
+                            Button("設定アプリを開く") { openSystemSettings() }
+                                .font(.footnote.weight(.semibold))
+                        }
+                    } else {
+                        Text("オンにすると、撮った写真とビデオに撮影場所を記録します。場所は写真に付くだけで、このアプリから外へは送りません。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
                 Section("このアプリについて") {
                     NavigationLink("使うときの注意") {
                         NoticeScreen()
@@ -63,6 +87,8 @@ struct SettingsScreen: View {
                     LabeledContent("バージョン", value: version)
                 }
             }
+            .onChange(of: settings.location, initial: true) { _, on in checkLocation(turnedOn: on) }
+            .onChange(of: location.status) { _, _ in checkLocation(turnedOn: settings.location) }
             .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -75,6 +101,20 @@ struct SettingsScreen: View {
                     .accessibilityLabel("閉じる")
                 }
             }
+        }
+    }
+}
+
+extension SettingsScreen {
+    /// オンにしたときに許可を求める。断られている・断られたら、トグルをオフに戻して注記を出す（撮影は続けられる）
+    private func checkLocation(turnedOn on: Bool) {
+        guard on else { return }
+        if location.denied {
+            settings.location = false
+            locationRefused = true
+        } else {
+            locationRefused = false
+            location.requestIfNeeded()
         }
     }
 }

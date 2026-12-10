@@ -70,7 +70,8 @@ struct CameraScreen: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
         .sheet(isPresented: $showSettings) {
-            SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions)
+            SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
+                           openSystemSettings: model.openSystemSettings)
         }
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)
@@ -151,6 +152,12 @@ struct CameraScreen: View {
             // 動かさないままだとシステムに終了させられる（Apple の資料）
             if model.host.locked { await model.start() }
         }
+        // 撮影場所はカメラが動いているあいだだけ追う（F11）
+        .onChange(of: model.cam.running, initial: true) { _, _ in model.syncLocation() }
+        .onChange(of: settings.location) { _, _ in model.syncLocation() }
+        .onChange(of: model.location.status) { _, _ in model.syncLocation() }
+        // 数値の帯（DESIGN.md の案 B）。帯を出すあいだだけ値を読む
+        .onChange(of: settings.numbers, initial: true) { _, on in model.setNumbers(on) }
         .onChange(of: settings.level, initial: true) { _, on in
             if on { level.start() } else { level.stop() }
         }
@@ -408,6 +415,9 @@ struct CameraScreen: View {
                         .allowsHitTesting(false)
                 }
                 VStack(spacing: 8) {
+                    if showsNumbers, let e = model.exposure {
+                        NumbersTopBand(reading: e, video: isVideo ? model.cam.video : nil)
+                    }
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
@@ -451,6 +461,10 @@ struct CameraScreen: View {
                             .padding(.leading, 16)
                         }
                     }
+                    if showsNumbers {
+                        NumbersBottomBand(remaining: model.remainingText,
+                                          angle: settings.level && !level.flat ? level.angle : nil)
+                    }
                 }
                 .padding(.top, 12)
                 .padding(.bottom, 12 + bottomInset)
@@ -470,6 +484,9 @@ struct CameraScreen: View {
             }
         }
     }
+
+    /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
+    private var showsNumbers: Bool { settings.numbers && !isDocument && !model.dualRunning && model.cam.running }
 
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
     private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }
@@ -907,6 +924,69 @@ private struct ElapsedTime: View {
                 .accessibilityLabel("録画中")
                 .accessibilityValue("\(t / 60) 分 \(t % 60) 秒")
         }
+    }
+}
+
+/// 数値の帯の上段（DESIGN.md の案 B、S-01-hud・S-02-hud）。写真は露出補正、ビデオは記録の方式を出す
+private struct NumbersTopBand: View {
+    let reading: ExposureReading
+    /// ビデオのときの記録形式（写真は nil）
+    let video: VideoSpec?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            item("ISO", reading.isoText)
+            item("SS", reading.shutterText)
+            item("WB", reading.kelvinText)
+            if let video {
+                item("記録", video.log ? "ProRes" : "HEVC")
+            } else {
+                item("EV", reading.biasText)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .padding(.horizontal, 16)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func item(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).font(.caption2).foregroundStyle(Theme.dim)
+            Text(value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.ink)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// 数値の帯の下段：残り（枚数・時間の目安）と水平の角度
+private struct NumbersBottomBand: View {
+    let remaining: String?
+    /// 水準器がオフ、または画面が上か下を向いているときは nil
+    let angle: Double?
+
+    var body: some View {
+        HStack {
+            Text(remaining ?? "残り —")
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.ink)
+            Spacer(minLength: 8)
+            if let angle {
+                Text(String(format: "水平 %.1f°", abs(angle)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 32)
+        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .padding(.horizontal, 16)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }
 

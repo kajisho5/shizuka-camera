@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import ImageIO
 import Observation
 import Photos
@@ -18,6 +19,8 @@ final class CameraModel {
     /// 同時撮影で、前のカメラを大きい画面にしているか（オンにするたびに後ろが大きい画面で始まる）
     private(set) var dualSwapped = false
     let library = PhotoLibrary()
+    /// 撮影場所（F11。設定でオンにして許可があるときだけ付ける）
+    let location = LocationRecorder()
     /// 書類モード（F7）
     let doc = DocumentSession()
     let settings: AppSettings
@@ -68,6 +71,15 @@ final class CameraModel {
     private var spaceTask: Task<Void, Never>?
     /// 直近の録画の 1 秒あたりのバイト数（空き容量の見積もりに使う）
     private var bytesPerSecond: Double?
+
+    // 数値の帯（DESIGN.md の案 B。設定「数値を表示」）
+    /// いまの露出の値。帯を出していない・読めないときは nil
+    private(set) var exposure: ExposureReading?
+    /// 下の帯の「残り」の文（例「残り 約 2,400 枚」「残り 約 1 時間 39 分」）
+    private(set) var remainingText: String?
+    private var hudTask: Task<Void, Never>?
+    /// 直近に保存した写真の大きさ（残り枚数の見積もりに使う）
+    private var lastPhotoBytes: Int?
 
     /// 空き容量の注意を出す目安（録れる残りがこの分数を切ったら）
     static let lowSpaceThresholdMinutes = 15.0
@@ -331,6 +343,7 @@ final class CameraModel {
 
     func stop() {
         cancelCountdown()
+        location.setActive(false)
         engine.stop()
         if dualRunning {
             dual.stop()
@@ -555,7 +568,7 @@ final class CameraModel {
                 Task {
                     if let page = await self.doc.add(photoData: photo.data, fallback: quad) {
                         do {
-                            try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false))
+                            try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false), location: self.shotLocation)
                         } catch {
                             self.show(notice: error.localizedDescription)
                         }
@@ -603,10 +616,11 @@ final class CameraModel {
         }
         // サムネイルは保存を待たずに出す（体感で待たせない。F1）
         let data = photo.data
+        if !photo.isProxy { lastPhotoBytes = data.count }
         let thumb = await Task.detached(priority: .userInitiated) { Self.makeThumbnail(data) }.value
         if let thumb { thumbnail = thumb }
         do {
-            try await library.savePhoto(photo)
+            try await library.savePhoto(photo, location: shotLocation)
         } catch {
             show(notice: error.localizedDescription)
         }
@@ -675,13 +689,82 @@ final class CameraModel {
             if let thumb = await Self.videoThumbnail(url) { thumbnail = thumb }
             if let note { recordingAlert = note }
             do {
-                try await library.saveVideo(url)
+                try await library.saveVideo(url, location: shotLocation)
             } catch {
                 show(notice: error.localizedDescription)
             }
             updateLowSpace()
         case .failure(let text):
             show(notice: text)
+        }
+    }
+
+    // MARK: - 撮影場所
+
+    /// 写真・ビデオに付ける場所。設定がオンで許可があるときだけ。ロック中の拡張では付けない（許可を求められないため）
+    var shotLocation: CLLocation? {
+        guard settings.location, !host.locked else { return nil }
+        return location.current
+    }
+
+    /// カメラが動いているあいだだけ場所を追う
+    func syncLocation() {
+        location.setActive(settings.location && !host.locked && permission == .allowed && cam.running)
+    }
+
+    // MARK: - 数値の帯
+
+    /// 帯を出すあいだだけ、0.5 秒ごとに露出を読み、2 秒ごとに残りを見積もる
+    func setNumbers(_ on: Bool) {
+        hudTask?.cancel()
+        hudTask = nil
+        guard on else {
+            exposure = nil
+            remainingText = nil
+            return
+        }
+        hudTask = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.permission == .allowed && !self.dualRunning {
+                    self.engine.readExposure { [weak self] r in self?.exposure = r }
+                } else {
+                    self.exposure = nil
+                }
+                if tick % 4 == 0 { self.updateRemaining() }
+                tick += 1
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// 残りの見積もり。写真は直近の 1 枚の大きさ（まだ撮っていなければ画素数からの目安）、
+    /// ビデオは録画中の増え方（録る前は記録形式からの目安）で、空き容量を割る。どれも目安なので「約」を付ける
+    private func updateRemaining() {
+        guard let free = Self.freeBytes(), free > 0 else { remainingText = nil; return }
+        switch settings.mode {
+        case .photo:
+            let pixels = Double(cam.photoWidth) * Double(cam.photoHeight)
+            // 目安：HEIF は 1 画素あたり約 0.15 バイト、ProRAW は約 1.6 バイト（実機の写真の大きさで置き換わる）
+            let per = lastPhotoBytes.map(Double.init) ?? (pixels > 0 ? pixels * (cam.raw ? 1.6 : 0.15) : 0)
+            guard per > 0 else { remainingText = nil; return }
+            let n = Int(Double(free) / per)
+            remainingText = "残り 約 \(n.formatted()) 枚"
+        case .video:
+            guard let v = cam.video else { remainingText = nil; return }
+            let rate: Double
+            if cam.recording, let r = bytesPerSecond, r > 0 {
+                rate = r
+            } else {
+                // 目安：HEVC は 1 画素 1 コマあたり約 0.1 ビット、ProRes 422 HQ は約 3.2 ビット
+                let bits = v.log ? 3.2 : 0.1
+                rate = Double(v.resolution.width) * Double(v.resolution.height) * Double(v.fps) * bits / 8
+            }
+            let minutes = Int(Double(free) / rate / 60)
+            remainingText = minutes >= 60 ? "残り 約 \(minutes / 60) 時間 \(minutes % 60) 分" : "残り 約 \(minutes) 分"
+        case .document:
+            remainingText = nil
         }
     }
 

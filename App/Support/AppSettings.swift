@@ -31,6 +31,8 @@ final class AppSettings {
         static let lutStrengths = "camera.lutStrengths"
         static let dual = "camera.dual"
         static let dualCorner = "camera.dualCorner"
+        static let numbers = "settings.numbers"
+        static let location = "settings.location"
     }
 
     private let defaults: UserDefaults
@@ -39,6 +41,10 @@ final class AppSettings {
     var onboarded: Bool { didSet { defaults.set(onboarded, forKey: Key.onboarded) } }
     var grid: Bool { didSet { defaults.set(grid, forKey: Key.grid) } }
     var level: Bool { didSet { defaults.set(level, forKey: Key.level) } }
+    /// 数値の帯（ISO・シャッター・ホワイト・露出補正、残り・水平）を出す。既定はオフ（DESIGN.md の案 B）
+    var numbers: Bool { didSet { defaults.set(numbers, forKey: Key.numbers) } }
+    /// 撮影場所を記録する。既定はオフ（design-spec の S-07。許可はオンにしたときに求める）
+    var location: Bool { didSet { defaults.set(location, forKey: Key.location) } }
     /// 撮れたときの合図：振動
     var haptic: Bool { didSet { defaults.set(haptic, forKey: Key.haptic) } }
     /// 撮れたときの合図：画面を一瞬暗くする
@@ -94,7 +100,7 @@ final class AppSettings {
             Key.timer: 0, Key.torch: false, Key.front: false, Key.zoom: 1.0,
             Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
-            Key.safeZone: SafeZone.off.rawValue, Key.docAuto: true,
+            Key.safeZone: SafeZone.off.rawValue, Key.docAuto: true, Key.numbers: false, Key.location: false,
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
         ])
@@ -102,6 +108,8 @@ final class AppSettings {
         grid = defaults.bool(forKey: Key.grid)
         level = defaults.bool(forKey: Key.level)
         haptic = defaults.bool(forKey: Key.haptic)
+        numbers = defaults.bool(forKey: Key.numbers)
+        location = defaults.bool(forKey: Key.location)
         dim = defaults.bool(forKey: Key.dim)
         let t = defaults.integer(forKey: Key.timer)
         timer = [0, 3, 10].contains(t) ? t : 0
