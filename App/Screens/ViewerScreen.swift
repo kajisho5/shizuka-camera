@@ -171,7 +171,7 @@ struct ViewerScreen: View {
 
     private func share() async {
         guard let a = current, let data = await library.originalData(for: a) else { return }
-        let name = PHAssetResource.assetResources(for: a).first?.originalFilename ?? "photo.heic"
+        let name = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try data.write(to: url, options: .atomic)
@@ -255,7 +255,7 @@ private struct InfoSheet: View {
             List {
                 LabeledContent("日時", value: ViewerScreen.dayText(asset.creationDate) + " " + ViewerScreen.clock(asset.creationDate))
                 LabeledContent("寸法", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
-                if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
+                if let name = PHAssetResource.assetResources(for: asset).first?.filename {
                     LabeledContent("ファイル", value: name)
                 }
             }

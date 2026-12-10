@@ -351,8 +351,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             settings.photoQualityPrioritization = .quality
             settings.flashMode = .off
             let id = settings.uniqueID
-            let processor = PhotoProcessor(willCapture: willCapture) { [weak self] result in
-                self?.queue.async { self?.processors[id] = nil }
+            // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
+            let processor = PhotoProcessor(willCapture: willCapture) { result in
+                self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(result) }
             }
             self.processors[id] = processor
