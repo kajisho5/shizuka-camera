@@ -17,13 +17,18 @@
   - モードは写真・ビデオ。記録形式のボタンからシート（S-03）。設定に「写真の解像度」。
   - 48MP はメイン／超広角の単体カメラ（倍率 0.5・1・2）。24MP は仮想カメラで「後から仕上げる方式」（仮の画像を写真アプリに渡す）。
   - ビデオは 4K／1080p、24／30／60fps、SDR／HDR（HLG、HEVC）。機種が録れない形式は出さない。
-  - 未実装（後のフェーズ）：ProRAW・縦横比・連写・ProRes・Log・スロー・空間ビデオ・マイクの選択・LUT・同時撮影・書類。
   - ビルドの確認は Actions「build」（push で動く、署名なし）。TestFlight は Actions「testflight」を手動実行（このブランチでも可）。
   - iOS 27 SDK（Xcode 27.2、Actions のランナー xcode-27）でビルドし、対応 OS は iOS 27 以降。
 
 - Phase 4（QR・文字・起動導線・音量ボタン）：実装して TestFlight に送った（ビルド 18、起動導線はビルド 19）。実機での確認待ち。
   - ロック中のカメラは Capture/（拡張）、コントロールは Widgets/、共有の CameraCaptureIntent は Shared/。
   - 拡張の Bundle ID は testflight の pre_build（scripts/preload-profiles.py）で登録する。登録しないと archive が止まる。
+  - ロック画面から開くと何も映らない不具合（ビルド 19）を直した（ビルド 20）。
+
+- 追加の機能（利用者の依頼「他実装してないやつ入れといて」）：実装して TestFlight に送った。実機での確認待ち。詳細は docs/03 の「追加の機能」。
+  - ビルド 21：ProRAW・縦横比（F14）・連写。ビルド 22：4K 120・スロー・ProRes Log・空間ビデオ・マイクの選択（F17）。
+  - ビルド 23：LUT（F15。App/Camera/LUT.swift・LUTPipeline.swift）と前後同時撮影（F16。App/Camera/DualCamera.swift）。
+  - LUT のプレビューと同時撮影のプレビューは FramePresenter（Metal）、記録は LUTMovieWriter（AVAssetWriter、iOS 27 の受け口）。
 
 ## 次にやること
 
@@ -36,7 +41,8 @@
 2. Phase 3 の確認：紙の四隅に枠が追従するか、止めると自動で撮れるか、補正でまっすぐになるか、PDF を共有できるか。
 3. Phase 4 の確認（ビルド 18・19。詳細は docs/03 の「Phase 4」）：QR、写真の文字、音量ボタン、
    ロック画面・コントロールセンター・カメラコントロールから開いて撮れるか、ロック中に撮った分がアプリを開くと写真アプリに入るか。
-4. Phase 5（仕上げと提出の準備）。docs/04 の Phase 5 のプロンプトどおり。
+4. 追加の機能の確認（ビルド 21〜23。docs/03 の「追加の機能」の 1〜6）。
+5. Phase 5（仕上げと提出の準備）。docs/04 の Phase 5 のプロンプトどおり。
 
 ## 守ること（利用者の決まり）
 
