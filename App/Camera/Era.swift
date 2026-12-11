@@ -411,6 +411,12 @@ enum EraDate {
 
     // MARK: 描く
 
+    /// 画面に重ねる日付の画像（ビデオのプレビュー用。F20 design-spec：ビデオでは日付が下のボタンの列に隠れるので、
+    /// 画面では下の行の上の右端に出す）。height は数字の高さ（画素）。作れなかったら nil
+    static func screenImage(_ text: String, height: Double) -> CGImage? {
+        render(text, height: height)?.image
+    }
+
     private struct Mark {
         let image: CGImage
         /// 数字の並びの幅と、まわりの余白（にじみの分）

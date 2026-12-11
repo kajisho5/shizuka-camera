@@ -274,6 +274,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         // 前面カメラで画面だけ左右を反転して描くとき、日付（F20）は反転させずに右下に読める向きで出す（design-spec F20）。
         // 記録・保存には反転しない日付を入れ、画面にはその分を別に重ねる
         let previewMirrored = look.date && presenter.isMirrored
+        // ビデオの日付は画面では別に重ねる（下の dateOnScreen）
+        let dateOnScreen = look.date && aspect == nil
         var bokehShown = false
         var image: CIImage
         var shown: CIImage
@@ -308,10 +310,12 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                 let text = recordingDate ?? EraDate.text(for: Date())
                 if let stamped = LookRender.stampDate(base, text: text, aspect: aspect, upright: upright) {
                     image = stamped
-                    shown = stamped
+                    // ビデオ（aspect が nil）は、コマの右下がシャッターの列に隠れるので、画面には日付を入れずに
+                    // カメラの画面が下の行の上に重ねる（design-spec F20。記録には右下に入る）
+                    if !dateOnScreen { shown = stamped }
                 }
                 // 画面が左右を反転するので、反転したコマに日付を入れてから戻す（画面で反転されると読める向きで右下に出る）
-                if previewMirrored, let stamped = LookRender.stampDate(Self.mirrorX(base), text: text, aspect: aspect, upright: upright) {
+                if previewMirrored, !dateOnScreen, let stamped = LookRender.stampDate(Self.mirrorX(base), text: text, aspect: aspect, upright: upright) {
                     shown = Self.mirrorX(stamped)
                 }
             }
@@ -320,8 +324,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         if let writer {
             if let written = writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context) {
                 lastWritten = written
-                if previewMirrored {
-                    // 記録したコマを画面に出すと日付が裏返るので、画面用のコマを描く
+                if previewMirrored || dateOnScreen {
+                    // 記録したコマを画面に出すと、日付が裏返る・隠れる所に出るので、画面用のコマを描く
                     presenter.present(shown)
                 } else {
                     // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）

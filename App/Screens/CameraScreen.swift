@@ -495,6 +495,13 @@ struct CameraScreen: View {
                                   setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) },
                                   setDate: { model.setEraDate($0) })
                     }
+                    if showsVideoDate {
+                        // ビデオでは記録の右下の日付がシャッターの列に隠れるので、画面では下の行の上の右端に出す（design-spec F20）
+                        VideoDateMark()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.trailing, 20)
+                            .padding(.bottom, 6)
+                    }
                     ZStack {
                         if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) {
                             ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
@@ -550,7 +557,7 @@ struct CameraScreen: View {
     /// 日付の写し込み（F20）がオンのあいだ、下の行（LUT・倍率・写り）を上げる量。
     /// 縦横比で切り抜くときは、切り抜いた枠の右下に日付が出るので、枠の下の帯の分も上げる（枠の内側で同じだけ上げる）
     private func dateLift(size: CGSize) -> CGFloat {
-        guard model.lookSelection.date, !(lookOpen && showsLook) else { return 0 }
+        guard model.lookSelection.date, !(lookOpen && showsLook), !isVideo else { return 0 }
         var band: CGFloat = 0
         if showsAspect && settings.aspect != .r4x3, size.width > 0, size.height > 0 {
             // AspectMask と同じ枠（縦持ちの短い辺÷長い辺 = 幅÷高さ）
@@ -558,6 +565,11 @@ struct CameraScreen: View {
             if size.width / size.height <= r { band = max(0, (size.height - size.width / r) / 2) }
         }
         return 26 + band
+    }
+
+    /// ビデオの日付を画面に重ねるか（F20。同時撮影は合成した画に入れるので重ねない）
+    private var showsVideoDate: Bool {
+        isVideo && model.lookSelection.date && !model.dualRunning && !(lookOpen && showsLook) && model.cam.running
     }
 
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
@@ -1367,3 +1379,23 @@ private struct PiPHandle: View {
         .accessibilityHint("ダブルタップで置き場所を選びます")
     }
 }
+
+/// ビデオのプレビューに重ねる日付（F20）。記録に入る日付と同じ 7 本の線の数字を、画面の大きさで描く。
+/// 日付が変わったら描き直す（録画中は録画を始めた日のまま記録されるが、画面は今日の日付）
+private struct VideoDateMark: View {
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let text = EraDate.text(for: context.date)
+            // 数字の高さは 13pt（写真のプレビューで画面の短い辺の約 3.2% にあたる大きさ）
+            if let cg = EraDate.screenImage(text, height: 13 * scale) {
+                Image(decorative: cg, scale: scale)
+                    .accessibilityElement()
+                    .accessibilityLabel("日付 \(EraDate.spoken(for: context.date))")
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
