@@ -65,6 +65,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var corner: PiPCorner = .topLeft
     private var cube: LUTCube?
     private var strength: Double = 1
+    /// 写り（F19）。同時撮影では本体だけ（合成した 1 枚に当てる。レンズは小窓ごとゆがむ・暗くなるので使わない）
+    private var body: BodyLook?
+    private var bodyStrength: Double = 1
+    /// 端末が熱いあいだ、写りの重い効果（輪郭）を外す
+    private var light = false
+    private var pressureObservation: NSKeyValueObservation?
 
     // コマ（queue の上で触る）
     private var latestBack: CIImage?
@@ -72,6 +78,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var latestComposite: CIImage?
     private var writer: LUTMovieWriter?
     private var recording = false
+    /// 録画を始めたときの「軽くする」。録画中は写りを変えない
+    private var recordingLight = false
 
     override init() {
         super.init()
@@ -101,6 +109,13 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lock.lock()
         self.cube = cube
         self.strength = strength
+        lock.unlock()
+    }
+
+    func setLook(body: BodyLook?, strength: Double) {
+        lock.lock()
+        self.body = body
+        bodyStrength = strength
         lock.unlock()
     }
 
@@ -179,6 +194,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             let conn = AVCaptureConnection(inputPorts: [port], output: out)
             guard session.canAddConnection(conn) else { return "カメラをつなげませんでした" }
             session.addConnection(conn)
+            if !mirror { observePressure(dev) }
             // 縦向きで受け取る。前面は鏡に映したように（画面のプレビューと同じ）
             if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
             if conn.isVideoMirroringSupported {
@@ -191,6 +207,31 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return "この機種では、この画質で前と後ろを同時に録れません"
         }
         return nil
+    }
+
+    /// 端末の熱の状態を見る（F19）。上がったら写りを軽くして、画面に注意を出す。
+    /// 写りを当てた録画は途中で軽くせず、続けられないほど熱くなったら、そこまでを保存して止める
+    private func observePressure(_ device: AVCaptureDevice) {
+        pressureObservation = device.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
+            let level = d.systemPressureState.level
+            let hot = level == .serious || level == .critical || level == .shutdown
+            let stop = level == .critical || level == .shutdown
+            guard let self else { return }
+            self.lock.lock()
+            self.light = hot
+            let hasLook = self.body != nil
+            self.lock.unlock()
+            if stop, hasLook {
+                self.queue.async {
+                    if self.recording { self.writer?.finish(note: CaptureEngine.heatStopNote) }
+                }
+            }
+            self.sessionQueue.async {
+                guard self.state.hot != hot else { return }
+                self.state.hot = hot
+                self.publish()
+            }
+        }
     }
 
     /// 1080p・30fps を出せて、同時撮影に使えるフォーマット（8bit を優先）
@@ -259,8 +300,15 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         lock.lock()
         let (swap, corner, cube, strength) = (self.swap, self.corner, self.cube, self.strength)
+        let (body, bodyStrength, liveLight) = (self.body, self.bodyStrength, self.light)
         lock.unlock()
         var out = Self.compose(big: swap ? front : image, small: swap ? image : front, corner: corner)
+        // 写り（F19）の本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
+        if let body, let k = LookKernels.shared,
+           let looked = LookRender.body(out, look: body, strength: bodyStrength, frame: LookRender.Frame(rect: out.extent),
+                                        light: recording ? recordingLight : liveLight, k: k) {
+            out = looked
+        }
         if let cube { out = LUTApply.apply(cube, strength: strength, to: out) }
         latestComposite = out
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -310,8 +358,13 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 guard !self.recording else { return }
                 self.recording = true
                 let audio = withAudio ? self.audioOut.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
+                self.lock.lock()
+                let (hasLook, hasLUT) = (self.body != nil, self.cube != nil)
+                self.recordingLight = self.light
+                self.lock.unlock()
+                let effect = !hasLook ? "LUT" : hasLUT ? "写りと LUT" : "写り"
                 // 縦向きのコマをそのまま記録する（回さない）
-                self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, started: {
+                self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, started: {
                     self.sessionQueue.async {
                         self.state.recording = true
                         self.publish()

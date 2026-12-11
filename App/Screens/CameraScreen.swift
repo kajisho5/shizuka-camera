@@ -279,9 +279,9 @@ struct CameraScreen: View {
         .accessibilityValue(formatText)
     }
 
-    /// LUT を当てているビデオは SDR で録るので「SDR」と出す（F15）
+    /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）
     private var formatText: String {
-        isVideo && model.lutActive ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        isVideo && (model.lutActive || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
     }
 
     @ViewBuilder
@@ -363,7 +363,8 @@ struct CameraScreen: View {
             }
             .overlay {
                 // LUT を当てたプレビュー（F15）。同じ大きさ・同じ切り取りで上に重ね、操作は下のプレビューが受ける
-                if model.lutActive && !model.dualRunning {
+                // 写り（F19）も同じ画面に出す（LUT を選んでいなくても、写りを選んでいれば重ねる）
+                if (model.lutActive || model.lookActive) && !model.dualRunning {
                     FramePreview(presenter: model.engine.lut.presenter)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -433,7 +434,8 @@ struct CameraScreen: View {
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
-                    if model.cam.hot && model.lookActive {
+                    // 録画中は写りを変えない（軽くしない）ので、待機中だけ出す
+                    if model.cam.hot && model.lookActive && !model.cam.recording {
                         WarnBand(text: "端末が熱くなっています。写りを一時的に軽くしています")
                     }
                     if model.cam.locked {
@@ -465,6 +467,7 @@ struct CameraScreen: View {
                     if lookOpen && showsLook {
                         LookStrip(lensSide: $settings.lookLensSide, look: model.lookSelection,
                                   lensNote: lensNote, bokeh: model.cam.portrait && model.cam.depth,
+                                  blocked: model.lookLimitNote, lensBlocked: model.lensBlockedNote,
                                   chooseBody: { model.chooseBody($0) },
                                   chooseLens: { model.chooseLens($0) },
                                   setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) })
@@ -525,7 +528,7 @@ struct CameraScreen: View {
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
     private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }
 
-    /// 「写り」のボタンを出すか（F19）：写真（ProRAW 以外）とポートレート。ロック中の拡張では出さない
+    /// 「写り」のボタンを出すか（F19）：写真（ProRAW 以外）・ポートレート・ふつうのビデオ・前後同時撮影。録画中とロック中の拡張では出さない
     private var showsLook: Bool { model.lookAllowed && !model.cam.recording && model.cam.running }
 
     /// ポートレートのあいだ、背景のボケがどうなるかを 1 行で伝える（プレビューにはボケを出さないため）
@@ -539,6 +542,7 @@ struct CameraScreen: View {
     /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）
     private var lensNote: String? {
         if model.cam.portrait { return model.cam.depth ? nil : "奥行きを取れないので、背景のボケは付きません" }
+        if isVideo { return nil }
         return model.cam.portraitAvailable ? "背景のボケはポートレートで" : nil
     }
 

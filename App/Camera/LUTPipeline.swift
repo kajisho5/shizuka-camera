@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import ImageIO
 import Metal
 import SwiftUI
 import UIKit
@@ -19,14 +20,22 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var strength: Double = 1
     /// 写り（F19）。LUT の手前で当てる
     private var look = LookSelection()
-    private var aspect = AspectRatio.r4x3
+    /// 写真の縦横比（その枠に合わせて四隅の暗さなどを掛ける）。ビデオは nil（コマの全体に掛ける）
+    private var aspect: AspectRatio?
     /// 端末が熱いあいだ、写りの重い効果を外す
     private var light = false
+    /// コマ（縦持ちの向きで届く）を、見たときの向きにする回し方。光の筋を「見た向きの横」に伸ばすのに使う
+    private var upright = CGImagePropertyOrientation.up
     /// プレビューを描く（メインスレッドで LUTPreview につなぐ）
     let presenter = FramePresenter()
     private var context: CIContext { presenter.context }
     /// 録画中（このキューの上だけで触る）
     private var writer: LUTMovieWriter?
+    /// 録画を始めたときの「軽くする」と向き。録画中は写りを変えない（1 本の中で見た目が変わらないように。docs/02 F19）
+    private var recordingLight = false
+    private var recordingUpright = CGImagePropertyOrientation.up
+    /// 録画中に最後に書いたコマ（録画中の静止画に使う。画面のまま撮る）
+    private var lastWritten: CVPixelBuffer?
 
     override init() {
         super.init()
@@ -43,12 +52,29 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         lock.unlock()
     }
 
-    /// 写りと、写真の縦横比（その枠に合わせて四隅の暗さなどを掛ける）
-    func set(look: LookSelection, aspect: AspectRatio) {
+    /// 写りと、写真の縦横比（その枠に合わせて四隅の暗さなどを掛ける。ビデオは nil）
+    func set(look: LookSelection, aspect: AspectRatio?) {
         lock.lock()
         self.look = look
         self.aspect = aspect
         lock.unlock()
+    }
+
+    /// 端末の向き（録る向きの角度。縦持ちで 90）
+    func set(captureAngle: CGFloat) {
+        lock.lock()
+        upright = Self.orientation(rotation: captureAngle - 90)
+        lock.unlock()
+    }
+
+    /// 縦持ちの向きのコマを時計回りに rotation 度回すと見たときの向きになる、というときの回し方
+    static func orientation(rotation: CGFloat) -> CGImagePropertyOrientation {
+        switch ((Int(rotation.rounded()) % 360) + 360) % 360 {
+        case 90: return .right
+        case 180: return .down
+        case 270: return .left
+        default: return .up
+        }
     }
 
     func set(light: Bool) {
@@ -57,10 +83,10 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         lock.unlock()
     }
 
-    private func current() -> (LUTCube?, Double, LookSelection, AspectRatio, Bool) {
+    private func current() -> (LUTCube?, Double, LookSelection, AspectRatio?, Bool, CGImagePropertyOrientation) {
         lock.lock()
         defer { lock.unlock() }
-        return (cube, strength, look, aspect, light)
+        return (cube, strength, look, aspect, light, upright)
     }
 
     // MARK: - フレーム
@@ -72,7 +98,9 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let (cube, strength, look, aspect, light) = current()
+        let (cube, strength, look, aspect, liveLight, liveUpright) = current()
+        let light = writer != nil ? recordingLight : liveLight
+        let upright = writer != nil ? recordingUpright : liveUpright
         var input = CIImage(cvPixelBuffer: pb)
         // 録画していないときは、画面の大きさに縮めてから当てる（48MP の写真のフォーマットでもプレビューを軽くする）
         if writer == nil {
@@ -81,12 +109,17 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         }
         // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
         if !look.isEmpty, let k = LookKernels.shared,
-           let out = LookRender.preview(input, look: look, aspect: aspect, light: light, k: k) {
+           let out = LookRender.preview(input, look: look, aspect: aspect, upright: upright, light: light, k: k) {
             input = out
         }
         let image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
         if let writer {
-            writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context)
+            // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）
+            if let written = writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context) {
+                lastWritten = written
+                presenter.present(CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace]))
+                return
+            }
         }
         presenter.present(image)
     }
@@ -98,16 +131,34 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                         started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         queue.async {
             let audio = withAudio ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
-            self.writer = LUTMovieWriter(url: url, rotation: captureAngle - 90, audioSettings: audio,
+            let (cube, _, look, _, light, _) = self.current()
+            self.recordingLight = light
+            self.recordingUpright = Self.orientation(rotation: captureAngle - 90)
+            self.lastWritten = nil
+            let effect = look.isEmpty ? "LUT" : cube == nil ? "写り" : "写りと LUT"
+            self.writer = LUTMovieWriter(url: url, rotation: captureAngle - 90, audioSettings: audio, effect: effect,
                                          started: started, finished: { result in
-                self.queue.async { self.writer = nil }
+                self.queue.async {
+                    self.writer = nil
+                    self.lastWritten = nil
+                }
                 finished(result)
             })
         }
     }
 
-    func stopRecording() {
-        queue.async { self.writer?.finish() }
+    /// 録画を止める。note は止めた理由（端末が熱くなった、など。利用者に知らせる）
+    func stopRecording(note: String? = nil) {
+        queue.async { self.writer?.finish(note: note) }
+    }
+
+    /// 録画中の静止画（F19）：いま記録しているコマ（写り・LUT を当てた画面のまま）を HEIF にする。録画中でなければ nil
+    func snapshot(_ done: @escaping (Data?) -> Void) {
+        queue.async {
+            guard self.writer != nil, let pb = self.lastWritten else { return done(nil) }
+            let image = CIImage(cvPixelBuffer: pb, options: [.colorSpace: LUTMovieWriter.colorSpace]).oriented(self.recordingUpright)
+            done(self.context.heifRepresentation(of: image, format: .RGBA8, colorSpace: LUTApply.colorSpace))
+        }
     }
 
     func progress(_ done: @escaping (Int64, Double) -> Void) {
@@ -124,6 +175,8 @@ final class LUTMovieWriter {
     private let url: URL
     private let rotation: CGFloat
     private let audioSettings: [String: Any]?
+    /// 当てているもの（コマを落としたときの知らせに使う。「LUT」「写り」など）
+    private let effect: String
     private let started: () -> Void
     private let finished: (RecordingResult) -> Void
 
@@ -138,10 +191,15 @@ final class LUTMovieWriter {
     /// 書き込みが追いつかずに落としたコマの数（終わったら知らせる）
     private var dropped = 0
 
-    init(url: URL, rotation: CGFloat, audioSettings: [String: Any]?, started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
+    /// 記録の色（SDR、BT.709）
+    static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
+
+    init(url: URL, rotation: CGFloat, audioSettings: [String: Any]?, effect: String = "LUT",
+         started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         self.url = url
         self.rotation = rotation
         self.audioSettings = audioSettings
+        self.effect = effect
         self.started = started
         self.finished = finished
     }
@@ -198,28 +256,34 @@ final class LUTMovieWriter {
         }
     }
 
-    func appendVideo(_ image: CIImage, width: Int, height: Int, at time: CMTime, context: CIContext) {
-        guard !finishing, !failed else { return }
+    /// 1 コマ書く。書けたら、書いたコマ（加工した画素）を返す
+    @discardableResult
+    func appendVideo(_ image: CIImage, width: Int, height: Int, at time: CMTime, context: CIContext) -> CVPixelBuffer? {
+        guard !finishing, !failed else { return nil }
         if writer == nil { begin(width: width, height: height, at: time) }
-        guard let w = writer, let video, let pool else { return }
-        if w.status == .failed { return fail(stoppedMessage(w.error)) }
+        guard let w = writer, let video, let pool else { return nil }
+        if w.status == .failed {
+            fail(stoppedMessage(w.error))
+            return nil
+        }
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else {
             dropped += 1
-            return
+            return nil
         }
         context.render(image, to: pb, bounds: CGRect(x: 0, y: 0, width: width, height: height),
-                       colorSpace: CGColorSpace(name: CGColorSpace.itur_709))
+                       colorSpace: Self.colorSpace)
         do {
             // 受け口が詰まっているときは false（そのコマは落とす。カメラのコマは待たせられない）
             if try video.appendImmediately(CVReadOnlyPixelBuffer(unsafeBuffer: pb), with: time) {
                 lastTime = time
-            } else {
-                dropped += 1
+                return pb
             }
+            dropped += 1
         } catch {
             fail(stoppedMessage(w.error ?? error))
         }
+        return nil
     }
 
     func appendAudio(_ sb: CMSampleBuffer) {
@@ -233,7 +297,8 @@ final class LUTMovieWriter {
         }
     }
 
-    func finish() {
+    /// 録画を閉じる。note は止めた理由（利用者が止めたのでなければ。保存したあとで知らせる）
+    func finish(note: String? = nil) {
         guard !finishing, !failed else { return }
         finishing = true
         guard let w = writer, w.status == .writing, let last = lastTime else {
@@ -242,9 +307,11 @@ final class LUTMovieWriter {
             finished(.failure("録画できませんでした（コマを書く前に止まりました）"))
             return
         }
-        close(w, at: last) { [url, finished, dropped] ok, error in
+        close(w, at: last) { [url, finished, dropped, effect] ok, error in
             if ok {
-                finished(.recorded(url, note: dropped > 0 ? "LUT を当てる処理が追いつかず、\(dropped) コマを落としました。" : nil))
+                var notes = note.map { [$0] } ?? []
+                if dropped > 0 { notes.append("\(effect) を当てる処理が追いつかず、\(dropped) コマを落としました。") }
+                finished(.recorded(url, note: notes.isEmpty ? nil : notes.joined(separator: "\n")))
             } else {
                 try? FileManager.default.removeItem(at: url)
                 finished(.failure("録画を保存できませんでした（\(error?.localizedDescription ?? "")）"))
@@ -294,6 +361,8 @@ final class FramePresenter: @unchecked Sendable {
     private let lock = NSLock()
     private weak var layer: CAMetalLayer?
     private var size: CGSize = .zero
+    /// 左右を反転して描く（前面カメラ：カメラのプレビューは鏡のように映るが、受け取るコマは反転していないため）
+    private var mirrored = false
     /// GPU に渡したまま終わっていないコマの数の上限（超えたらそのコマは描かない）
     private let inFlight = DispatchSemaphore(value: 3)
 
@@ -311,6 +380,12 @@ final class FramePresenter: @unchecked Sendable {
         layer.colorspace = LUTApply.colorSpace
         lock.lock()
         self.layer = layer
+        lock.unlock()
+    }
+
+    func set(mirrored: Bool) {
+        lock.lock()
+        self.mirrored = mirrored
         lock.unlock()
     }
 
@@ -335,6 +410,7 @@ final class FramePresenter: @unchecked Sendable {
         lock.lock()
         let layer = self.layer
         let size = self.size
+        let mirrored = self.mirrored
         lock.unlock()
         guard let layer, size.width > 0, size.height > 0, let commandQueue else { return }
         guard inFlight.wait(timeout: .now()) == .success else { return }
@@ -348,7 +424,11 @@ final class FramePresenter: @unchecked Sendable {
         let scale = max(size.width / ext.width, size.height / ext.height)
         let tx = (size.width - ext.width * scale) / 2 - ext.minX * scale
         let ty = (size.height - ext.height * scale) / 2 - ext.minY * scale
-        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+        var placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+        if mirrored {
+            // x → 幅 − x
+            placed = placed.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: size.width, ty: 0))
+        }
         let dest = CIRenderDestination(width: Int(size.width), height: Int(size.height), pixelFormat: layer.pixelFormat,
                                        commandBuffer: cb, mtlTextureProvider: { drawable.texture })
         do {

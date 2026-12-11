@@ -179,6 +179,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// タップで合わせたピントの点（中央の自動に戻ったら nil）。ボケのピントの位置に使う
     private var focusPoint: CGPoint?
     private var pressureObservation: NSKeyValueObservation?
+    private var rotationObservation: NSKeyValueObservation?
+
+    /// 熱で録画を止めたときの知らせ（F19。写りを当てた録画）
+    static let heatStopNote = "端末が熱くなったため、録画を止めて、そこまでを保存しました。"
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
@@ -475,6 +479,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         session.commitConfiguration()
 
         guard let device else { return }
+        // カメラのプレビューは前面で鏡のように映る。受け取るコマが反転していなければ、重ねる画面のほうを反転して合わせる
+        let dataMirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
+        lut.presenter.set(mirrored: (device.position == .front) != dataMirrored)
         let isMain48 = c.mode == .photo && photoRes == .mp48
         in48 = isMain48
         zoomLocked = c.mode == .video && c.video.kind == .spatial
@@ -765,7 +772,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func makeRotationCoordinator() {
         guard let device else { return }
         let layer = previewLayer
-        rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotation = r
+        // 写り（F19）の光の筋を「見た向きの横」に伸ばすため、端末の向きをコマの加工に伝える
+        rotationObservation = r.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] r, _ in
+            self?.lut.set(captureAngle: r.videoRotationAngleForHorizonLevelCapture)
+        }
     }
 
     // MARK: - 前面／背面
@@ -989,8 +1001,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         pressureObservation = device?.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
             let level = d.systemPressureState.level
             let hot = level == .serious || level == .critical || level == .shutdown
+            let stop = level == .critical || level == .shutdown
             guard let self else { return }
             self.queue.async {
+                // 写りを当てた録画は、途中で写りを軽くしない。続けられないほど熱くなったら、そこまでを保存して止める（docs/02 F19）
+                if stop, self.lutRecording, self.config?.look == true {
+                    self.lut.stopRecording(note: Self.heatStopNote)
+                }
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
                 self.lut.set(light: hot)
@@ -1114,6 +1131,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// LUT を当てて録る（F15）。キューの上で呼ぶ
     private func startLUTRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+        // 写りを当てた録画は、続けられないほど熱いときには始めない（始めてすぐ止めることになるため）
+        if config?.look == true, let level = device?.systemPressureState.level, level == .critical || level == .shutdown {
+            Task { @MainActor in finished(.failure("端末が熱くなっているため、写りを当てた録画を始められません。少し待ってからお試しください。")) }
+            return
+        }
         let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         let withAudio = audioInput != nil && session.outputs.contains(lut.audioOutput)
@@ -1146,9 +1168,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lut.set(cube: cube, strength: strength)
     }
 
-    /// 写りと強さを変える（F19）。プレビューに次のコマから効く。写真には撮ったあとで当てる（LookPhoto）
-    func setLook(_ look: LookSelection, aspect: AspectRatio) {
+    /// 写りと強さを変える（F19）。プレビューとビデオの記録に次のコマから効く。写真には撮ったあとで当てる（LookPhoto）。
+    /// aspect は写真の縦横比（ビデオは nil）
+    func setLook(_ look: LookSelection, aspect: AspectRatio?) {
         lut.set(look: look, aspect: aspect)
+    }
+
+    /// 録画中の静止画（F19）：写りを当てて記録しているコマを、画面のまま HEIF にする。メインスレッドで受け取る
+    func snapshotRecording(_ done: @escaping @MainActor (Data?) -> Void) {
+        lut.snapshot { data in Task { @MainActor in done(data) } }
     }
 
     /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。

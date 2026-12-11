@@ -108,18 +108,46 @@ final class CameraModel {
     /// ポートレートを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
     var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked }
 
-    /// 「写り」のボタンを出すか：写真（ProRAW 以外）とポートレート。ビデオは今回は出さない（段階 3）。
-    /// 書類・ロック中の拡張・計算のもと（カーネル）を読めない機種でも出さない
+    /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・前後同時撮影。
+    /// スロー・空間ビデオ・書類・ロック中の拡張・計算のもと（カーネル）を読めない機種では出さない（docs/02 F19 の表）
     var lookAllowed: Bool {
-        guard !host.locked, settings.mode == .photo, LookKernels.shared != nil else { return false }
-        return portraitOn || !settings.raw
+        guard !host.locked, LookKernels.shared != nil else { return false }
+        switch settings.mode {
+        case .photo:
+            return portraitOn || !settings.raw
+        case .video:
+            guard settings.videoKind == .normal else { return false }
+            if wantsDual { return true }
+            return !settings.video.log && settings.video.fps <= Self.lookMaxFps(.hd)
+        case .document:
+            return false
+        }
     }
 
-    /// いま当てる写り（使えない撮り方では空）
+    /// ビデオで写りを当てられるフレームレートの上限（仮：4K は 30、1080p は 60。実機で測って決め直す。docs/02 F19）
+    static func lookMaxFps(_ r: VideoResolution) -> Int { r == .uhd ? 30 : 60 }
+
+    /// ビデオで、選んでいる解像度・フレームレートでは写りが間に合わないときの説明（帯に出す）。使えるときは nil。
+    /// 録画の途中で写りを外すのではなく、録る前に使えないと伝える
+    var lookLimitNote: String? {
+        guard settings.mode == .video, settings.videoKind == .normal, !wantsDual else { return nil }
+        let v = settings.video
+        let limit = Self.lookMaxFps(v.resolution)
+        guard v.fps > limit else { return nil }
+        return "\(v.resolution.rawValue) \(v.fps) では使えません（\(v.resolution.rawValue) \(limit) まで）"
+    }
+
+    /// 前後同時撮影のあいだ、レンズの写りを使えない理由（帯に出す）。使えるときは nil
+    var lensBlockedNote: String? {
+        settings.mode == .video && wantsDual ? "同時撮影のあいだ、レンズの写りは使えません。" : nil
+    }
+
+    /// いま当てる写り（使えない撮り方では空。選んでいた写りと強さは設定に覚えたまま）
     var lookSelection: LookSelection {
-        guard lookAllowed else { return LookSelection() }
+        guard lookAllowed, lookLimitNote == nil else { return LookSelection() }
+        let lens = lensBlockedNote == nil ? settings.lookLens : nil
         return LookSelection(body: settings.lookBody, bodyStrength: settings.lookBody.map(settings.lookStrength) ?? 1,
-                             lens: settings.lookLens, lensStrength: settings.lookLens.map(settings.lookStrength) ?? 1)
+                             lens: lens, lensStrength: lens.map(settings.lookStrength) ?? 1)
     }
 
     var lookActive: Bool { !lookSelection.isEmpty }
@@ -128,10 +156,15 @@ final class CameraModel {
     var bokehReady: Bool { cam.portrait && cam.depth && lookSelection.lens != nil }
 
     private func pushLook() {
-        engine.setLook(lookSelection, aspect: settings.aspect)
+        let look = lookSelection
+        // ビデオはコマの全体に掛ける（写真の縦横比の枠は使わない）
+        engine.setLook(look, aspect: settings.mode == .photo ? settings.aspect : nil)
+        dual.setLook(body: look.body, strength: look.bodyStrength)
     }
 
+    /// 本体を選ぶ。録画中は変えない（1 本の中で見た目が変わらないように）
     func chooseBody(_ b: BodyLook?) {
+        guard !cam.recording else { return }
         let wasActive = lookActive
         settings.lookBody = b
         pushLook()
@@ -140,6 +173,7 @@ final class CameraModel {
 
     /// レンズを選ぶ。「mm」の付くレンズは、選んだときに 1 回だけ倍率を動かす（そのあとは自由に変えられる）
     func chooseLens(_ l: LensLook?) {
+        guard !cam.recording, lensBlockedNote == nil else { return }
         let wasActive = lookActive
         let changed = settings.lookLens != l
         settings.lookLens = l
@@ -157,6 +191,7 @@ final class CameraModel {
 
     /// 帯で見ている側（本体／レンズ）の強さを変える。「なし」のときは何もしない
     func setLookStrength(_ v: Double, lens: Bool) {
+        guard !cam.recording else { return }
         let value = min(max(v, 0), 1)
         if lens {
             guard let l = settings.lookLens else { return }
@@ -248,6 +283,7 @@ final class CameraModel {
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             pushLUT()
+            pushLook()
             let mic = currentMic
             // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             engine.stop { [weak self] in
@@ -263,6 +299,7 @@ final class CameraModel {
             dualRunning = false
             dual.stop { [weak self] in
                 guard let self, !self.dualRunning else { return }
+                self.pushLook()
                 self.engine.start(config: self.config, zoom: self.settings.zoom, torch: self.settings.torch)
             }
         }
@@ -297,7 +334,8 @@ final class CameraModel {
             var v = settings.video
             v.kind = .normal
             // LUT を当てる記録は SDR の HEVC だけ（F15）。設定の形式は変えずに覚えておき、LUT をやめたら戻る
-            if lutActive {
+            // 写り（F19）も同じ（HDR を選んでいても SDR で録る）
+            if lutActive || lookActive {
                 v.hdr = false
                 v.log = false
                 if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
@@ -920,6 +958,23 @@ final class CameraModel {
             inFlight += 1
             signalCaptured()
             dual.snapshot { [weak self] data in
+                guard let self else { return }
+                guard let data else {
+                    self.inFlight -= 1
+                    self.show(notice: "静止画を撮れませんでした")
+                    return
+                }
+                var photo = CapturedPhoto(data: data, isProxy: false)
+                photo.finished = true
+                Task { await self.finish(photo) }
+            }
+            return
+        }
+        if lookActive {
+            // 写りを当てて録っているあいだは、記録しているコマを画面のまま撮る（docs/02 F19。写真の出力は使わない）
+            inFlight += 1
+            signalCaptured()
+            engine.snapshotRecording { [weak self] data in
                 guard let self else { return }
                 guard let data else {
                     self.inFlight -= 1

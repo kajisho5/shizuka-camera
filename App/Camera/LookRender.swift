@@ -184,15 +184,19 @@ enum LookRender {
 
     // MARK: プレビュー
 
-    /// プレビューの 1 コマに当てる（背景のボケは当てない。docs/03「F19 写り（写真）」）。aspect は写真の縦横比（その枠に合わせて掛ける）
-    static func preview(_ input: CIImage, look: LookSelection, aspect: AspectRatio, light: Bool, k: LookKernels) -> CIImage? {
-        let e = input.extent
+    /// プレビュー・ビデオの 1 コマに当てる（背景のボケは当てない）。
+    /// aspect は写真の縦横比（その枠に合わせて掛ける。ビデオは nil でコマの全体）。
+    /// upright はコマを見たときの向きにする回し方（光の筋が、見た向きの横に伸びるように。写真と同じ）
+    static func preview(_ input: CIImage, look: LookSelection, aspect: AspectRatio?, upright: CGImagePropertyOrientation = .up,
+                        light: Bool, k: LookKernels) -> CIImage? {
+        let origin = input.extent.origin
+        var image = LookPhoto.atOrigin(input.oriented(upright))
+        let e = image.extent
         var rect = e
-        if let c = PhotoCrop.cropRect(width: Int(e.width), height: Int(e.height), aspect: aspect) {
+        if let aspect, let c = PhotoCrop.cropRect(width: Int(e.width), height: Int(e.height), aspect: aspect) {
             rect = c.offsetBy(dx: e.minX, dy: e.minY)
         }
         let frame = Frame(rect: rect)
-        var image = input
         if let lens = look.lens {
             let spec = lens.spec
             guard let d = distort(image, amount: spec.distortion * look.lensStrength, frame: frame, k: k),
@@ -203,7 +207,9 @@ enum LookRender {
             guard let o = body(image, look: b, strength: look.bodyStrength, frame: frame, light: light, k: k) else { return nil }
             image = o
         }
-        return image
+        // 向きと位置を元に戻す
+        let back = LookPhoto.atOrigin(image.oriented(LookPhoto.inverse(upright)))
+        return origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
     }
 }
 

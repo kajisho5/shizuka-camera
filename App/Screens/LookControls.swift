@@ -43,6 +43,10 @@ struct LookStrip: View {
     let lensNote: String?
     /// 背景のボケが付く撮り方か（ポートレートで奥行きを取れる）。説明の文を選ぶのに使う
     let bokeh: Bool
+    /// いまの撮り方では本体もレンズも使えない理由（ビデオの解像度・フレームレートが上限を超えている）。使えるときは nil
+    var blocked: String?
+    /// レンズだけ使えない理由（前後同時撮影）。使えるときは nil
+    var lensBlocked: String?
     let chooseBody: (BodyLook?) -> Void
     let chooseLens: (LensLook?) -> Void
     let setStrength: (Double) -> Void
@@ -57,7 +61,11 @@ struct LookStrip: View {
         return lensNote.map { l.detailWithoutDepth + "。" + $0 } ?? l.detailWithoutDepth
     }
 
+    /// いま見ている側（本体／レンズ）を使えない理由
+    private var sideBlocked: String? { blocked ?? (lensSide ? lensBlocked : nil) }
+
     private var line: String {
+        if let sideBlocked { return sideBlocked }
         if lensSide {
             return look.lens.map(detail) ?? "レンズの写りを当てません"
         }
@@ -77,12 +85,12 @@ struct LookStrip: View {
                     if lensSide {
                         sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil, action: { chooseLens(nil) }) { NoneFigure() }
                         ForEach(LensLook.allCases) { l in
-                            sample(name: l.name, detail: detail(l), on: look.lens == l, action: { chooseLens(l) }) { LensFigure(lens: l) }
+                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, action: { chooseLens(l) }) { LensFigure(lens: l) }
                         }
                     } else {
                         sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil, action: { chooseBody(nil) }) { NoneFigure() }
                         ForEach(BodyLook.allCases) { b in
-                            sample(name: b.name, detail: b.detail, on: look.body == b, action: { chooseBody(b) }) { BodyFigure(look: b) }
+                            sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked, action: { chooseBody(b) }) { BodyFigure(look: b) }
                         }
                     }
                 }
@@ -113,7 +121,7 @@ struct LookStrip: View {
                         .frame(height: 30)
                         .accessibilityElement()
                         .accessibilityLabel(lensSide ? "レンズの強さ" : "本体の強さ")
-                        .accessibilityValue("なしを選んでいるので、使用できません")
+                        .accessibilityValue(sideBlocked.map { "使用できません。" + $0 } ?? "なしを選んでいるので、使用できません")
                 }
                 Text(strength.map { "\(Int(($0 * 100).rounded()))%" } ?? "―")
                     .font(.footnote.monospacedDigit())
@@ -129,7 +137,8 @@ struct LookStrip: View {
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 
-    private func sample<Figure: View>(name: String, detail: String, on: Bool, action: @escaping () -> Void,
+    /// off は、この見本を使えない理由（薄くして、押せなくする）
+    private func sample<Figure: View>(name: String, detail: String, on: Bool, off: String? = nil, action: @escaping () -> Void,
                                       @ViewBuilder figure: () -> Figure) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
@@ -146,9 +155,12 @@ struct LookStrip: View {
             }
             .frame(width: 76)
             .contentShape(Rectangle())
+            .opacity(off == nil ? 1 : 0.35)
         }
         .buttonStyle(.plain)
+        .disabled(off != nil)
         .accessibilityLabel(name + "。" + detail)
+        .accessibilityValue(off.map { "使用できません。" + $0 } ?? "")
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text(name + "\n" + detail)
@@ -252,7 +264,7 @@ struct LookListScreen: View {
             } header: {
                 Text("レンズ（ボケ・四隅の暗さ・ゆがみ・にじみ）")
             } footer: {
-                Text("特徴をまねた疑似の効果です。実際のカメラやレンズと同じ写りにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・書類では使えません。背景のボケは「ポートレート」で撮った写真に付きます。")
+                Text("特徴をまねた疑似の効果です。実際のカメラやレンズと同じ写りにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・ProRes Log・書類では使えません。ビデオは SDR で録り、4K は 30fps まで、1080p は 60fps までです。前後同時撮影では本体だけ使えます。背景のボケは「ポートレート」で撮った写真に付きます。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }
