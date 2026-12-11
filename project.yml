@@ -57,6 +57,9 @@ targets:
         PRODUCT_NAME: ShizukaCamera
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 写り（F19）の Core Image カーネル（App/Camera/LookKernels.metal）を Metal で組み込む（Apple の説明どおりの 2 つの指定）
+        MTL_COMPILER_FLAGS: "-fcikernel"
+        MTLLINKER_FLAGS: "-cikernel"
 
   # ロック中に開くカメラ（F10）。画面はアプリのカメラ画面と同じコードを使う。
   # アプリだけで使うもの（App 直下の ShizukaCameraApp・AppHost・LockedImport）は入れない。
@@ -94,6 +97,9 @@ targets:
         PRODUCT_NAME: ShizukaCameraCapture
         TARGETED_DEVICE_FAMILY: "1"
         APPLICATION_EXTENSION_API_ONLY: YES
+        # アプリと同じコード（App/Camera）を使うので、カーネルの指定もそろえる
+        MTL_COMPILER_FLAGS: "-fcikernel"
+        MTLLINKER_FLAGS: "-cikernel"
 
   # コントロールセンター・ロック画面・カメラコントロールのボタン（F10）
   ShizukaCameraControls:
