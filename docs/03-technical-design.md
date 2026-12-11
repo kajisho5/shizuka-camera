@@ -1010,3 +1010,78 @@ MovieFileOutput（ProRes Log）と VideoDataOutput を同時につなげるか�
 - P22 カメラコントロール（対応機種）：割り当てた値がなぞって変わるか、画面の帯と値が合うか、押して撮るのは今までどおりか。
 
 まだ確かめていないこと：実機では何も動かしていない（ビルドが通ることだけ確かめた）。縁取りのしきい値（0.3）と強さ、波形の濃さ、WB のプリセットの値は仮。
+
+## F33〜F36 プロの追加（2026-12-11。実装した。実機での確認待ち）
+
+設計は docs/02 F33〜F36・docs/06 §3.5、画面は design-spec §10。実機では何も動かしていない（ビルドが通ることだけ確かめた）。
+
+**実機で無音を確かめるまで提出に入れない**：タイムラプス（VideoDataOutput＋AVAssetWriter）、ちらつき防止のシャッター、ProRes の種類・H.264・ビットレートを決めた録画、
+手ぶれ補正の強さ、音の形式（リニア PCM・モノ・44.1kHz）、絞りを変えた写真・ビデオ、ピント送り、全面 4:3 の録画。写真の撮影はどれも今までの道（`ShutterSound.suppress()`）を通る。
+
+### 作り
+
+- F33（App/Camera/ProVideo.swift・TimelapseRecorder.swift、CaptureEngine、FormatSheet+Pro.swift、ProExtraViews.swift）
+  - フレームレートは呼び名（24 など）と `ntsc`（1000/1001 倍）で持ち、`activeVideoMin/MaxFrameDuration` に 1001/24000 秒などを当てる。おまかせでは近い呼び名に戻す（設定は覚えたまま）。
+  - 形式：MovieFileOutput の `availableVideoCodecTypes` にあるものだけ出す。ProRes は 4K 30・1080p 60 まで（Phase 0 の T7g1）。HDR は HEVC だけ。Log は選んだ ProRes の種類（無ければ 422 HQ・422）。
+  - ビットレート：`supportedOutputSettingsKeys(for:)` に `AVVideoCompressionPropertiesKey` があるときだけ、形式のキーと一緒に `AVVideoAverageBitRateKey` を渡す。値は 1 画素 1 コマのビット数（最大 0.8・高 0.4・中 0.2・低 0.1）【推測】。
+  - 手ぶれ補正：オフ `.off`、標準 `.standard`、シネマティック `.cinematic`、最強 `.cinematicExtendedEnhanced`（無ければ `.cinematicExtended`）。`Format.isVideoStabilizationModeSupported` で出すものを決める。LUT の録画にも同じ方式。
+  - ちらつき防止：シャッター速度が自動のあいだ、1 コマに収まる明滅の周期（1/100・1/120 秒）の倍数のいちばん長い値にし、ISO は `autoISO`。`supportsExposureModeCustom` で確かめ、だめなら自動のまま理由を 1 回出す。
+  - 明るさの補正：プロの写真・ビデオで ±3（機種の範囲で絞る）。
+  - タイムラプス：MovieFileOutput の代わりに VideoDataOutput をつなぎ、間隔ごとに 1 コマを AVAssetWriter（HEVC・30fps）に書く。音は録らない。最初のコマが 3 秒届かなければ閉じて知らせる。長さを決めたらそのコマ数で止める。
+  - 撮る向きの固定：いまの `videoRotationAngleForHorizonLevelCapture` を覚え、録画・写真・LUT の向きに使う。表示の帯の「向きを固定」と割り当てるボタン。
+  - 画面を暗くする：録画中の右下の月のボタン。黒 88% で覆い、経過時間と文だけを出す。最初に触れたら戻すだけ。
+- F34（Assist.swift、GuideOverlay、ProExtraViews.swift、SettingsScreen+ProExtra.swift）
+  - 偽色：`CIFilter.colorMap()`（輝度で対応表を引く。Apple の説明）に 256×1 の対応表を渡す。段は 0〜6 紫・7〜25 青・97〜117 緑・143〜168 桃・230〜249 黄・250〜255 赤（8 ビットの値）【推測】。
+  - RGB の分布：128 幅の RGBA8 を色ごとに 64 区切りで数える。254 以上が 0.5% を超えた色に印。
+  - 構図の線の色と濃さ、セーフエリア（枠の 1 つ `GuideFrame.safe`。表示の帯の − ＋で 5% ずつ）。
+  - ピント送り：キューの上で 1/30 秒ごとに `setFocusModeLocked(lensPosition:)` を両端がゆっくりの曲線で動かし、終わったら手動のピントにする。手で変えたら止める。
+- F35（ProAudio.swift・ProAudioScreens.swift・VideoFiles.swift）
+  - 音：MovieFileOutput の音のつながりに、受け付けるキー（形式・チャンネル・サンプルレート、PCM は 24bit）だけを渡す。プロをやめたら変える前の設定に戻す。LUT・写りの録画は AAC のまま。
+  - メーター：VU は `averagePowerLevel`、PPM は `peakHoldLevel` を区切りの棒で。基準に白い目印。
+  - 入力の大きさ：外部マイクのとき、`AVAudioSession.isInputGainSettable` なら `setInputGain`（0〜1。dB では示せないので % で出す）。
+  - タイムコード：画面に「TC 時:分:秒:コマ」（通しは録った長さを足していく。時刻は 0 時から）。録画のファイルの説明（`quickTimeMetadataDescription`）に始まりの TC とスレートを、題（`quickTimeMetadataTitle`）にファイル名の元を入れる（MovieFileOutput の `metadata`）。
+  - スレート：録り終えたらテイクを 1 つ進める。良いテイクは `PHAssetChangeRequest.isFavorite`（読み書きの許可が要る）。
+  - ファイル名：写真アプリには `PHAssetResourceCreationOptions.originalFilename`。保存先「ファイルアプリ」は書類のフォルダ（Info.plist に `UIFileSharingEnabled`・`LSSupportsOpeningDocumentsInPlace`）。
+  - プロキシ：`AVAssetExportSession`（`AVAssetExportPresetHEVC1920x1080`、`export(to:as:)`）で書類のフォルダの Proxy に作ってから本体を保存する。
+- F36（ProSpecial.swift・PresetScreens.swift）
+  - レンズの伸ばし：プレビューだけ、景色の縦を 1/倍率に縮めて全体を見せる（記録はそのまま）。
+  - 全面 4:3：幅 ×3 ＝ 高さ ×4、高さ 1440 以上・幅 4032 までのいちばん大きいフォーマット。SDR だけ。プレビューを 4:3 にし、9:16 と 16:9 の点線。LUT・写りのあいだは 4K。
+  - 絞り（iOS 27）：`Format.min/maxLensAperture` に幅があるときだけ数値の帯に「絞り」。目盛りは `recommendedLensApertureStops`（無ければ 1/3 段）。
+    `setExposureModeCustom(lensAperture:duration:iso:)`、手動でないときは `autoLensAperture`。前もって `supportsExposureModeCustom` で確かめる。
+  - プリセット：記録形式・形式・ビットレート・手ぶれ補正・ちらつき防止・音・伸ばし・手動の値を JSON で覚える。記録形式のシートの右上から。
+  - 割り当てるボタン：プレビューの右端に 3 つ（偽色・白とび・ピントの縁取り・明るさの分布・向き固定・構図の線・なし）。操作の帯を開いているあいだは隠す。
+
+### 見本と違えた点・作っていないもの
+
+- タイムラプスの間隔は、記録形式の横のカプセルから選ぶメニューにした（見本の目盛りの帯ではない）。次の 1 コマまでの輪は出していない。
+- ピント送りの目盛りの上の三角は描いていない。
+- 音声の帯（情報の行の音声を押して開く）は作らず、音の設定は記録形式のシートの「音」（S-03-audio）にまとめた。入力の大きさは −12〜＋12 dB ではなく 0〜100%（API が dB でないため）。
+- イヤホンで聞く：iOS のカメラの音の聞き返しの出力（AVCaptureAudioPreviewOutput）は macOS だけなので作っていない。
+- デュアルモノ・4ch：チャンネルの並びの指定を資料で確かめきれず、作っていない（モノ・ステレオだけ）。
+- タイムコードのトラック：iOS 26 の AVCaptureTimecodeGenerator は AVAssetWriter 向けで、MovieFileOutput に TC のトラックを足す道が資料に無い。説明の文に入れるだけにした。
+- 外のモニター（HDMI）：iOS 27 の `UISceneAccessory.externalNonInteractive` で外の画面のシーンは作れるが、カメラの画を出すには 3 本目の VideoDataOutput と Metal の描画が要り、同じセッションにプレビューの層を 2 つつなぐことは資料に無い。重さ・発熱・無音を確かめられないので後回しにした。
+- Apple Watch：watchOS のターゲット・署名・CI の SDK を足す必要があり重いので後回しにした（作るときは WatchConnectivity だけ）。
+- 数値の帯で絞りの値が 6 つになるときの (2) の詰め方は作っていない。
+
+### Apple の資料で確かめたこと（JSON を読んだ）
+
+AVCaptureMovieFileOutput の setOutputSettings・supportedOutputSettingsKeys・outputSettings(for:)・metadata、AVVideoCodecType の ProRes 4 種と H.264、
+AVCaptureVideoStabilizationMode と isVideoStabilizationModeSupported、supportsExposureModeCustom(lensAperture:duration:iso:)・currentLensAperture・autoLensAperture、
+setExposureModeCustom(lensAperture:duration:iso:)、Format の min/max/defaultLensAperture・recommendedLensApertureStops、CIColorMap・colorMap()・CIImage(bitmapData:)、
+AVAudioSession の inputGain・isInputGainSettable・setInputGain、AVCaptureAudioPreviewOutput（macOS だけ）、PHAssetResourceCreationOptions.originalFilename、PHAssetChangeRequest.isFavorite、
+AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、quickTimeMetadataTitle・quickTimeMetadataDescription、UISceneAccessory（externalNonInteractive・cameraCapture は iOS 27.1）。
+
+確かめられなかったこと：内蔵マイクでステレオを指定したときに本当に 2ch になるか。リニア PCM の録画が写真アプリで再生できるか。全面 4:3 のフォーマットがどの機種にあるか。
+`recommendedLensApertureStops` が空の機種があるか。ビットレートの目安の値。偽色の段の境目。
+
+### iPhone で確かめること（F33〜F36）
+
+- P23 無音（いちばん先）：タイムラプス（2 秒ごと・長さあり）、ちらつき防止 50Hz・60Hz の録画、ProRes 422・LT・Proxy・H.264 の録画、手ぶれ補正の 4 つ、リニア PCM・モノ・44.1kHz、絞りを変えた写真と録画、ピント送り中の録画、全面 4:3 の録画。マナーモードのオン・オフ。鳴ったものは提出に入れない。
+- P24 フレームレート：23.98・25・29.97・48・50・59.94・100 が機種の録れるものだけ出るか。写真アプリ・Mac の情報で値が合うか。おまかせに戻すと 24・30 などに戻るか。
+- P25 形式とビットレート：H.264・ProRes の種類で録れて再生できるか。ビットレートの高・低でファイルの大きさが変わるか、「残り 約 N 分」が近いか。
+- P26 手ぶれ補正とちらつき防止：強さで画角と揺れが変わるか。蛍光灯・LED の下で縞が消えるか。合わせられないフレームレートで 1 行出るか。
+- P27 タイムラプス：間隔と長さ、「N コマ・ビデオ m:ss・あと …」、止めたときの保存、30fps のビデオ。画面を暗くするボタンと戻し方。向きの固定（横で固定して縦に持っても横のまま）。
+- P28 確認の道具：偽色と凡例、RGB の分布と白とびの印、線の色と濃さ、セーフエリアの − ＋、ピント送り（覚える・長押しで覚え直す・時間）。どれも記録に写らないか。
+- P29 音：AAC・PCM・モノ・ステレオ・44.1・48 がファイルの情報で合うか。VU・PPM と基準の目印。外部マイクで入力の大きさが変わるか。
+- P30 記録の情報：TC の表示（通し・時刻、録画中の赤）、ファイルの説明に TC とスレートが入るか、テイクが進むか、良いテイクがお気に入りになるか、ファイル名、保存先「ファイルアプリ」、プロキシ。
+- P31 特殊なもの：伸ばしの表示、全面 4:3（記録の寸法・プレビューの点線）、絞り（対応機種）、プリセットの保存・選ぶ・並べ替え・削除、割り当てるボタン。
