@@ -78,9 +78,12 @@ def pick(text):
             keep.append(ln)
     m = None
     for i, ln in enumerate(lines):
-        if re.match(r"^Thread \d+ (name: .*)?Crashed", ln) or re.match(r"^Last Exception Backtrace", ln):
+        if re.match(r"^Thread \d+( name: .*)? ?Crashed", ln) or re.match(r"^Last Exception Backtrace", ln):
             keep.append(ln)
-            keep += lines[i + 1:i + 40]
+            for nxt in lines[i + 1:i + 40]:
+                if not nxt.strip() or nxt.startswith("Thread "):
+                    break
+                keep.append(nxt)
     return "\n".join(keep) or "(落ちた場所の行を見つけられなかった)"
 
 
