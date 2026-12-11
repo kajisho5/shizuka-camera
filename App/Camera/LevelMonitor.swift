@@ -2,7 +2,7 @@ import CoreMotion
 import Observation
 import UIKit
 
-/// 水準器（docs/03 §8）。重力の向きから左右の傾きを出す。±0.5 度以内を水平とする。
+/// 水準器（docs/03 §8）。重力の向きから左右の傾きを出す。±0.5 度以内に入ったら水平とし、1.0 度を超えるまで水平のままとする。
 ///
 /// 水平の判定には「入るとき 0.5 度・出るとき 1.0 度」の幅を持たせ、値をならす。
 /// ほかのアプリから戻った直後は、最初の値が落ち着くまで水平と判定しない。
@@ -24,27 +24,29 @@ final class LevelMonitor {
     /// ならし具合（新しい値をどれだけ混ぜるか）
     private static let smoothing = 0.25
 
-    private let manager = CMMotionManager()
-    private var wanted = false
-    private var startedAt = Date.distantPast
-    private var base: Double?
-    private var observers: [NSObjectProtocol] = []
-
-    init() {
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
-                                            object: nil, queue: .main) { [weak self] _ in self?.pause() })
-        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification,
-                                            object: nil, queue: .main) { [weak self] _ in self?.resume() })
-    }
+    // 画面（@State の初期値）が描き直しのたびにこの型を作って捨てることがあるので、
+    // 作るだけでは何もせず、start() で初めて CMMotionManager と通知を用意する
+    @ObservationIgnored private var manager: CMMotionManager?
+    @ObservationIgnored private var wanted = false
+    /// 動き始めたときのモーションの時刻（秒）。最初の値が来たときに入れる
+    @ObservationIgnored private var startedAt: TimeInterval?
+    @ObservationIgnored private var base: Double?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        manager.stopDeviceMotionUpdates()
+        manager?.stopDeviceMotionUpdates()
     }
 
     func start() {
         wanted = true
+        if observers.isEmpty {
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                object: nil, queue: .main) { [weak self] _ in self?.pause() })
+            observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                object: nil, queue: .main) { [weak self] _ in self?.resume() })
+        }
         resume()
     }
 
@@ -54,37 +56,51 @@ final class LevelMonitor {
     }
 
     private func pause() {
-        manager.stopDeviceMotionUpdates()
+        manager?.stopDeviceMotionUpdates()
         base = nil
-        isLevel = false
+        set(\.isLevel, false)
     }
 
     private func resume() {
-        guard wanted, manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        startedAt = Date()
+        guard wanted else { return }
+        let manager = self.manager ?? CMMotionManager()
+        self.manager = manager
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
+        startedAt = nil
         base = nil
-        isLevel = false
+        set(\.isLevel, false)
         manager.deviceMotionUpdateInterval = 1.0 / 30.0
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let g = motion?.gravity else { return }
-            self.update(gravity: g)
+            guard let self, let motion else { return }
+            self.update(gravity: motion.gravity, at: motion.timestamp)
         }
     }
 
-    private func update(gravity g: CMAcceleration) {
-        flat = flat ? abs(g.z) > Self.leaveFlat : abs(g.z) > Self.enterFlat
+    /// 値が変わったときだけ書く（変わらないのに画面へ知らせないため）
+    private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<LevelMonitor, T>, _ value: T) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+
+    private func update(gravity g: CMAcceleration, at time: TimeInterval) {
+        set(\.flat, flat ? abs(g.z) > Self.leaveFlat : abs(g.z) > Self.enterFlat)
         // 縦持ちのとき 0 度。横持ちでも一番近い 90 度の向きを基準にする
         let raw = atan2(g.x, -g.y) * 180 / .pi
-        let nearest = (raw / 90).rounded() * 90
+        var nearest = (raw / 90).rounded() * 90
+        // 逆さの縦持ちでは -180 と 180 が行き来するので、180 にそろえる
+        if nearest == -180 { nearest = 180 }
+        var offset = raw - nearest
+        if offset < -180 { offset += 360 }
         if base != nearest {
             // 向きが変わった直後（と動き始め）は、ならさずにそのまま使う
             base = nearest
-            angle = raw - nearest
+            angle = offset
         } else {
-            angle += ((raw - nearest) - angle) * Self.smoothing
+            angle += (offset - angle) * Self.smoothing
         }
-        let settled = Date().timeIntervalSince(startedAt) >= Self.settle
+        let start = startedAt ?? time
+        startedAt = start
+        let settled = time - start >= Self.settle
         let limit = isLevel ? Self.leaveLevel : Self.enterLevel
-        isLevel = settled && !flat && abs(angle) <= limit
+        set(\.isLevel, settled && !flat && abs(angle) <= limit)
     }
 }
