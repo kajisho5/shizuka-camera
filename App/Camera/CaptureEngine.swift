@@ -113,6 +113,9 @@ struct CameraState: Equatable {
     var videoOptions: [VideoSpec] = []
     /// いま使っている記録形式
     var video: VideoSpec?
+    /// いまのビデオのフォーマットの寸法（全面 4:3 は機種で違うため）
+    var videoWidth: Int32 = 0
+    var videoHeight: Int32 = 0
     var recording = false
     /// 録画に音が入るか（マイクの許可があり、マイクをつないだか）
     var audio = false
@@ -179,8 +182,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let lut = LUTPipeline()
     /// LUT の経路で録画中（キューの上で触る）
     private var lutRecording = false
-    /// どちらかの経路で録画中
-    private var isRecording: Bool { movieOutput.isRecording || lutRecording }
+    /// タイムラプス（F33）
+    let timelapse = TimelapseRecorder()
+    /// タイムラプスを撮っている（キューの上で触る）
+    private var timelapseRecording = false
+    /// どれかの経路で録画中
+    private var isRecording: Bool { movieOutput.isRecording || lutRecording || timelapseRecording }
+    /// 撮る向きの固定（F33）。固定しているあいだの記録の角度。nil は持ち方に合わせる
+    private var lockedAngle: CGFloat?
+    /// ちらつき防止でシャッター速度を合わせている（自動に戻すときに使う）
+    private var flickerApplied = false
+    /// ちらつき防止の選択（プロのふつうのビデオのときだけ off 以外。キューの上で持つ）
+    private var flicker: FlickerChoice = .off
+    /// 「このフレームレートでは合わせられません」を伝えた組み合わせ（同じ構成で何度も出さない）
+    private var flickerNoteKey: String?
+    /// 明るさをカメラの自動に任せていない（手動の明るさか、ちらつき防止で合わせている）
+    private var exposureHeld: Bool { manual.exposureManual || flickerApplied }
     /// 書類の四隅の検出に使うプレビューのフレーム（F7）
     private let dataOutput = AVCaptureVideoDataOutput()
     private let detector = DocumentDetector()
@@ -329,6 +346,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 録画中なら止める（そこまでを保存する。黙って捨てない）
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
+            if self.timelapseRecording { self.timelapse.stop() }
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -559,7 +577,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             case .slow: target = proDevice ?? mainBack()
             case .spatial: target = spatialBack()
             case .cinematic: target = cinematicCamera(front: c.front) ?? cinematicCamera(front: !c.front)
-            case .normal: target = c.front ? frontCamera() : proDevice ?? virtualBack()
+            case .normal, .timelapse: target = c.front ? frontCamera() : proDevice ?? virtualBack()
             }
         case .document:
             // 書類は背面だけ（紙に向けて撮るため）
@@ -636,12 +654,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let wantsLUT = (c.lut || c.look || wantCinematic) && c.mode != .document
         // Log を LUT の色で見るあいだ（F28）は、記録は MovieFileOutput（Log のまま）、LUT の出力はプレビューだけ
         let monitorOnly = wantsLUT && c.lutMonitor && c.mode == .video && !wantCinematic
-        if c.mode == .video && (!wantsLUT || monitorOnly) {
+        let wantTimelapse = c.mode == .video && c.video.kind == .timelapse
+        if c.mode == .video && (!wantsLUT || monitorOnly) && !wantTimelapse {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
             }
         } else if session.outputs.contains(movieOutput) {
             session.removeOutput(movieOutput)
+        }
+        // タイムラプス（F33）：コマを受け取る出力で、間隔ごとに 1 コマを書く
+        if wantTimelapse {
+            if !session.outputs.contains(timelapse.output), session.canAddOutput(timelapse.output) {
+                session.addOutput(timelapse.output)
+            }
+        } else if session.outputs.contains(timelapse.output) {
+            session.removeOutput(timelapse.output)
         }
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
@@ -688,7 +715,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(lut.audioOutput) {
             session.removeOutput(lut.audioOutput)
         }
-        if c.mode == .video {
+        if c.mode == .video && !wantTimelapse {
             if c.noAudio {
                 detachAudio()
             } else {
@@ -751,10 +778,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         switch c.mode {
         case .photo, .document:
             if c.mode == .photo, let r = photoRes, let fmt = Self.format(of: device, photo: r.dimensions) {
-                setActiveFormat(fmt, fps: nil, colorSpace: nil)
+                setActiveFormat(fmt, duration: nil, colorSpace: nil)
                 photoDims = r.dimensions
             } else if portrait48, let format48, device == portraitTarget {
-                setActiveFormat(format48, fps: nil, colorSpace: nil)
+                setActiveFormat(format48, duration: nil, colorSpace: nil)
                 photoDims = PhotoResolution.mp48.dimensions
             } else {
                 portrait48 = false
@@ -777,13 +804,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             switch c.video.kind {
             case .slow:
                 if let fmt = Self.slowFormat(device) {
-                    setActiveFormat(fmt, fps: VideoSpec.slow.fps, colorSpace: Self.sdrSpace(fmt))
+                    setActiveFormat(fmt, duration: VideoSpec.slow.frameDuration, colorSpace: Self.sdrSpace(fmt))
                     spec = .slow
                 }
                 state.videoOptions = []
             case .spatial:
                 if let fmt = Self.spatialFormat(device) {
-                    setActiveFormat(fmt, fps: VideoSpec.spatial.fps, colorSpace: nil)
+                    setActiveFormat(fmt, duration: VideoSpec.spatial.frameDuration, colorSpace: nil)
                     spec = .spatial
                 }
                 state.videoOptions = []
@@ -791,19 +818,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 let options = VideoResolution.allCases.filter { Self.cinematicFormat(device, $0) != nil }.map(VideoSpec.cinematic)
                 if let s = options.first(where: { $0.resolution == c.video.resolution }) ?? options.last,
                    let fmt = Self.cinematicFormat(device, s.resolution) {
-                    setActiveFormat(fmt, fps: s.fps, colorSpace: Self.sdrSpace(fmt))
+                    setActiveFormat(fmt, duration: s.frameDuration, colorSpace: Self.sdrSpace(fmt))
                     spec = s
                 }
                 state.videoOptions = options
             case .normal:
                 // HEVC が使えるかは、HEVC で記録できるフォーマット（8bit／x420）にしてから確かめる
-                let options = Self.videoOptions(for: device, hevc: true, proRes: !proResUnsupported)
+                // プロ（F33・F36）では細かいフレームレートと全面 4:3 も探す
+                let options = Self.videoOptions(for: device, hevc: true, proRes: !proResUnsupported, pro: c.pro)
                 spec = Self.nearest(c.video, in: options)
                 if let s = spec, let fmt = Self.videoFormat(device, s) {
                     let space: AVCaptureColorSpace = s.log ? .appleLog : s.hdr ? .HLG_BT2020 : Self.sdrSpace(fmt)
-                    setActiveFormat(fmt, fps: s.fps, colorSpace: space)
+                    setActiveFormat(fmt, duration: s.frameDuration, colorSpace: space)
                 }
                 normalOptions = options
+            case .timelapse:
+                // タイムラプス（F33）：選んだ解像度の SDR・30fps のフォーマットでコマを受け取る
+                let options = Self.videoOptions(for: device, hevc: true, proRes: false, pro: false)
+                    .filter { $0.fps == VideoSpec.timelapseFps && !$0.hdr && !$0.log }
+                let want = VideoSpec(resolution: c.video.resolution, fps: VideoSpec.timelapseFps, hdr: false)
+                if let s = Self.nearest(want, in: options), let fmt = Self.videoFormat(device, s) {
+                    setActiveFormat(fmt, duration: s.frameDuration, colorSpace: Self.sdrSpace(fmt))
+                    var t = s
+                    t.kind = .timelapse
+                    spec = t
+                }
+                state.videoOptions = options.map { var t = $0; t.kind = .timelapse; return t }
             }
             session.commitConfiguration()
             if let options = normalOptions {
@@ -831,18 +871,53 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             // 録画中の静止画：このフォーマットで出せる一番大きい寸法（Phase 0 では 4K 録画中に約 10MP）
             photoDims = device.activeFormat.supportedMaxPhotoDimensions.max { Self.pixels($0) < Self.pixels($1) }
+            state.videoWidth = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription).width
+            state.videoHeight = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription).height
+            state.pro.codecs = []
+            state.pro.proResKinds = []
+            state.pro.codec = nil
+            state.pro.proResKind = nil
+            state.pro.bitrateSettable = false
+            state.pro.bitrate = nil
             if let conn = movieOutput.connection(with: .video) {
                 let codecs = movieOutput.availableVideoCodecTypes
+                // プロ（F33）：記録できる形式と ProRes の種類。ProRes は 4K 30・1080p 60 まで（4K 60 の ProRes は本体への記録で落ちた。Phase 0 の T7g1）
+                let proResOK = spec.map { $0.resolution == .hd ? $0.rate < 61 : $0.rate < 31 } ?? false
+                let kinds = proResOK ? ProResKind.allCases.filter { codecs.contains($0.codec) } : []
+                if c.pro, spec?.kind == .normal {
+                    var list: [VideoCodecChoice] = []
+                    if codecs.contains(.hevc) { list.append(.hevc) }
+                    // HDR は HEVC だけ
+                    if codecs.contains(.h264) && spec?.hdr != true && spec?.log != true { list.append(.h264) }
+                    if !kinds.isEmpty && spec?.hdr != true { list.append(.prores) }
+                    state.pro.codecs = list
+                    state.pro.proResKinds = kinds
+                }
                 if spec?.log == true {
-                    // Apple Log は ProRes でしか記録できない（Phase 0 の T7g3）
-                    guard let pr = [AVVideoCodecType.proRes422HQ, .proRes422].first(where: { codecs.contains($0) }) else {
+                    // Apple Log は ProRes でしか記録できない（Phase 0 の T7g3）。プロでは選んだ種類（記録できなければ 422 HQ・422 の順）
+                    let wanted = c.pro && kinds.contains(c.proRes) ? [c.proRes.codec] : []
+                    guard let pr = (wanted + [AVVideoCodecType.proRes422HQ, .proRes422]).first(where: { codecs.contains($0) }) else {
                         proResUnsupported = true
                         reconfigure(c, zoom: zoom)
                         return
                     }
                     movieOutput.setOutputSettings([AVVideoCodecKey: pr], for: conn)
+                    state.pro.codec = .prores
+                    state.pro.proResKind = ProResKind.allCases.first { $0.codec == pr }
+                } else if c.pro, spec?.kind == .normal, c.codec == .prores, spec?.hdr != true, kinds.contains(c.proRes) {
+                    movieOutput.setOutputSettings([AVVideoCodecKey: c.proRes.codec], for: conn)
+                    state.pro.codec = .prores
+                    state.pro.proResKind = c.proRes
+                } else if c.pro, spec?.kind == .normal, c.codec == .h264, spec?.hdr != true, codecs.contains(.h264) {
+                    applyCompressed(.h264, c, spec, conn)
+                    state.pro.codec = .h264
                 } else if codecs.contains(.hevc) {
-                    movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                    if c.pro, spec?.kind == .normal {
+                        applyCompressed(.hevc, c, spec, conn)
+                    } else {
+                        movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                    }
+                    state.pro.codec = .hevc
                 } else if spec?.hdr == true {
                     // HDR は HEVC で記録する。HEVC が使えないなら HDR をやめて組み直す（SDR を HDR と偽らない）
                     var sdr = c
@@ -857,7 +932,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                         conn.preferredVideoStabilizationMode = .cinematicExtendedEnhanced
                     }
                 } else if conn.isVideoStabilizationSupported {
-                    conn.preferredVideoStabilizationMode = .auto
+                    conn.preferredVideoStabilizationMode = stabilizationMode(c)
                 }
             }
             let wantSpatial = spec?.kind == .spatial
@@ -875,8 +950,20 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
 
+        // 手ぶれ補正の強さ（F33）：プロのふつうのビデオで、フォーマットが対応する方式だけ
+        if c.mode == .video, c.pro, state.video?.kind == .normal {
+            state.pro.stabilizations = StabilizationChoice.allCases.filter { $0.mode(in: device.activeFormat) != nil }
+            state.pro.stabilization = c.stabilization.flatMap { $0.mode(in: device.activeFormat) != nil ? $0 : nil }
+        } else {
+            state.pro.stabilizations = []
+            state.pro.stabilization = nil
+        }
+        // タイムラプス（F33）：コマにも手ぶれ補正を掛ける（撮る間隔が長いので、ふつうのビデオと同じ auto）
+        if session.outputs.contains(timelapse.output), let conn = timelapse.output.connection(with: .video), conn.isVideoStabilizationSupported {
+            conn.preferredVideoStabilizationMode = .auto
+        }
         // 手ぶれ補正：LUT・写り・シネマティックの録画（lut.videoOutput のコマを記録する）にも、MovieFileOutput と同じ決まりで掛ける
-        // （空間ビデオは cinematicExtendedEnhanced、ほかのビデオは auto）。
+        // （空間ビデオは cinematicExtendedEnhanced、ほかのビデオは auto。プロで強さを選んでいればそれ）。
         // 写真・書類ではこのコマはプレビューだけに使うので、撮る写真と画角を合わせるため掛けない
         if session.outputs.contains(lut.videoOutput), let conn = lut.videoOutput.connection(with: .video), conn.isVideoStabilizationSupported {
             let mode: AVCaptureVideoStabilizationMode
@@ -885,7 +972,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             } else if state.video?.kind == .spatial {
                 mode = .cinematicExtendedEnhanced
             } else {
-                mode = .auto
+                mode = stabilizationMode(c)
             }
             if conn.preferredVideoStabilizationMode != mode { conn.preferredVideoStabilizationMode = mode }
         }
@@ -987,8 +1074,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.locked = false
         state.exposureBias = 0
         state.torchOn = false
-        state.minBias = max(device.minExposureTargetBias, -2)
-        state.maxBias = min(device.maxExposureTargetBias, 2)
+        // 明るさの補正はおまかせで ±2、プロで ±3（F33）
+        let biasLimit: Float = c.pro && (c.mode == .photo || c.mode == .video) ? 3 : 2
+        state.minBias = max(device.minExposureTargetBias, -biasLimit)
+        state.maxBias = min(device.maxExposureTargetBias, biasLimit)
         state.torchAvailable = device.hasTorch
 
         if let proBase {
@@ -1063,14 +1152,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    private func setActiveFormat(_ fmt: AVCaptureDevice.Format, fps: Int?, colorSpace: AVCaptureColorSpace?) {
+    private func setActiveFormat(_ fmt: AVCaptureDevice.Format, duration: CMTime?, colorSpace: AVCaptureColorSpace?) {
         guard let device else { return }
         do {
             try device.lockForConfiguration()
             if device.activeFormat != fmt { device.activeFormat = fmt }
-            if let fps {
+            if let d = duration {
                 // 最短 ≦ 最長 を崩さない順に設定する（遅くするときは最長から、速くするときは最短から）
-                let d = CMTime(value: 1, timescale: CMTimeScale(fps))
                 if CMTimeCompare(d, device.activeVideoMaxFrameDuration) > 0 {
                     device.activeVideoMaxFrameDuration = d
                     device.activeVideoMinFrameDuration = d
@@ -1089,6 +1177,49 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private static func pixels(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+
+    /// HEVC・H.264 で記録する（F33）。ビットレートを選んでいて、記録の設定が受け付けるときは平均のビットレートも渡す
+    /// （Apple の説明：受け付けるキーは supportedOutputSettingsKeys(for:) にあるものだけ。圧縮の設定には形式のキーも要る）
+    private func applyCompressed(_ codec: AVVideoCodecType, _ c: CaptureConfig, _ spec: VideoSpec?, _ conn: AVCaptureConnection) {
+        var settings: [String: Any] = [AVVideoCodecKey: codec]
+        let settable = movieOutput.supportedOutputSettingsKeys(for: conn).contains(AVVideoCompressionPropertiesKey)
+        state.pro.bitrateSettable = settable
+        if settable, let level = c.bitrate, let spec, let device {
+            let dim = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: level.bitsPerSecond(width: dim.width, height: dim.height, rate: spec.rate)]
+            state.pro.bitrate = level
+        }
+        movieOutput.setOutputSettings(settings, for: conn)
+    }
+
+    /// ふつうのビデオの手ぶれ補正（プロで強さを選んでいて、フォーマットが対応していればその方式。ほかは auto）
+    private func stabilizationMode(_ c: CaptureConfig) -> AVCaptureVideoStabilizationMode {
+        guard c.pro, c.mode == .video, state.video?.kind == .normal, let choice = c.stabilization, let device,
+              let m = choice.mode(in: device.activeFormat) else { return .auto }
+        return m
+    }
+
+    /// 記録の向き（撮る向きを固定していればその角度。F33）
+    private func recordAngle() -> CGFloat? {
+        lockedAngle ?? rotation?.videoRotationAngleForHorizonLevelCapture
+    }
+
+    /// 撮る向きを固定する・外す（F33）。固定するときは、いまの持ち方の向きにする
+    func setOrientationLock(_ on: Bool) {
+        queue.async {
+            if on {
+                guard let a = self.rotation?.videoRotationAngleForHorizonLevelCapture else { return }
+                self.lockedAngle = a
+            } else {
+                self.lockedAngle = nil
+            }
+            self.state.pro.orientationLocked = self.lockedAngle != nil
+            let angle = self.recordAngle()
+            let cb = self.onCaptureAngle
+            if let angle { Task { @MainActor in cb?(Double(angle)) } }
+            self.publish()
+        }
+    }
 
     /// 10bit の形式か（HDR に使う）
     private static func is10Bit(_ f: AVCaptureDevice.Format) -> Bool {
@@ -1129,8 +1260,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private static func videoFormat(_ d: AVCaptureDevice, _ s: VideoSpec) -> AVCaptureDevice.Format? {
         let candidates = d.formats.filter { f in
             let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            guard dim.width == s.resolution.width, dim.height == s.resolution.height else { return false }
-            let fps = Double(s.fps)
+            if s.resolution == .openGate {
+                // 全面 4:3（F36）：センサーの 4:3 のフォーマット。高さ 1440 以上、幅 4032 まで（大きすぎるものは録画に使わない）
+                guard Int(dim.width) * 3 == Int(dim.height) * 4, dim.height >= 1440, dim.width <= 4032 else { return false }
+            } else {
+                guard dim.width == s.resolution.width, dim.height == s.resolution.height else { return false }
+            }
+            let fps = s.rate
             guard f.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }) else { return false }
             if s.log {
                 return subType(f) == x422 && f.supportedColorSpaces.contains(.appleLog) && maxFPS(f) < 61
@@ -1142,21 +1278,30 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if s.log { return candidates.first }
         let preferred = candidates.filter { is10Bit($0) == s.hdr }
         let pool = preferred.isEmpty ? candidates : preferred
+        if s.resolution == .openGate {
+            // 全面 4:3 は、いちばん大きい寸法
+            return pool.max { pixels(CMVideoFormatDescriptionGetDimensions($0.formatDescription)) < pixels(CMVideoFormatDescriptionGetDimensions($1.formatDescription)) }
+        }
         func best(_ f: AVCaptureDevice.Format) -> Int { f.supportedMaxPhotoDimensions.map(pixels).max() ?? 0 }
         return pool.max { best($0) < best($1) }
     }
 
     /// このカメラで録れる記録形式の一覧。HDR は HEVC、Log は ProRes で記録する
-    private static func videoOptions(for d: AVCaptureDevice, hevc: Bool, proRes: Bool) -> [VideoSpec] {
+    private static func videoOptions(for d: AVCaptureDevice, hevc: Bool, proRes: Bool, pro: Bool) -> [VideoSpec] {
         var out: [VideoSpec] = []
-        for res in VideoResolution.allCases {
-            for fps in VideoSpec.frameRates {
+        // プロ（F33・F36）は細かいフレームレートと全面 4:3 も
+        let rates: [(fps: Int, ntsc: Bool)] = pro ? VideoSpec.proFrameRates : VideoSpec.frameRates.map { ($0, false) }
+        for res in pro ? VideoResolution.allCases : VideoResolution.standard {
+            for r in rates {
                 for hdr in [false, true] where !hdr || hevc {
-                    let s = VideoSpec(resolution: res, fps: fps, hdr: hdr)
+                    // 全面 4:3 は SDR だけ
+                    if res == .openGate && hdr { continue }
+                    var s = VideoSpec(resolution: res, fps: r.fps, hdr: hdr)
+                    s.ntsc = r.ntsc
                     if videoFormat(d, s) != nil { out.append(s) }
                 }
             }
-            if proRes {
+            if proRes && res != .openGate {
                 for fps in VideoSpec.logFrameRates {
                     let s = VideoSpec(resolution: res, fps: fps, hdr: false, log: true)
                     if videoFormat(d, s) != nil { out.append(s) }
@@ -1171,7 +1316,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if options.contains(want) { return want }
         return options.min { a, b in
             func cost(_ s: VideoSpec) -> Int {
-                (s.log == want.log ? 0 : 10000) + (s.resolution == want.resolution ? 0 : 1000) + (s.hdr == want.hdr ? 0 : 100) + abs(s.fps - want.fps)
+                (s.log == want.log ? 0 : 10000) + (s.resolution == want.resolution ? 0 : 1000) + (s.hdr == want.hdr ? 0 : 100)
+                    + Int(abs(s.rate - want.rate) * 10)
             }
             return cost(a) < cost(b)
         }
@@ -1184,10 +1330,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         rotation = r
         // 写り（F19）の光の筋を「見た向きの横」に伸ばすため、端末の向きをコマの加工に伝える
         rotationObservation = r.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] r, _ in
-            let angle = r.videoRotationAngleForHorizonLevelCapture
-            self?.lut.set(captureAngle: angle)
-            let cb = self?.onCaptureAngle
-            Task { @MainActor in cb?(Double(angle)) }
+            guard let self else { return }
+            self.queue.async {
+                // 撮る向きを固定しているあいだ（F33）は、持ち方が変わっても固定した向きのまま
+                let angle = self.lockedAngle ?? r.videoRotationAngleForHorizonLevelCapture
+                self.lut.set(captureAngle: angle)
+                let cb = self.onCaptureAngle
+                Task { @MainActor in cb?(Double(angle)) }
+            }
         }
     }
 
@@ -1369,7 +1519,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     device.exposurePointOfInterest = point
                     // 手動の明るさ（F22）のあいだは custom のまま。測る場所だけ替える（片方だけ手動なら自動の側がそこで合わせる）
                     let mode: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
-                    if !self.manual.exposureManual, device.isExposureModeSupported(mode) { device.exposureMode = mode }
+                    if !self.exposureHeld, device.isExposureModeSupported(mode) { device.exposureMode = mode }
                 }
                 device.setExposureTargetBias(0, completionHandler: nil)
                 // シネマティックビデオは、被写体が変わったときのピントの移り方をカメラに任せる
@@ -1407,7 +1557,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = center }
             // 手動の明るさ（F22）のあいだは露出の方式を変えない（custom のまま）
-            if !manual.exposureManual, device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+            if !exposureHeld, device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             device.setExposureTargetBias(0, completionHandler: nil)
             device.isSubjectAreaChangeMonitoringEnabled = false
             device.unlockForConfiguration()
@@ -1562,6 +1712,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// started は録り始めた時、finished はファイルを閉じた時（どちらもメインスレッド）。
     func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
         queue.async {
+            // タイムラプス（F33）
+            if self.state.mode == .video, !self.isRecording, self.state.video?.kind == .timelapse {
+                self.startTimelapse(started: started, finished: finished)
+                return
+            }
             // LUT を表示だけに当てているとき（F28）は、LUT の出力があっても MovieFileOutput で Log のまま録る
             if self.state.mode == .video, !self.isRecording, !self.lutMonitor, self.session.outputs.contains(self.lut.videoOutput) {
                 if self.externalURL != nil {
@@ -1578,7 +1733,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in finished(.failure("録画の準備ができていません")) }
                 return
             }
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
+            if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
             // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
@@ -1614,7 +1769,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             Task { @MainActor in finished(.failure("端末が熱くなっているため、写りを当てた録画を始められません。少し待ってからお試しください。")) }
             return
         }
-        let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
+        let angle = recordAngle() ?? 90
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         let withAudio = audioInput != nil && session.outputs.contains(lut.audioOutput)
         lutRecording = true
@@ -1646,7 +1801,50 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         queue.async {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
+            if self.timelapseRecording { self.timelapse.stop() }
         }
+    }
+
+    /// タイムラプスの間隔（秒）と長さ（秒。0 は止めるまで）。次に撮り始めるときに使う
+    private var timelapseInterval: Double = 2
+    private var timelapseLength: Double = 0
+
+    func setTimelapse(interval: Double, length: Double) {
+        queue.async {
+            self.timelapseInterval = interval
+            self.timelapseLength = length
+        }
+    }
+
+    /// タイムラプスを撮る（F33。キューの上で呼ぶ）
+    private func startTimelapse(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+        guard session.outputs.contains(timelapse.output), externalURL == nil else {
+            externalURL = nil
+            Task { @MainActor in finished(.failure("タイムラプスの準備ができていません")) }
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+        let maxFrames = timelapseLength > 0 ? max(1, Int((timelapseLength / timelapseInterval).rounded(.down))) : nil
+        timelapseRecording = true
+        // 最初のコマが届かないまま（着信などでカメラが止まったとき）だと止めるボタンも押せないので、3 秒待っても始まらなければ閉じて知らせる
+        queue.asyncAfter(deadline: .now() + 3) {
+            guard self.timelapseRecording, !self.state.recording else { return }
+            self.timelapse.stop()
+        }
+        timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: recordAngle() ?? 90, started: {
+            self.queue.async {
+                self.state.recording = true
+                self.publish()
+            }
+            Task { @MainActor in started() }
+        }, finished: { result in
+            self.queue.async {
+                self.timelapseRecording = false
+                self.state.recording = false
+                self.publish()
+            }
+            Task { @MainActor in finished(result) }
+        })
     }
 
     /// LUT と強さを変える（F15）。プレビュー・写真・録画に次のコマから効く
@@ -1721,7 +1919,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(.failure("カメラの準備ができていません")) }
                 return
             }
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
+            if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
             let settings: AVCapturePhotoSettings
@@ -1775,7 +1973,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(0, "この記録形式ではブラケットを撮れません") }
                 return
             }
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
+            if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
             var items: [AVCaptureBracketedStillImageSettings] = []
@@ -1845,6 +2043,7 @@ extension CaptureEngine {
         }
         manualMode = c.mode
         manualDevice = device.uniqueID
+        flicker = usable && c.mode == .video && state.video?.kind == .normal ? c.flicker : .off
         var dropped: [String] = []
         let r = state.pro.ranges
         // 明るさは範囲に収める。手動の明るさを使えない構成なら自動に戻す（docs/06 §8.2）
@@ -1916,11 +2115,16 @@ extension CaptureEngine {
         }
         defer { d.unlockForConfiguration() }
         let r = state.pro.ranges
+        // ちらつき防止（F33）：シャッター速度が自動のあいだ、明滅の周期の倍数に合わせる（ISO は自動）
+        let flickerD = manual.duration == nil && r.exposure ? flickerTarget(d) : nil
+        let wasFlicker = flickerApplied
+        flickerApplied = flickerD != nil
+        state.pro.flickerDuration = flickerD
         // 明るさ（F22）。片方だけ手動は、もう片方に autoExposureDuration / autoISO を渡す（iOS 27 の「優先」の方式）
-        if manual.exposureManual && r.exposure {
+        if (manual.exposureManual || flickerD != nil) && r.exposure {
             let f = d.activeFormat
             var time = AVCaptureDevice.autoExposureDuration
-            if let s = manual.duration {
+            if let s = manual.duration ?? flickerD {
                 time = CMTime(seconds: s, preferredTimescale: 1_000_000_000)
                 // 端はフォーマットの値そのもの（範囲の外を渡すと例外）
                 if CMTimeCompare(time, f.minExposureDuration) < 0 { time = f.minExposureDuration }
@@ -1928,7 +2132,7 @@ extension CaptureEngine {
             }
             let iso = manual.iso.map { min(max($0, f.minISO), f.maxISO) } ?? AVCaptureDevice.autoISO
             d.setExposureModeCustom(duration: time, iso: iso, completionHandler: nil)
-        } else if was.exposureManual, d.isExposureModeSupported(.continuousAutoExposure) {
+        } else if was.exposureManual || wasFlicker, d.isExposureModeSupported(.continuousAutoExposure) {
             d.exposureMode = .continuousAutoExposure
         }
         // ピント（F23）
@@ -1947,6 +2151,22 @@ extension CaptureEngine {
             d.whiteBalanceMode = .continuousAutoWhiteBalance
         }
         state.pro.manual = manual
+    }
+
+    /// ちらつき防止で合わせるシャッター速度（秒）。1 コマに 1 周期も収まらない・フォーマットの範囲の外なら nil（理由を 1 回伝える）
+    fileprivate func flickerTarget(_ d: AVCaptureDevice) -> Double? {
+        guard flicker != .off else { return nil }
+        let frame = CMTimeGetSeconds(d.activeVideoMinFrameDuration)
+        let f = d.activeFormat
+        let key = "\(flicker.rawValue)|\(frame)"
+        guard frame.isFinite, frame > 0, let t = flicker.duration(frame: frame),
+              t >= CMTimeGetSeconds(f.minExposureDuration), t <= CMTimeGetSeconds(f.maxExposureDuration) else {
+            if flickerNoteKey != key { announce("このフレームレートでは、ちらつき防止（\(flicker.name)）のシャッター速度にできません") }
+            flickerNoteKey = key
+            return nil
+        }
+        flickerNoteKey = nil
+        return t
     }
 
     /// 1 行の知らせ（画面が 1 回出す）

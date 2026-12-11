@@ -109,6 +109,24 @@ struct ProState: Equatable {
     var controlsSupported = false
     /// カメラコントロールのつまみが全画面で出ている
     var controlsFullscreen = false
+    // F33（プロのビデオ）
+    /// いまのフォーマットで記録できる形式と ProRes の種類（機種と記録形式で変わる）
+    var codecs: [VideoCodecChoice] = []
+    var proResKinds: [ProResKind] = []
+    /// いま記録に使う形式（ビデオでないときは nil）
+    var codec: VideoCodecChoice?
+    var proResKind: ProResKind?
+    /// ビットレートを変えられる（HEVC・H.264 で、記録の設定が受け付ける）
+    var bitrateSettable = false
+    /// いま使っているビットレート（nil はカメラの標準）
+    var bitrate: BitrateLevel?
+    /// いまのフォーマットで選べる手ぶれ補正の強さと、いま使っているもの
+    var stabilizations: [StabilizationChoice] = []
+    var stabilization: StabilizationChoice?
+    /// ちらつき防止で合わせているシャッター速度（秒）。合わせていなければ nil
+    var flickerDuration: Double?
+    /// 撮る向きを固定している（F33）
+    var orientationLocked = false
 }
 
 /// カメラコントロール（側面のボタン）をなぞって変える値（F30）

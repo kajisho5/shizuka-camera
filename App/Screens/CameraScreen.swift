@@ -31,7 +31,8 @@ struct CameraScreen: View {
         GeometryReader { geo in
             let width = geo.size.width
             // 写真は 4:3、ビデオは 16:9（design-spec §2 の S-01・S-02）
-            let previewHeight = min(width * (isVideo ? 16 / 9 : 4 / 3), geo.size.height - Self.topBarHeight)
+            // 全面 4:3（F36）のビデオは写真と同じ 4:3
+            let previewHeight = min(width * (isVideo && !openGate ? 16 / 9 : 4 / 3), geo.size.height - Self.topBarHeight)
             // ビデオのプレビューは下の操作の後ろまで伸びるので、倍率などをその上に出す
             let controlsTop = geo.size.height - Self.controlsHeight
             let covered = max(0, Self.topBarHeight + previewHeight - controlsTop)
@@ -80,6 +81,12 @@ struct CameraScreen: View {
                     }
                     .frame(height: Self.controlsHeight)
                 }
+            }
+        }
+        .overlay {
+            // 録画中に画面を暗くする（F33）。操作を全部隠し、触れると元に戻る
+            if model.screenDimmed && model.cam.recording {
+                DimCover(start: model.recordStart) { model.screenDimmed = false }
             }
         }
         .background(Theme.ground.ignoresSafeArea())
@@ -223,6 +230,14 @@ struct CameraScreen: View {
             .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
             .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
             .onChange(of: settings.lutLogMode) { _, _ in model.applyConfig() }
+            // F33 撮影の基本
+            .onChange(of: settings.videoCodec) { _, _ in model.applyConfig() }
+            .onChange(of: settings.proResKind) { _, _ in model.applyConfig() }
+            .onChange(of: settings.bitrate) { _, _ in model.applyConfig() }
+            .onChange(of: settings.stabilization) { _, _ in model.applyConfig() }
+            .onChange(of: settings.flicker) { _, _ in model.applyConfig() }
+            .onChange(of: settings.timelapseInterval) { _, _ in model.pushTimelapse() }
+            .onChange(of: settings.timelapseLength) { _, _ in model.pushTimelapse() }
             // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
             .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
     }
@@ -233,6 +248,10 @@ struct CameraScreen: View {
 
     private var isVideo: Bool { settings.mode == .video }
     private var isDocument: Bool { settings.mode == .document }
+    /// 全面 4:3 のビデオ（F36）
+    private var openGate: Bool { isVideo && model.cam.video?.resolution == .openGate }
+    /// タイムラプス（F33）
+    private var isTimelapse: Bool { isVideo && settings.videoKind == .timelapse }
 
     // MARK: - 上の行
 
@@ -260,6 +279,7 @@ struct CameraScreen: View {
                 if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
                     formatChip
                     if showsAspect { aspectChip }
+                    if isTimelapse { TimelapseIntervalChip(settings: settings) }
                 }
                 Spacer()
                 topButtons
@@ -558,6 +578,17 @@ struct CameraScreen: View {
                     } else if isVideo && model.cam.lutMonitorFailed {
                         WarnBand(text: "この記録形式では、LUT を表示だけに当てられません。記録は Log のままです")
                     }
+                    if model.proActive && model.cam.pro.orientationLocked {
+                        HStack {
+                            OrientationLockMark(landscape: model.capturesLandscape)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    if isTimelapse && model.cam.recording {
+                        TimelapseStatus(frames: model.timelapseFrames, videoSeconds: model.timelapseVideoSeconds,
+                                        remaining: { model.timelapseRemaining })
+                    }
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
@@ -589,6 +620,8 @@ struct CameraScreen: View {
                     }
                     if proPanel == .view, model.proActive, model.cam.running {
                         ProViewStrip(settings: settings, video: isVideo, assistNote: assistNote,
+                                     orientationLocked: model.cam.pro.orientationLocked,
+                                     setOrientationLock: { model.setOrientationLock($0) },
                                      changed: { model.assistChanged() })
                     } else if let panel = proPanel, model.proActive, model.cam.running {
                         ProStrip(panel: panel, pro: model.cam.pro, reading: model.exposure,
@@ -791,6 +824,8 @@ struct CameraScreen: View {
             modeLabel("写真", on: settings.mode == .photo && !model.portraitOn) { model.setPortrait(false) }
             kindButton("ビデオ", .normal)
             if model.cam.slowAvailable { kindButton("スロー", .slow) }
+            // タイムラプス（F33）。長く撮るものなので、ロック中の拡張では出さない
+            if !model.host.locked { kindButton("タイムラプス", .timelapse) }
             if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
             // シネマティックビデオ（F19）は録れる機種だけ。ロック中の拡張では出さない
             if model.cam.cinematicAvailable && !model.host.locked { kindButton("シネマティック", .cinematic) }
@@ -830,7 +865,10 @@ struct CameraScreen: View {
 
     private var bottomRow: some View {
         HStack {
-            if model.cam.recording {
+            if model.cam.recording && isTimelapse {
+                // タイムラプスでは録画中の静止画を出さない（design-spec §10）
+                Color.clear.frame(width: 48, height: 48)
+            } else if model.cam.recording {
                 // 録画中の静止画（白い輪）。design-spec §2 の S-02
                 StillButton(enabled: model.inFlight < CameraModel.maxInFlight) {
                     model.stillDuringRecording()
@@ -889,7 +927,10 @@ struct CameraScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("前後を入れ替え")
                 .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
-            } else if model.cam.recording || (isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial)) {
+            } else if model.cam.recording {
+                // 録画中は「画面を暗くする」（F33。カメラ切替の場所）
+                DimButton { model.dimScreen() }
+            } else if isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial) {
                 // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)
             } else if model.permission == .allowed && model.cam.running {

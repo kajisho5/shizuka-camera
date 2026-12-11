@@ -37,7 +37,7 @@ struct FormatSheet: View {
 
     // MARK: - 写真
 
-    private var cam: CameraState { model.cam }
+    var cam: CameraState { model.cam }
 
     private var photoForm: some View {
         List {
@@ -248,7 +248,7 @@ struct FormatSheet: View {
         PhotoResolution.nominalMegapixels(width: cam.photoWidth, height: cam.photoHeight)
     }
 
-    private func row(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    func row(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -277,7 +277,7 @@ struct FormatSheet: View {
     // MARK: - ビデオ
 
     /// いま使っている記録形式（カメラが録れる形式に合わせたもの）
-    private var current: VideoSpec { cam.video ?? settings.video }
+    var current: VideoSpec { cam.video ?? settings.video }
 
     private var resolutions: [VideoResolution] {
         // 平成デジカメ風・ガラケー風（F20）は 1080p だけ
@@ -298,11 +298,13 @@ struct FormatSheet: View {
     }
 
     /// Log（ProRes）を選べるか。機種が対応しないときは行ごと出さない（F13）
-    private var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
+    var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
 
     @ViewBuilder
     private var videoForm: some View {
         switch settings.videoKind {
+        case .timelapse:
+            timelapseForm
         case .slow, .spatial:
             List {
                 Section {
@@ -339,6 +341,9 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                     micSection
                 }
+            } else if model.proVideo && !model.dualRunning {
+                // プロ（F33〜F36）：細かいフレームレート・形式・ビットレート・手ぶれ補正・ちらつき防止（design-spec §10 の S-03-video-pro）
+                proVideoForm
             } else {
                 normalVideoForm
             }
@@ -416,7 +421,7 @@ struct FormatSheet: View {
     /// マイク（F17）。押すとマイクの一覧に進む
     /// 記録先（F29）：プロで外部ストレージをつないでいるときだけ出す
     @ViewBuilder
-    private var destinationSection: some View {
+    var destinationSection: some View {
         if model.proActive && model.external.device != nil {
             Section {
                 row(title: "本体", detail: "写真アプリに保存", selected: !model.recordsExternal) {
@@ -455,7 +460,7 @@ struct FormatSheet: View {
         return lines.joined(separator: "\n")
     }
 
-    private var micSection: some View {
+    var micSection: some View {
         Section {
             NavigationLink {
                 MicList(model: model)
@@ -473,11 +478,21 @@ struct FormatSheet: View {
     /// 選んだ組み合わせが録れないときは、近いもの（形式と解像度を保ち、色を SDR に、近いフレームレートに）にする。
     /// 設定の形式から作り、変えた項目だけ差し替える（current はカメラが合わせた形式なので、LUT・写りで SDR にしている間や
     /// 前面で近い形式にしている間に作ると、変えていない HDR・Log なども書き換えてしまう）
-    private func choose(resolution: VideoResolution? = nil, fps: Int? = nil, hdr: Bool? = nil, log: Bool? = nil) {
+    func choose(resolution: VideoResolution? = nil, fps: Int? = nil, ntsc: Bool? = nil, hdr: Bool? = nil, log: Bool? = nil) {
         var s = settings.video
         s.kind = .normal
-        if let resolution { s.resolution = resolution }
+        if let resolution {
+            s.resolution = resolution
+            // 全面 4:3 は SDR（Log・HDR なし）
+            if resolution == .openGate { s.log = false; s.hdr = false }
+        }
         if let fps { s.fps = fps }
+        if let ntsc { s.ntsc = ntsc }
+        // おまかせでは細かいフレームレート・全面 4:3 を使わない（F33・F36 はプロだけ）
+        if !model.proActive {
+            s.ntsc = false
+            if s.resolution == .openGate { s.resolution = .uhd }
+        }
         if let hdr { s.hdr = hdr }
         if let log {
             s.log = log
@@ -487,7 +502,7 @@ struct FormatSheet: View {
         if !cam.videoOptions.contains(s) {
             let same = cam.videoOptions.filter { $0.resolution == s.resolution && $0.log == s.log && $0.hdr == s.hdr }
             let pool = same.isEmpty ? cam.videoOptions.filter { $0.log == s.log } : same
-            if let near = pool.min(by: { abs($0.fps - s.fps) < abs($1.fps - s.fps) }) { s = near }
+            if let near = pool.min(by: { abs($0.rate - s.rate) < abs($1.rate - s.rate) }) { s = near }
         }
         guard cam.videoOptions.contains(s) else { return }
         settings.video = s

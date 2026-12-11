@@ -639,7 +639,8 @@ struct ProStrip: View {
                 ProMeter(offset: off)
             }
         } else {
-            let all = stride(from: -6, through: 6, by: 1).map { Float($0) / 3 }
+            // プロは ±3（F33）。機種とモードの範囲（minBias〜maxBias）で絞る
+            let all = stride(from: -9, through: 9, by: 1).map { Float($0) / 3 }
             let steps = all.filter { $0 >= minBias - 0.01 && $0 <= maxBias + 0.01 }
             let i = ProRuler.nearest(bias, in: steps)
             ProStripCard(title: "明るさの補正", value: Self.evText(bias),
@@ -673,6 +674,9 @@ struct ProViewStrip: View {
     let video: Bool
     /// 確認の表示をこの構成でつなげなかったときの理由
     let assistNote: String?
+    /// 撮る向きを固定しているか（F33。nil は出さない）
+    var orientationLocked: Bool? = nil
+    var setOrientationLock: (Bool) -> Void = { _ in }
     let changed: () -> Void
 
     var body: some View {
@@ -684,6 +688,13 @@ struct ProViewStrip: View {
                 toggleChip("白とびの縞", on: settings.zebra) { settings.zebra.toggle() }
                 toggleChip(video && settings.videoMeter == .waveform ? "波形" : "明るさの分布", on: settings.brightnessMeter) {
                     settings.brightnessMeter.toggle()
+                }
+            }
+            if let locked = orientationLocked {
+                // 撮る向きの固定（F33）。iPhone を傾けても、いまの向きのまま記録する
+                HStack(spacing: 8) {
+                    toggleChip("向きを固定", on: locked) { setOrientationLock(!locked) }
+                    Spacer(minLength: 0)
                 }
             }
             Text("構図の線")

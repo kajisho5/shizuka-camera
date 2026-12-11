@@ -66,6 +66,10 @@ final class CameraModel {
     var recordingAlert: String?
     /// マイクの許可が無い（録画は音なしで続ける。design-spec §2）
     private(set) var micDenied = false
+    /// タイムラプス（F33）で撮ったコマの数
+    private(set) var timelapseFrames = 0
+    /// 録画中に画面を暗くしている（F33）。最初に触れると元に戻る（録画は止めない）
+    var screenDimmed = false
 
     /// マイクの抜き差しの知らせ（F17）
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
@@ -123,8 +127,15 @@ final class CameraModel {
                              standardPhoto: lockedStandard || eraSmallPhoto,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
-                             bayer: bayerWanted, control: settings.controlAssignment)
+                             bayer: bayerWanted, control: settings.controlAssignment,
+                             codec: settings.videoCodec, proRes: settings.proResKind,
+                             bitrate: proVideo ? settings.bitrate : nil,
+                             stabilization: proVideo ? settings.stabilization : nil,
+                             flicker: proVideo ? settings.flicker : .off)
     }
+
+    /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
+    var proVideo: Bool { proActive && settings.mode == .video && settings.videoKind == .normal }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
 
@@ -134,7 +145,7 @@ final class CameraModel {
         guard !host.locked else { return false }
         switch settings.mode {
         case .photo: return !portraitOn
-        case .video: return (settings.videoKind == .normal || settings.videoKind == .slow) && !wantsDual
+        case .video: return (settings.videoKind == .normal || settings.videoKind == .slow || settings.videoKind == .timelapse) && !wantsDual
         case .document: return false
         }
     }
@@ -267,7 +278,7 @@ final class CameraModel {
     }
 
     /// ビデオで写りを当てられるフレームレートの上限（仮：4K は 30、1080p は 60。実機で測って決め直す。docs/02 F19）
-    static func lookMaxFps(_ r: VideoResolution) -> Int { r == .uhd ? 30 : 60 }
+    static func lookMaxFps(_ r: VideoResolution) -> Int { r == .hd ? 60 : 30 }
 
     /// ビデオで、選んでいる解像度・フレームレートでは写りが間に合わないときの説明（帯に出す）。使えるときは nil。
     /// 録画の途中で写りを外すのではなく、録る前に使えないと伝える
@@ -546,9 +557,21 @@ final class CameraModel {
         case .slow: return .slow
         case .spatial: return .spatial
         case .cinematic: return .cinematic(settings.cinematic4K ? .uhd : .hd)
+        case .timelapse:
+            // タイムラプス（F33）：選んでいる解像度（全面 4:3 は 4K）の 30fps・SDR
+            let r: VideoResolution = settings.video.resolution == .hd ? .hd : .uhd
+            return VideoSpec(resolution: r, fps: VideoSpec.timelapseFps, hdr: false, kind: .timelapse)
         case .normal:
             var v = settings.video
             v.kind = .normal
+            // 細かいフレームレート（F33）と全面 4:3（F36）はプロだけ。おまかせでは近い呼び名の値にする（設定は覚えたまま）
+            if !proActive {
+                v.ntsc = false
+                if !VideoSpec.frameRates.contains(v.fps) {
+                    v.fps = VideoSpec.frameRates.min { abs($0 - v.fps) < abs($1 - v.fps) } ?? 30
+                }
+                if v.resolution == .openGate { v.resolution = .uhd }
+            }
             // LUT を当てる記録は SDR の HEVC だけ（F15）。設定の形式は変えずに覚えておき、LUT をやめたら戻る
             // 写り（F19）も同じ（HDR を選んでいても SDR で録る）
             // Log で LUT を「表示だけ」に当てるときは、記録は Log のまま（F28）
@@ -556,7 +579,11 @@ final class CameraModel {
                 v.hdr = false
                 v.log = false
                 if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
+                // LUT・写りを当てる録画は 16:9 で書く
+                if v.resolution == .openGate { v.resolution = .uhd }
             }
+            // HDR は HEVC だけ（F33）
+            if proActive && settings.videoCodec != .hevc { v.hdr = false }
             // 平成デジカメ風・ガラケー風は 1080p の 24／30fps（60 は当時らしく見えないので選べない。F20）
             if eraSmallActive {
                 v.resolution = .hd
@@ -622,6 +649,9 @@ final class CameraModel {
         engine.onCaptureAngle = { [weak self] angle in
             self?.captureAngle = angle
         }
+        engine.timelapse.onFrame = { [weak self] n in
+            self?.timelapseFrames = n
+        }
         dual.onState = { [weak self] s in
             guard let self, self.dualRunning else { return }
             self.cam = s
@@ -655,6 +685,8 @@ final class CameraModel {
         }
         cam = s
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
+        // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
+        if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
         // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）
         if s.running, s.mode == .video,
            (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
@@ -709,6 +741,7 @@ final class CameraModel {
         // 音声の設定（録音の設定にして有効にする）はビデオのときだけ。写真で開いただけでほかのアプリの音を止めない
         if settings.mode == .video { restoreMic() }
         validateLUT()
+        pushTimelapse()
         pushLUT()
         pushLook()
         if wantsDual {
@@ -801,6 +834,7 @@ final class CameraModel {
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
     func applyConfig(zoom: Double? = nil) {
         guard permission == .allowed, !cam.recording else { return }
+        pushTimelapse()
         pushLUT()
         pushLook()
         pushAssist()
@@ -1194,6 +1228,7 @@ final class CameraModel {
         spaceTask = nil
         recordStart = nil
         recordBusy = false
+        screenDimmed = false
         if settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         if let ext = externalRecording {
             // 外部ストレージ（F29）：写真アプリには入れない。どこに保存したかを伝える
@@ -1291,12 +1326,24 @@ final class CameraModel {
         case .video:
             guard let v = cam.video else { remainingText = nil; return }
             let rate: Double
+            let w = cam.videoWidth > 0 ? Double(cam.videoWidth) : Double(v.resolution.width)
+            let h = cam.videoHeight > 0 ? Double(cam.videoHeight) : Double(v.resolution.height)
             if cam.recording, let r = bytesPerSecond, r > 0 {
                 rate = r
+            } else if v.kind == .timelapse {
+                // タイムラプス：1 コマ約 0.1 ビット/画素を、間隔ごとに 1 コマ
+                rate = w * h * 0.1 / 8 / settings.timelapseInterval
             } else {
-                // 目安：HEVC は 1 画素 1 コマあたり約 0.1 ビット、ProRes 422 HQ は約 3.2 ビット
-                let bits = v.log ? 3.2 : 0.1
-                rate = Double(v.resolution.width) * Double(v.resolution.height) * Double(v.fps) * bits / 8
+                // 目安：HEVC は 1 画素 1 コマあたり約 0.1 ビット、ProRes 422 HQ は約 3.2 ビット。プロは形式とビットレートから（F33）
+                let bits: Double
+                if let k = cam.pro.proResKind, cam.pro.codec == .prores {
+                    bits = k.bitsPerPixel
+                } else if let b = cam.pro.bitrate {
+                    bits = b.bitsPerPixel
+                } else {
+                    bits = v.log ? 3.2 : 0.1
+                }
+                rate = w * h * v.rate * bits / 8
             }
             let minutes = Int(Double(free) / rate / 60)
             remainingText = minutes >= 60 ? "残り 約 \(minutes / 60) 時間 \(minutes % 60) 分" : "残り 約 \(minutes) 分"

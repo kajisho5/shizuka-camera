@@ -60,6 +60,14 @@ final class AppSettings {
         static let bracket = "pro.bracket"
         static let recordExternal = "pro.recordExternal"
         static let controlAssignment = "pro.controlAssignment"
+        static let videoNTSC = "camera.videoNTSC"
+        static let videoCodec = "pro.videoCodec"
+        static let proResKind = "pro.proResKind"
+        static let bitrate = "pro.bitrate"
+        static let stabilization = "pro.stabilization"
+        static let flicker = "pro.flicker"
+        static let timelapseInterval = "camera.timelapseInterval"
+        static let timelapseLength = "camera.timelapseLength"
     }
 
     private let defaults: UserDefaults
@@ -129,8 +137,23 @@ final class AppSettings {
             defaults.set(video.fps, forKey: Key.videoFps)
             defaults.set(video.hdr, forKey: Key.videoHDR)
             defaults.set(video.log, forKey: Key.videoLog)
+            defaults.set(video.ntsc, forKey: Key.videoNTSC)
         }
     }
+    // F33（プロのビデオ）
+    /// 形式（HEVC・H.264・ProRes）。既定は HEVC
+    var videoCodec: VideoCodecChoice { didSet { defaults.set(videoCodec.rawValue, forKey: Key.videoCodec) } }
+    /// ProRes の種類。既定は 422 HQ
+    var proResKind: ProResKind { didSet { defaults.set(proResKind.rawValue, forKey: Key.proResKind) } }
+    /// HEVC・H.264 のビットレート。既定は高
+    var bitrate: BitrateLevel { didSet { defaults.set(bitrate.rawValue, forKey: Key.bitrate) } }
+    /// 手ぶれ補正の強さ。既定は標準
+    var stabilization: StabilizationChoice { didSet { defaults.set(stabilization.rawValue, forKey: Key.stabilization) } }
+    /// ちらつき防止。既定はオフ
+    var flicker: FlickerChoice { didSet { defaults.set(flicker.rawValue, forKey: Key.flicker) } }
+    /// タイムラプスの間隔（秒）と長さ（秒。0 は止めるまで）。既定は 2 秒ごと・止めるまで
+    var timelapseInterval: Double { didSet { defaults.set(timelapseInterval, forKey: Key.timelapseInterval) } }
+    var timelapseLength: Double { didSet { defaults.set(timelapseLength, forKey: Key.timelapseLength) } }
     /// ビデオの種類（ふつう・スロー・空間ビデオ。F13）。モードの列で選ぶ
     var videoKind: VideoKind { didSet { defaults.set(videoKind.rawValue, forKey: Key.videoKind) } }
     /// 録音に使うマイク（F17）。MicChoice.id。既定は内蔵（自動）
@@ -205,6 +228,9 @@ final class AppSettings {
             Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
             Key.proBayer: false, Key.bracket: false, Key.recordExternal: false,
             Key.controlAssignment: ControlAssignment.bias.rawValue,
+            Key.videoNTSC: false, Key.videoCodec: VideoCodecChoice.hevc.rawValue, Key.proResKind: ProResKind.hq.rawValue,
+            Key.bitrate: BitrateLevel.high.rawValue, Key.stabilization: StabilizationChoice.standard.rawValue,
+            Key.flicker: FlickerChoice.off.rawValue, Key.timelapseInterval: 2.0, Key.timelapseLength: 0.0,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -229,7 +255,17 @@ final class AppSettings {
         spiralTurn = defaults.integer(forKey: Key.spiralTurn) & 3
         guideFrame = Self.loadGuideFrame(defaults)
         video = Self.videoSpec(resolution: defaults.string(forKey: Key.videoResolution), fps: defaults.integer(forKey: Key.videoFps),
-                               hdr: defaults.bool(forKey: Key.videoHDR), log: defaults.bool(forKey: Key.videoLog))
+                               hdr: defaults.bool(forKey: Key.videoHDR), log: defaults.bool(forKey: Key.videoLog),
+                               ntsc: defaults.bool(forKey: Key.videoNTSC))
+        videoCodec = VideoCodecChoice(rawValue: defaults.string(forKey: Key.videoCodec) ?? "") ?? .hevc
+        proResKind = ProResKind(rawValue: defaults.string(forKey: Key.proResKind) ?? "") ?? .hq
+        bitrate = BitrateLevel(rawValue: defaults.string(forKey: Key.bitrate) ?? "") ?? .high
+        stabilization = StabilizationChoice(rawValue: defaults.string(forKey: Key.stabilization) ?? "") ?? .standard
+        flicker = FlickerChoice(rawValue: defaults.string(forKey: Key.flicker) ?? "") ?? .off
+        let ti = defaults.double(forKey: Key.timelapseInterval)
+        timelapseInterval = Timelapse.intervals.contains(ti) ? ti : 2
+        let tl = defaults.double(forKey: Key.timelapseLength)
+        timelapseLength = Timelapse.lengths.contains(tl) ? tl : 0
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         lut = defaults.string(forKey: Key.lut)
@@ -274,13 +310,19 @@ final class AppSettings {
         return frame
     }
 
-    /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
-    private static func videoSpec(resolution: String?, fps: Int, hdr: Bool, log: Bool) -> VideoSpec {
+    /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps（23.98・29.97 を含む）だけ。
+    /// 細かいフレームレート（F33）と全面 4:3（F36）はプロの値として覚える（おまかせでは CameraModel が近い値にする）
+    private static func videoSpec(resolution: String?, fps: Int, hdr: Bool, log: Bool, ntsc: Bool = false) -> VideoSpec {
         let res = VideoResolution(rawValue: resolution ?? "") ?? .uhd
+        let known = VideoSpec.proFrameRates.contains { $0.fps == fps && $0.ntsc == ntsc }
         if log {
-            return VideoSpec(resolution: res, fps: VideoSpec.logFrameRates.contains(fps) ? fps : 30, hdr: false, log: true)
+            var s = VideoSpec(resolution: res == .openGate ? .uhd : res, fps: VideoSpec.logFrameRates.contains(fps) ? fps : 30, hdr: false, log: true)
+            s.ntsc = known && ntsc
+            return s
         }
-        return VideoSpec(resolution: res, fps: VideoSpec.frameRates.contains(fps) ? fps : 60, hdr: hdr)
+        var s = VideoSpec(resolution: res, fps: known ? fps : 60, hdr: hdr && res != .openGate)
+        s.ntsc = known && ntsc
+        return s
     }
 
     /// ロック中の拡張へ渡す設定（F10）
@@ -319,7 +361,8 @@ final class AppSettings {
         video = Self.videoSpec(resolution: c.videoResolution, fps: c.videoFps, hdr: c.videoHDR, log: c.videoLog ?? false)
         // シネマティックビデオはロック中の拡張では出さない（F19）。ふつうのビデオにする
         let kind = c.videoKind.flatMap(VideoKind.init(rawValue:)) ?? .normal
-        videoKind = kind == .cinematic ? .normal : kind
+        // タイムラプス（F33）も拡張では出さない（長く撮るものなので、アプリで撮る）
+        videoKind = kind == .cinematic || kind == .timelapse ? .normal : kind
         mic = c.mic ?? MicChoice.auto.id
         lut = c.lut
         if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }

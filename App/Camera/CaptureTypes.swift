@@ -47,15 +47,32 @@ enum PhotoResolution: Int, CaseIterable, Identifiable {
     var label: String { "HEIF \(rawValue)MP" }
 }
 
-/// ビデオの解像度（F2）
+/// ビデオの解像度（F2）。全面 4:3（F36。オープンゲート）はプロだけで、センサーの 4:3 の全体を使うフォーマットで録る
 enum VideoResolution: String, CaseIterable, Identifiable {
     case uhd = "4K"
     case hd = "1080p"
+    case openGate = "全面 4:3"
 
     var id: String { rawValue }
 
-    var width: Int32 { self == .uhd ? 3840 : 1920 }
-    var height: Int32 { self == .uhd ? 2160 : 1080 }
+    /// 寸法。全面 4:3 は機種のフォーマットで決まるので、ここは見積もりに使う目安（4032×3024）。実際の寸法は CameraState.videoWidth・videoHeight
+    var width: Int32 {
+        switch self {
+        case .uhd: return 3840
+        case .hd: return 1920
+        case .openGate: return 4032
+        }
+    }
+    var height: Int32 {
+        switch self {
+        case .uhd: return 2160
+        case .hd: return 1080
+        case .openGate: return 3024
+        }
+    }
+
+    /// おまかせでも選べる解像度
+    static let standard: [VideoResolution] = [.uhd, .hd]
 }
 
 /// ビデオの種類（F13）
@@ -68,6 +85,8 @@ enum VideoKind: String, CaseIterable, Identifiable {
     case spatial
     /// シネマティックビデオ（F19 の段階 4。背景をぼかして録る。30fps）
     case cinematic
+    /// タイムラプス（F33）。決めた間隔で 1 コマずつ撮り、30fps のビデオにする（写真の出力は使わない）
+    case timelapse
 
     var id: String { rawValue }
 
@@ -77,6 +96,7 @@ enum VideoKind: String, CaseIterable, Identifiable {
         case .slow: return "スロー"
         case .spatial: return "空間"
         case .cinematic: return "シネマティック"
+        case .timelapse: return "タイムラプス"
         }
     }
 }
@@ -84,11 +104,29 @@ enum VideoKind: String, CaseIterable, Identifiable {
 /// ビデオの記録形式：解像度・フレームレート・色（SDR／HDR／Log）・種類
 struct VideoSpec: Hashable {
     var resolution: VideoResolution
+    /// フレームレートの呼び名（23.98 は 24 と ntsc）
     var fps: Int
     var hdr: Bool
     /// ProRes・Apple Log で記録する（F13。4K30 まで）。hdr とは同時に使わない
     var log = false
     var kind: VideoKind = .normal
+    /// 1000/1001 倍のフレームレート（23.98・29.97・59.94。F33。プロだけ）
+    var ntsc = false
+
+    /// 1 秒あたりのコマ数（23.98 なら 23.976…）
+    var rate: Double { ntsc ? Double(fps) * 1000 / 1001 : Double(fps) }
+
+    /// 1 コマの長さ（23.98 は 1001/24000 秒）
+    var frameDuration: CMTime {
+        CMTime(value: ntsc ? 1001 : 1000, timescale: CMTimeScale(fps * 1000))
+    }
+
+    /// 画面に出すフレームレート（「23.98」「24」）
+    var fpsText: String { Self.rateText(fps: fps, ntsc: ntsc) }
+
+    static func rateText(fps: Int, ntsc: Bool) -> String {
+        ntsc ? String(format: "%.2f", Double(fps) * 1000 / 1001) : "\(fps)"
+    }
 
     /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」「4K 30 Log」「スロー 240」）
     var label: String {
@@ -96,12 +134,19 @@ struct VideoSpec: Hashable {
         case .slow: return "スロー \(fps)"
         case .spatial: return "空間 \(resolution.rawValue) \(fps)"
         case .cinematic: return "シネマ \(resolution.rawValue) \(fps)"
-        case .normal: return "\(resolution.rawValue) \(fps)" + (log ? " Log" : hdr ? " HDR" : "")
+        case .timelapse: return "タイムラプス \(resolution.rawValue)"
+        case .normal: return "\(resolution.rawValue) \(fpsText)" + (log ? " Log" : hdr ? " HDR" : "")
         }
     }
 
     /// ふつうのビデオで選べるフレームレート（120fps は機種が対応するときだけ。F13 の 4K・120fps）
     static let frameRates = [24, 30, 60, 120]
+    /// プロで選べるフレームレート（F33。機種が録れるものだけ出す）。(呼び名, 1000/1001 倍か)
+    static let proFrameRates: [(fps: Int, ntsc: Bool)] = [
+        (24, true), (24, false), (25, false), (30, true), (30, false), (48, false), (50, false), (60, true), (60, false), (100, false), (120, false),
+    ]
+    /// タイムラプスの記録のフレームレート
+    static let timelapseFps = 30
     /// Log（ProRes）で選べるフレームレート（4K60 の ProRes は本体への記録で落ちた。Phase 0 の T7g1）
     static let logFrameRates = [24, 30]
     static let slow = VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
@@ -181,6 +226,17 @@ struct CaptureConfig: Equatable {
     var bayer = false
     /// カメラコントロールに割り当てる値（F30。プロのあいだだけ）
     var control: ControlAssignment = .bias
+    // F33（プロのビデオ。おまかせでは使わない）
+    /// 形式（HEVC・H.264・ProRes）。Log はいつも ProRes
+    var codec: VideoCodecChoice = .hevc
+    /// ProRes の種類
+    var proRes: ProResKind = .hq
+    /// HEVC・H.264 のビットレート。nil はカメラの標準
+    var bitrate: BitrateLevel?
+    /// 手ぶれ補正の強さ。nil はいままでどおり（ふつうのビデオは auto、空間ビデオは cinematicExtendedEnhanced）
+    var stabilization: StabilizationChoice?
+    /// ちらつき防止（シャッター速度を自動にしているあいだ、明滅の周期の倍数に合わせる）
+    var flicker: FlickerChoice = .off
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）
