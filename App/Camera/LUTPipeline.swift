@@ -17,6 +17,11 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private let lock = NSLock()
     private var cube: LUTCube?
     private var strength: Double = 1
+    /// 写り（F19）。LUT の手前で当てる
+    private var look = LookSelection()
+    private var aspect = AspectRatio.r4x3
+    /// 端末が熱いあいだ、写りの重い効果を外す
+    private var light = false
     /// プレビューを描く（メインスレッドで LUTPreview につなぐ）
     let presenter = FramePresenter()
     private var context: CIContext { presenter.context }
@@ -38,10 +43,24 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         lock.unlock()
     }
 
-    private func current() -> (LUTCube?, Double) {
+    /// 写りと、写真の縦横比（その枠に合わせて四隅の暗さなどを掛ける）
+    func set(look: LookSelection, aspect: AspectRatio) {
+        lock.lock()
+        self.look = look
+        self.aspect = aspect
+        lock.unlock()
+    }
+
+    func set(light: Bool) {
+        lock.lock()
+        self.light = light
+        lock.unlock()
+    }
+
+    private func current() -> (LUTCube?, Double, LookSelection, AspectRatio, Bool) {
         lock.lock()
         defer { lock.unlock() }
-        return (cube, strength)
+        return (cube, strength, look, aspect, light)
     }
 
     // MARK: - フレーム
@@ -53,12 +72,17 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let (cube, strength) = current()
+        let (cube, strength, look, aspect, light) = current()
         var input = CIImage(cvPixelBuffer: pb)
         // 録画していないときは、画面の大きさに縮めてから当てる（48MP の写真のフォーマットでもプレビューを軽くする）
         if writer == nil {
             let s = presenter.fillScale(for: input.extent)
             if s < 1 { input = input.transformed(by: CGAffineTransform(scaleX: s, y: s)) }
+        }
+        // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
+        if !look.isEmpty, let k = LookKernels.shared,
+           let out = LookRender.preview(input, look: look, aspect: aspect, light: light, k: k) {
+            input = out
         }
         let image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
         if let writer {

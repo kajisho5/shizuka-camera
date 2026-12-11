@@ -1,4 +1,4 @@
-// 写り（F19）の計算。Core Image の Metal カーネル（project.yml の -fcikernel／-cikernel で組み込む）。
+// 写り（F19）の計算。Core Image の Metal カーネル（project.yml の -fcikernel で組み込む）。
 // 画素の値は Core Image の作業用の色空間（線形の光の sRGB、0〜1 を超える値もそのまま）で受け取る。
 // 大きさ（半径・ずれ）はどれも「この画像の画素」で受け取り、呼ぶ側が画像の辺に対する割合から直す。
 #include <CoreImage/CoreImage.h>

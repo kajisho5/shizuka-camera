@@ -1,0 +1,337 @@
+import AVFoundation
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Foundation
+import ImageIO
+
+/// 写り（F19）の Core Image カーネル（App/Camera/LookKernels.metal）。読めなければ nil（写りを当てずに知らせる）
+final class LookKernels: @unchecked Sendable {
+    static let shared: LookKernels? = try? LookKernels()
+
+    let distort: CIWarpKernel
+    let vignette, highlights, blend, grain: CIColorKernel
+    let chroma, streak: CIKernel
+    let boost, unboost, coc, layer, over, normalize, base, compose: CIColorKernel
+    let refine, blur: CIKernel
+
+    private struct Missing: Error {}
+
+    private init() throws {
+        guard let url = Bundle.main.url(forResource: "default", withExtension: "metallib") else { throw Missing() }
+        let lib = try Data(contentsOf: url)
+        func color(_ name: String) throws -> CIColorKernel { try CIColorKernel(functionName: name, fromMetalLibraryData: lib) }
+        func general(_ name: String) throws -> CIKernel { try CIKernel(functionName: name, fromMetalLibraryData: lib) }
+        distort = try CIWarpKernel(functionName: "lookDistort", fromMetalLibraryData: lib)
+        vignette = try color("lookVignette")
+        highlights = try color("lookHighlights")
+        blend = try color("lookBlend")
+        grain = try color("lookGrain")
+        chroma = try general("lookChroma")
+        streak = try general("lookStreak")
+        boost = try color("bokehBoost")
+        unboost = try color("bokehUnboost")
+        coc = try color("bokehCoc")
+        layer = try color("bokehLayer")
+        over = try color("bokehOver")
+        normalize = try color("bokehNormalize")
+        base = try color("bokehBase")
+        compose = try color("bokehCompose")
+        refine = try general("bokehRefine")
+        blur = try general("bokehBlur")
+    }
+}
+
+/// 写りの計算（プレビュー・写真で同じものを通す）。
+/// 順番：ゆがみ →（背景のボケ）→ にじみ・光の筋 → 色のずれ → 四隅の暗さ → 本体（色・明暗 → 輪郭 → 粒）。LUT は呼ぶ側が最後に当てる。
+/// 大きさは画素の数ではなく、写真の枠（frame。縦横比で切り抜いたあとの形）の辺に対する割合から決める。
+/// 途中で作れなかったら nil（呼ぶ側が、当てずに知らせる）
+enum LookRender {
+    /// 写真の枠の中心・対角の半分・短い辺・長い辺
+    struct Frame {
+        let rect: CGRect
+        var center: CIVector { CIVector(x: rect.midX, y: rect.midY) }
+        var halfDiagonal: Double { Double(hypot(rect.width, rect.height)) / 2 }
+        var short: Double { Double(min(rect.width, rect.height)) }
+        var long: Double { Double(max(rect.width, rect.height)) }
+    }
+
+    /// 画像を縮める（にじみ・光の筋のもとを小さい画像で作る）
+    static func scaled(_ image: CIImage, by s: Double) -> CIImage? {
+        let f = CIFilter.lanczosScaleTransform()
+        f.inputImage = image
+        f.scale = Float(s)
+        f.aspectRatio = 1
+        return f.outputImage
+    }
+
+    // MARK: レンズ
+
+    /// ゆがみ（たる形）。写真と奥行きの両方に同じものを掛ける
+    static func distort(_ image: CIImage, amount: Double, frame: Frame, k: LookKernels) -> CIImage? {
+        guard amount > 0.0005 else { return image }
+        let reach = CGFloat(amount * frame.halfDiagonal + 2)
+        return k.distort.apply(extent: image.extent, roiCallback: { _, r in r.insetBy(dx: -reach, dy: -reach) },
+                               image: image.clampedToExtent(), arguments: [frame.center, frame.halfDiagonal, amount])
+    }
+
+    /// にじみ・うすくかぶる光・強い光の輪と筋・色のずれ・四隅の暗さ（ボケのあとに掛ける）。
+    /// light は端末が熱いときのプレビュー用で、重いもの（にじみ・輪・筋・色のずれ）を外す
+    static func optics(_ input: CIImage, spec: LensSpec, strength s: Double, frame: Frame, light: Bool, k: LookKernels) -> CIImage? {
+        let extent = input.extent
+        var image = input
+        if !light {
+            // にじみ：光の一部（scatter）が半径 scatterRadius の広さに散る（散らない分 + 散った分 = もとの光の量）
+            if spec.scatter * s > 0.005 {
+                let blurred = image.clampedToExtent().applyingGaussianBlur(sigma: max(spec.scatterRadius * frame.short, 0.5)).cropped(to: extent)
+                let a = spec.scatter * s
+                guard let out = k.blend.apply(extent: extent, arguments: [image, blurred, 1 - a, CIVector(x: a, y: a, z: a)]) else { return nil }
+                image = out
+            }
+            if (spec.veil + spec.halo + spec.streak) * s > 0.005 {
+                // 小さい画像（長い辺 720）で作って重ねる。画像の辺に対する割合なので、プレビューでも 48MP でも同じ見え方
+                let f = min(1, 720 / frame.long)
+                guard let smallAll = scaled(image, by: f) else { return nil }
+                let small = smallAll.cropped(to: smallAll.extent.integral)
+                func enlarge(_ img: CIImage) -> CIImage {
+                    img.transformed(by: CGAffineTransform(scaleX: 1 / f, y: 1 / f)).cropped(to: extent)
+                }
+                if spec.veil * s > 0.005 {
+                    let v = spec.veil * s
+                    let wide = small.clampedToExtent().applyingGaussianBlur(sigma: 0.15 * frame.short * f).cropped(to: small.extent)
+                    guard let out = k.blend.apply(extent: extent, arguments: [image, enlarge(wide), 1 - v, CIVector(x: v, y: v, z: v)]) else { return nil }
+                    image = out
+                }
+                if (spec.halo + spec.streak) * s > 0.005 {
+                    guard let lights = k.highlights.apply(extent: small.extent, arguments: [small, 0.85, 3.0]) else { return nil }
+                    if spec.halo * s > 0.005 {
+                        // 強い光のまわりの輪：ふちの明るい円で集める（半径は短い辺の 3%）
+                        let r = 0.03 * frame.short * f
+                        let c = CIVector(x: frame.rect.midX * f, y: frame.rect.midY * f)
+                        let pad = CGFloat(r.rounded(.up) + 1)
+                        guard let ring = k.blur.apply(extent: small.extent, roiCallback: { _, rect in rect.insetBy(dx: -pad, dy: -pad) },
+                                                      arguments: [lights, r, c, frame.halfDiagonal * f, CIVector(x: 0, y: 1), CIVector(x: 8, y: 0)]) else { return nil }
+                        let a = 0.25 * spec.halo * s
+                        guard let out = k.blend.apply(extent: extent, arguments: [image, enlarge(ring), 1.0, CIVector(x: a, y: a * 0.9, z: a * 0.8)]) else { return nil }
+                        image = out
+                    }
+                    if spec.streak * s > 0.005 {
+                        // 横に伸びる青い筋：細かく集めてから広く集める（幅の 35% まで）
+                        let r = 0.35 * Double(small.extent.width)
+                        func pass(_ img: CIImage, _ radius: Double) -> CIImage? {
+                            let pad = CGFloat(radius.rounded(.up) + 1)
+                            return k.streak.apply(extent: small.extent, roiCallback: { _, rect in rect.insetBy(dx: -pad, dy: 0) }, arguments: [img, radius])
+                        }
+                        guard let fine = pass(lights, r / 9), let wide = pass(fine, r) else { return nil }
+                        let a = 2.0 * spec.streak * s
+                        guard let out = k.blend.apply(extent: extent, arguments: [image, enlarge(wide), 1.0, CIVector(x: 0.35 * a, y: 0.6 * a, z: a)]) else { return nil }
+                        image = out
+                    }
+                }
+            }
+            if spec.chroma * s > 0.0001 {
+                let a = spec.chroma * s
+                let reach = CGFloat(a * frame.halfDiagonal + 2)
+                guard let out = k.chroma.apply(extent: extent, roiCallback: { _, r in r.insetBy(dx: -reach, dy: -reach) },
+                                               arguments: [image.clampedToExtent(), frame.center, a]) else { return nil }
+                image = out
+            }
+        }
+        if spec.vignetteStops * s > 0.01 {
+            // cos⁴ 則：四隅（tanθ が最大）で 2^(−段) になるように tan²θ を決める
+            let tan2 = pow(2, spec.vignetteStops * s / 2) - 1
+            guard let out = k.vignette.apply(extent: extent, arguments: [image, frame.center, frame.halfDiagonal, tan2]) else { return nil }
+            image = out
+        }
+        return image
+    }
+
+    // MARK: 本体
+
+    /// 色・明暗（格子）→ 輪郭 → 粒
+    static func body(_ input: CIImage, look: BodyLook, strength s: Double, frame: Frame, light: Bool, k: LookKernels) -> CIImage? {
+        let extent = input.extent
+        var image = LUTApply.apply(look.cube, strength: s, to: input)
+        let edge = look.sharpen * s
+        if !light, abs(edge) > 0.01 {
+            if edge > 0 {
+                let f = CIFilter.unsharpMask()
+                f.inputImage = image.clampedToExtent()
+                f.radius = Float(max(frame.long * 0.0008, 1))
+                f.intensity = Float(edge)
+                guard let out = f.outputImage else { return nil }
+                image = out.cropped(to: extent)
+            } else {
+                let soft = image.clampedToExtent().applyingGaussianBlur(sigma: max(frame.long * 0.0007, 0.6)).cropped(to: extent)
+                let a = min(-edge * 2, 1)
+                guard let out = k.blend.apply(extent: extent, arguments: [image, soft, 1 - a, CIVector(x: a, y: a, z: a)]) else { return nil }
+                image = out
+            }
+        }
+        if look.grain * s > 0.001 {
+            // 粒の大きさは長い辺の約 1/2000。コマごとに違う乱数（位置をずらす）
+            let size = max(frame.long / 2000, 1)
+            let f = CIFilter.randomGenerator()
+            guard let noise = f.outputImage else { return nil }
+            let shift = CGAffineTransform(translationX: -CGFloat.random(in: 0...512), y: -CGFloat.random(in: 0...512))
+            let grains = noise.transformed(by: shift.concatenating(CGAffineTransform(scaleX: size, y: size)))
+            // 2 つの乱数の和（山形の分布）のばらつきは約 0.41。拡大して混ざる分（約 2/3）を補う
+            let amount = look.grain * s / 0.41 * (size > 1.5 ? 1.5 : 1)
+            guard let out = k.grain.apply(extent: extent, arguments: [image, grains, amount]) else { return nil }
+            image = out
+        }
+        return image
+    }
+
+    // MARK: プレビュー
+
+    /// プレビューの 1 コマに当てる（背景のボケは当てない。docs/03「F19 写り（写真）」）。aspect は写真の縦横比（その枠に合わせて掛ける）
+    static func preview(_ input: CIImage, look: LookSelection, aspect: AspectRatio, light: Bool, k: LookKernels) -> CIImage? {
+        let e = input.extent
+        var rect = e
+        if let c = PhotoCrop.cropRect(width: Int(e.width), height: Int(e.height), aspect: aspect) {
+            rect = c.offsetBy(dx: e.minX, dy: e.minY)
+        }
+        let frame = Frame(rect: rect)
+        var image = input
+        if let lens = look.lens {
+            let spec = lens.spec
+            guard let d = distort(image, amount: spec.distortion * look.lensStrength, frame: frame, k: k),
+                  let o = optics(d, spec: spec, strength: look.lensStrength, frame: frame, light: light, k: k) else { return nil }
+            image = o
+        }
+        if let b = look.body {
+            guard let o = body(image, look: b, strength: look.bodyStrength, frame: frame, light: light, k: k) else { return nil }
+            image = o
+        }
+        return image
+    }
+}
+
+/// 撮った 1 枚に写りを当てる仕事（別のスレッドへ渡す）
+struct LookJob: @unchecked Sendable {
+    var data: Data
+    var look: LookSelection
+    var aspect: AspectRatio
+    /// LUT も選んでいるとき（最後に当てる）
+    var lut: LUTCube?
+    var lutStrength = 1.0
+    /// ポートレートで取った奥行き（無ければ背景のボケは当てない）
+    var depth: AVDepthData?
+    /// 背景のボケを当てたいか（ポートレートでレンズを選んでいる）
+    var wantsBokeh = false
+    /// タップでピントを合わせた点（カメラの座標 0〜1）。無ければ顔、顔も無ければ中央
+    var focus: CGPoint?
+    /// 写真に画角（35mm 判に換算した焦点距離）が書かれていないときに使う値
+    var fallbackFocal35 = 24.0
+}
+
+enum LookPhotoResult: Sendable {
+    /// 書き直した写真。note は知らせること（奥行きが無くてボケを当てられなかった、など）
+    case done(Data, note: String?)
+    case failed
+}
+
+/// 写りを当てる仕事を 1 枚ずつ順に行う（48MP を同時にいくつも加工しない。連写でも順に仕上げる）
+actor LookWorker {
+    static let shared = LookWorker()
+
+    func run(_ job: LookJob) -> LookPhotoResult {
+        LookPhoto.apply(job)
+    }
+}
+
+/// 撮った写真に写りを当てて、同じ形式（HEIF など）で書き直す（PhotoLUT と同じ作り）。
+/// 縦横比の切り抜き → レンズ → 本体 → LUT を 1 回で行う。当てた画素だけを保存する（奥行き・HDR の補助データは引き継がない）
+enum LookPhoto {
+    /// 線形の光・0〜1 を超える値をそのまま扱う（ボケの計算に要る）
+    static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+    static let context = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh.rawValue,
+                                             .workingColorSpace: linear])
+
+    static let noDepthNote = "奥行きを取れなかったので、背景のボケなしで保存します"
+
+    static func apply(_ job: LookJob) -> LookPhotoResult {
+        guard let k = LookKernels.shared,
+              let src = CGImageSourceCreateWithData(job.data as CFData, nil),
+              let type = CGImageSourceGetType(src),
+              let raw = CIImage(data: job.data, options: [.applyOrientationProperty: false]) else { return .failed }
+        var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
+        let orientation = (props[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+        let space = raw.colorSpace ?? LUTApply.colorSpace
+
+        // 見たときの向き（上が上）に直してから計算する。光の筋は見た向きの横、楕円のボケは見た向きの縦になる
+        let upright = atOrigin(raw.oriented(orientation))
+        let full = upright.extent
+        var image = upright
+        var crop = full
+        if let c = PhotoCrop.cropRect(width: Int(full.width), height: Int(full.height), aspect: job.aspect) {
+            crop = c
+            image = atOrigin(upright.cropped(to: c))
+        }
+        let frame = LookRender.Frame(rect: image.extent)
+        var note: String?
+
+        if let lens = job.look.lens {
+            let spec = lens.spec
+            let s = job.look.lensStrength
+            guard let distorted = LookRender.distort(image, amount: spec.distortion * s, frame: frame, k: k) else { return .failed }
+            image = distorted
+            if job.wantsBokeh {
+                if let depth = job.depth {
+                    let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+                    let focal = (exif?[kCGImagePropertyExifFocalLenIn35mmFilm] as? Double).flatMap { $0 > 1 ? $0 : nil } ?? job.fallbackFocal35
+                    let request = LookBokeh.Request(spec: spec, strength: s, focal35: focal, depth: depth, orientation: orientation,
+                                                    fullSize: full.size, crop: crop, focus: job.focus, photo: job.data)
+                    switch LookBokeh.render(image, request: request, frame: frame, context: context, k: k) {
+                    case .image(let out): image = out
+                    case .noDepth: note = noDepthNote
+                    case .failed: return .failed
+                    }
+                } else {
+                    note = noDepthNote
+                }
+            }
+            guard let o = LookRender.optics(image, spec: spec, strength: s, frame: frame, light: false, k: k) else { return .failed }
+            image = o
+        }
+        if let b = job.look.body {
+            guard let o = LookRender.body(image, look: b, strength: job.look.bodyStrength, frame: frame, light: false, k: k) else { return .failed }
+            image = o
+        }
+        if let lut = job.lut {
+            image = LUTApply.apply(lut, strength: job.lutStrength, to: image)
+        }
+
+        // 画素の向きを元に戻して書く（向きの情報は元のまま残す）
+        let back = atOrigin(image.oriented(inverse(orientation)))
+        guard let cg = context.createCGImage(back, from: back.extent, format: .RGBA8, colorSpace: space) else { return .failed }
+        props[kCGImagePropertyPixelWidth] = cg.width
+        props[kCGImagePropertyPixelHeight] = cg.height
+        if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            exif[kCGImagePropertyExifPixelXDimension] = cg.width
+            exif[kCGImagePropertyExifPixelYDimension] = cg.height
+            props[kCGImagePropertyExifDictionary] = exif
+        }
+        props[kCGImageDestinationLossyCompressionQuality] = 0.92
+        let buf = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(buf, type, 1, nil) else { return .failed }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return .failed }
+        return .done(buf as Data, note: note)
+    }
+
+    /// 画像の左下を原点に置き直す
+    static func atOrigin(_ image: CIImage) -> CIImage {
+        let e = image.extent
+        return e.origin == .zero ? image : image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+    }
+
+    /// 向きを元に戻すときの向き（90 度の回転だけが逆になる。ほかは 2 回掛けると元に戻る）
+    static func inverse(_ o: CGImagePropertyOrientation) -> CGImagePropertyOrientation {
+        switch o {
+        case .right: return .left
+        case .left: return .right
+        default: return o
+        }
+    }
+}

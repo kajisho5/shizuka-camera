@@ -142,6 +142,10 @@ struct CaptureConfig: Equatable {
     var manualAudio = false
     /// LUT を当てる（F15）。中身と強さは CaptureEngine.setLUT で渡す（強さを変えても組み直さない）
     var lut = false
+    /// ポートレート（F19）。奥行きを一緒に取れるカメラ（背面は 2 つのカメラ、前面は TrueDepth）で撮る
+    var portrait = false
+    /// 写り（F19）を当てる。中身と強さは CaptureEngine.setLook で渡す（強さを変えても組み直さない）
+    var look = false
 }
 
 /// 写真の縦横比（F14）。名前は「長い辺:短い辺」ではなく一般の呼び方。縦持ちでは縦長、横持ちでは横長になる。

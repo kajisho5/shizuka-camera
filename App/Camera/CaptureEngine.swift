@@ -66,6 +66,14 @@ struct CameraState: Equatable {
     var spatialAvailable = false
     /// 前後同時撮影（F16）で動いている
     var dual = false
+    /// ポートレート（F19）を使える機種か（奥行きを取れるカメラがあるか。モードの列に出すか）
+    var portraitAvailable = false
+    /// ポートレートで動いている
+    var portrait = false
+    /// ポートレートで、奥行きを一緒に取れる状態か（取れなければ背景のボケは当てられない）
+    var depth = false
+    /// 端末が熱い（写りのプレビューを軽くしている。F19）
+    var hot = false
     /// 組み直した回数。画面は、切り替えの間のぼかしを外す合図に使う
     var configGeneration = 0
 
@@ -102,6 +110,10 @@ struct CapturedPhoto {
     var isRAW = false
     /// もう仕上げてある（前後同時撮影の静止画。LUT も当ててある）。切り抜き・LUT をしない
     var finished = false
+    /// ポートレートで一緒に取った奥行き（F19）
+    var depth: AVDepthData?
+    /// 撮ったときにタップで合わせていたピントの点（カメラの座標 0〜1）。合わせていなければ nil
+    var focus: CGPoint?
 }
 
 /// 撮影の結果
@@ -162,6 +174,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var spatialUnsupported = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
+    /// 奥行きを取るあいだ使える倍率の範囲（ポートレート。空なら制限なし）
+    private var depthZoom: [ClosedRange<CGFloat>] = []
+    /// タップで合わせたピントの点（中央の自動に戻ったら nil）。ボケのピントの位置に使う
+    private var focusPoint: CGPoint?
+    private var pressureObservation: NSKeyValueObservation?
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
@@ -257,6 +274,19 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
     }
 
+    /// 奥行きを取れる背面のカメラ（2 つのカメラの組）。F19 のポートレート
+    private func depthBack() -> AVCaptureDevice? {
+        for t in [AVCaptureDevice.DeviceType.builtInDualWideCamera, .builtInDualCamera] {
+            if let d = AVCaptureDevice.default(t, for: .video, position: .back) { return d }
+        }
+        return nil
+    }
+
+    /// 奥行きを取れる前面のカメラ（TrueDepth）
+    private func depthFront() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+    }
+
     /// 超広角に対するメインのカメラの倍率（仮想カメラの最初の切り替え点）。超広角を含む仮想カメラが無ければ nil
     private func ultraToMainRatio() -> Double? {
         for t in [AVCaptureDevice.DeviceType.builtInTripleCamera, .builtInDualWideCamera] {
@@ -280,6 +310,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func computeVideoKinds() {
         state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
         state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil
+        state.portraitAvailable = depthBack() != nil || depthFront() != nil
     }
 
     private func computePhotoOptions() -> [PhotoResolution] {
@@ -310,9 +341,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
         var photoRes: PhotoResolution?
         var target: AVCaptureDevice?
+        // ポートレート：奥行きを取れるカメラ。選んだ側に無ければ反対側、どちらにも無ければふつうの写真として組む
+        let portraitTarget: AVCaptureDevice? = c.mode == .photo && c.portrait
+            ? (c.front ? depthFront() ?? depthBack() : depthBack() ?? depthFront()) : nil
+        let portrait = portraitTarget != nil
         switch c.mode {
         case .photo:
-            if c.front {
+            if let portraitTarget {
+                // 寸法は機種の標準（12MP）。奥行きつきで確実に撮れる組み合わせ（Apple の説明の形）にする
+                target = portraitTarget
+            } else if c.front {
                 target = frontCamera()
             } else {
                 // 選んだ解像度が使えない機種では、使えるほうにする（どちらも無ければ機種の標準）
@@ -353,6 +391,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.automaticallyConfiguresApplicationAudioSession = autoAudio
         }
         session.beginConfiguration()
+        if !portrait, photoOutput.isDepthDataDeliveryEnabled {
+            photoOutput.isDepthDataDeliveryEnabled = false
+        }
         if device != dev {
             let old = input
             if let old { session.removeInput(old) }
@@ -377,7 +418,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(dataOutput)
             detector.reset()
         }
-        if c.mode == .photo {
+        if c.mode == .photo && !portrait {
             if !session.outputs.contains(metadataOutput), session.canAddOutput(metadataOutput) {
                 session.addOutput(metadataOutput)
                 metadataOutput.setMetadataObjectsDelegate(qrReader, queue: qrReader.queue)
@@ -389,7 +430,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(metadataOutput)
         }
         // LUT（F15）：書類では使わない。ビデオで当てるときは MovieFileOutput の代わりに AVAssetWriter で記録する
-        let wantsLUT = c.lut && c.mode != .document
+        // 写り（F19）も同じ経路（コマを受け取って加工したプレビューを重ねる）を使う
+        let wantsLUT = (c.lut || c.look) && c.mode != .document
         if c.mode == .video && !wantsLUT {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
@@ -532,7 +574,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             photoOutput.maxPhotoDimensions = photoDims
         }
         // Apple ProRAW（F13）。対応はフォーマットで変わるので、フォーマットを決めたあとで確かめる
-        let rawSupported = c.mode == .photo && photoOutput.isAppleProRAWSupported
+        let rawSupported = c.mode == .photo && !portrait && photoOutput.isAppleProRAWSupported
         if photoOutput.isAppleProRAWEnabled != (c.raw && rawSupported) {
             photoOutput.isAppleProRAWEnabled = c.raw && rawSupported
         }
@@ -549,6 +591,27 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
         }
+
+        // ポートレート（F19）：奥行きを一緒に取る。使える倍率が決まっているので、先に倍率をその中に入れてから有効にする
+        depthZoom = []
+        if portrait, photoOutput.isDepthDataDeliverySupported {
+            let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
+            if !ranges.isEmpty {
+                let snapped = Self.snap(device.videoZoomFactor, to: ranges)
+                if snapped != device.videoZoomFactor, (try? device.lockForConfiguration()) != nil {
+                    device.videoZoomFactor = snapped
+                    device.unlockForConfiguration()
+                }
+            }
+            if !photoOutput.isDepthDataDeliveryEnabled {
+                session.beginConfiguration()
+                photoOutput.isDepthDataDeliveryEnabled = true
+                session.commitConfiguration()
+            }
+            if photoOutput.isDepthDataDeliveryEnabled { depthZoom = ranges }
+        }
+        state.portrait = portrait
+        state.depth = portrait && photoOutput.isDepthDataDeliveryEnabled
 
         if c.mode == .document, let conn = dataOutput.connection(with: .video) {
             // 縦持ちの向きでフレームを受け取る（検出した四隅をそのままプレビューと写真に重ねられる）
@@ -579,6 +642,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         configureZoomRange()
         resetFocus()
         observeSubjectArea()
+        observePressure()
         makeRotationCoordinator()
         applyZoom(display: zoom, ramp: false, allowSwitch: false)
         if wantTorch { applyTorch(true) }
@@ -740,6 +804,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.displayZoom = now
             return
         }
+        if !depthZoom.isEmpty {
+            // 奥行きを取るあいだは、決まった倍率（か、その範囲）だけ。範囲が続いているときは、その中の 2 倍も出す
+            var presets: [Double] = []
+            for r in depthZoom {
+                presets.append(Double(r.lowerBound) * m)
+                if r.lowerBound * 2 <= r.upperBound { presets.append(Double(r.lowerBound) * 2 * m) }
+            }
+            presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).sorted()
+            let low = (depthZoom.map { Double($0.lowerBound) }.min() ?? minF) * m
+            let high = (depthZoom.map { Double($0.upperBound) }.max() ?? maxF) * m
+            state.zoomPresets = device.position == .front ? [presets.first ?? 1] : presets
+            state.minDisplayZoom = low
+            state.maxDisplayZoom = min(high, max(presets.max() ?? low, low) * 2.5)
+            return
+        }
         if in48 {
             // 48MP は単体カメラ：0.5 倍は超広角、1〜2 倍はメインのカメラ（2 倍は中央の切り出し）。F3
             var presets: [Double] = []
@@ -789,8 +868,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
         guard let device, !zoomLocked else { return }
-        let clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
-        let factor = CGFloat(clamped / displayScale)
+        var clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
+        var factor = CGFloat(clamped / displayScale)
+        var ramp = ramp
+        if !depthZoom.isEmpty {
+            // 範囲の外に設定すると例外になる（Apple の説明）。いちばん近い使える倍率にして、途中を通る滑らかな変化は使わない
+            factor = Self.snap(factor, to: depthZoom)
+            clamped = Double(factor) * displayScale
+            ramp = false
+        }
         do {
             try device.lockForConfiguration()
             if ramp {
@@ -803,6 +889,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } catch {
             // 設定できなかったときは今の倍率のまま（表示も変えない）
         }
+    }
+
+    /// 使える範囲の中でいちばん近い倍率
+    private static func snap(_ factor: CGFloat, to ranges: [ClosedRange<CGFloat>]) -> CGFloat {
+        if ranges.contains(where: { $0.contains(factor) }) { return factor }
+        let bounds = ranges.flatMap { [$0.lowerBound, $0.upperBound] }
+        return bounds.min { abs($0 - factor) < abs($1 - factor) } ?? factor
     }
 
     // MARK: - ピントと明るさ（F4）
@@ -828,6 +921,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 device.unlockForConfiguration()
                 self.state.locked = lock
                 self.state.exposureBias = 0
+                self.focusPoint = point
                 self.publish()
             } catch {}
         }
@@ -855,6 +949,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             device.unlockForConfiguration()
             state.locked = false
             state.exposureBias = 0
+            focusPoint = nil
         } catch {}
     }
 
@@ -884,6 +979,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.queue.async {
                 guard !self.state.locked else { return }
                 self.resetFocus()
+                self.publish()
+            }
+        }
+    }
+
+    /// 端末の熱の状態を見る（F19）。上がったら写りのプレビューを軽くして、画面に注意を出す
+    private func observePressure() {
+        pressureObservation = device?.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
+            let level = d.systemPressureState.level
+            let hot = level == .serious || level == .critical || level == .shutdown
+            guard let self else { return }
+            self.queue.async {
+                guard self.state.hot != hot else { return }
+                self.state.hot = hot
+                self.lut.set(light: hot)
                 self.publish()
             }
         }
@@ -1036,6 +1146,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lut.set(cube: cube, strength: strength)
     }
 
+    /// 写りと強さを変える（F19）。プレビューに次のコマから効く。写真には撮ったあとで当てる（LookPhoto）
+    func setLook(_ look: LookSelection, aspect: AspectRatio) {
+        lut.set(look: look, aspect: aspect)
+    }
+
     /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。
     /// 数値の帯（DESIGN.md の案 B）に出す、いまの露出の値を読む。カメラが動いていなければ nil
     func readExposure(_ done: @escaping @MainActor (ExposureReading?) -> Void) {
@@ -1092,8 +1207,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
             settings.photoQualityPrioritization = .quality
             settings.flashMode = .off
+            // ポートレート（F19）：奥行きを一緒に取る。写真のファイルには入れない（当てた画素だけを保存するため）
+            if rawType == nil, self.state.depth, self.photoOutput.isDepthDataDeliveryEnabled {
+                settings.isDepthDataDeliveryEnabled = true
+                settings.embedsDepthDataInPhoto = false
+            }
             let id = settings.uniqueID
-            let processor = PhotoProcessor(willCapture: willCapture) { result in
+            let processor = PhotoProcessor(willCapture: willCapture, focus: self.focusPoint) { result in
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(result) }
             }
@@ -1113,11 +1233,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let willCapture: @MainActor () -> Void
     private let completion: (CaptureResult) -> Void
+    private let focus: CGPoint?
     private var photo: CapturedPhoto?
     private var errorText: String?
 
-    init(willCapture: @escaping @MainActor () -> Void, completion: @escaping (CaptureResult) -> Void) {
+    init(willCapture: @escaping @MainActor () -> Void, focus: CGPoint? = nil, completion: @escaping (CaptureResult) -> Void) {
         self.willCapture = willCapture
+        self.focus = focus
         self.completion = completion
     }
 
@@ -1133,7 +1255,7 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         if let error {
             errorText = error.localizedDescription
         } else if let d = photo.fileDataRepresentation() {
-            self.photo = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto)
+            self.photo = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto, depth: photo.depthData, focus: focus)
         } else {
             errorText = "画像のデータを取り出せませんでした"
         }

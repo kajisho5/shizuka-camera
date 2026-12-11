@@ -1,0 +1,255 @@
+import Foundation
+
+/// 写り（F19）。カメラ本体の画づくりとレンズの描写に似せた、疑似の効果。
+/// 名前は写りの特徴だけで付ける（実在の製品を思わせる名前・色・形は使わない。docs/02 F19）。
+/// 数値はどれも強さ 100% のときの設計の目安で、実機の画像を見て決め直す。
+
+/// 本体（色・明暗・粒・輪郭）
+enum BodyLook: String, CaseIterable, Identifiable, Sendable {
+    case skin, press, sky, deep, grain
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .skin: return "ふんわり肌色"
+        case .press: return "硬めの報道"
+        case .sky: return "澄んだ青空"
+        case .deep: return "深みの色"
+        case .grain: return "粒のフィルム"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .skin: return "肌を明るく、影をやわらかく"
+        case .press: return "明暗をはっきり、輪郭をくっきり"
+        case .sky: return "青と緑をあざやかに、少し涼しく"
+        case .deep: return "暗い所を締めて、色を濃く"
+        case .grain: return "細かい粒と、少しあせた色"
+        }
+    }
+
+    /// 帯と S-10 の見本の色（0〜1）
+    var swatch: [Double] {
+        switch self {
+        case .skin: return [0.79, 0.63, 0.54]
+        case .press: return [0.35, 0.37, 0.40]
+        case .sky: return [0.31, 0.53, 0.72]
+        case .deep: return [0.42, 0.25, 0.22]
+        case .grain: return [0.55, 0.51, 0.44]
+        }
+    }
+
+    /// 輪郭（正は強める、負は弱める。1 で 100%）
+    var sharpen: Double {
+        switch self {
+        case .skin: return -0.3
+        case .press: return 0.4
+        case .grain: return -0.2
+        case .sky, .deep: return 0
+        }
+    }
+
+    /// 粒（明るさのむらの大きさ。0.03 で約 3%。中くらいの明るさで最大）
+    var grain: Double { self == .grain ? 0.03 : 0 }
+
+    // MARK: 色と明暗（sRGB の値 0〜1 で計算し、33³ の格子にする。LUT と同じ当て方）
+
+    private static func luma(_ r: Float, _ g: Float, _ b: Float) -> Float { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+
+    private static func saturate(_ r: Float, _ g: Float, _ b: Float, _ s: Float) -> (Float, Float, Float) {
+        let y = luma(r, g, b)
+        return (y + (r - y) * s, y + (g - y) * s, y + (b - y) * s)
+    }
+
+    /// 明暗の差（なめらかな S 字）。percent は中間の傾きの増減（0.12 で +12%）
+    private static func contrast(_ x: Float, _ percent: Float) -> Float {
+        let s = x * x * (3 - 2 * x)
+        return x + (s - x) * percent * 2
+    }
+
+    /// 影を持ち上げる（正）・下げる（負）。黒と白は動かさない。amount 0.15 で、暗めの所が約 0.06 上がる
+    private static func shadow(_ x: Float, _ amount: Float) -> Float {
+        x + amount * 2.7 * x * (1 - x) * (1 - x)
+    }
+
+    /// 明るい所の上のほう（start より上）をなだらかに丸める。power が大きいほど強い
+    private static func shoulder(_ x: Float, from start: Float, power: Float) -> Float {
+        guard x > start else { return x }
+        let t = (x - start) / (1 - start)
+        return start + (1 - start) * (1 - pow(1 - t, power))
+    }
+
+    func transform(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
+        var (r, g, b) = (r, g, b)
+        func each(_ f: (Float) -> Float) { r = f(r); g = f(g); b = f(b) }
+        switch self {
+        case .skin:
+            // 暖かい側へ約 150K、彩度 −5%、肌色（赤 > 緑 > 青）をわずかに赤寄りへ
+            r *= 1.02; b *= 0.975
+            (r, g, b) = Self.saturate(r, g, b, 0.95)
+            if r > g, g > b { g -= 0.02 * min((r - b) * 2, 1) * (r - b) }
+            each { Self.shoulder(Self.shadow($0, 0.15), from: 0.8, power: 1.3) }
+        case .press:
+            (r, g, b) = Self.saturate(r, g, b, 0.92)
+            each { Self.contrast($0, 0.12) }
+        case .sky:
+            // 涼しい側へ約 200K、青〜緑だけ彩度 +15%
+            r *= 0.975; b *= 1.03
+            let cool = min(max((max(g, b) - r) * 3, 0), 1)
+            (r, g, b) = Self.saturate(r, g, b, 1 + 0.15 * cool)
+            each { Self.contrast($0, 0.05) }
+        case .deep:
+            (r, g, b) = Self.saturate(r, g, b, 1.10)
+            each { Self.shoulder(Self.contrast(Self.shadow($0, -0.10), 0.08), from: 0.75, power: 1.6) }
+        case .grain:
+            (r, g, b) = Self.saturate(r, g, b, 0.90)
+            // 影をわずかに緑寄り、明るい所を暖かく、黒を少し浮かせる
+            let y = min(max(Self.luma(r, g, b), 0), 1)
+            g += 0.012 * (1 - y) * (1 - y)
+            r += 0.015 * y * y
+            b -= 0.015 * y * y
+            each { 0.03 + $0 * 0.97 }
+        }
+        return (min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
+    }
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [BodyLook: LUTCube] = [:]
+
+    /// 色と明暗の格子（一度作ったら使い回す）
+    var cube: LUTCube {
+        Self.cacheLock.lock()
+        defer { Self.cacheLock.unlock() }
+        if let c = Self.cache[self] { return c }
+        let n = 33
+        var rgba = [Float]()
+        rgba.reserveCapacity(n * n * n * 4)
+        let d = Float(n - 1)
+        for bi in 0..<n {
+            for gi in 0..<n {
+                for ri in 0..<n {
+                    let (r, g, b) = transform(Float(ri) / d, Float(gi) / d, Float(bi) / d)
+                    rgba.append(r); rgba.append(g); rgba.append(b); rgba.append(1)
+                }
+            }
+        }
+        let c = LUTCube(size: n, data: rgba.withUnsafeBufferPointer { Data(buffer: $0) })
+        Self.cache[self] = c
+        return c
+    }
+}
+
+/// レンズ（ボケ・四隅の暗さ・ゆがみ・にじみ・色のずれ・光の筋）
+enum LensLook: String, CaseIterable, Identifiable, Sendable {
+    case street35, fast50, softPortrait, vintage, cinema
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .street35: return "35mm 街角風"
+        case .fast50: return "50mm F1.4 風"
+        case .softPortrait: return "やわらか人物風"
+        case .vintage: return "昔のレンズ風"
+        case .cinema: return "映画風ボケ"
+        }
+    }
+
+    /// S-10 と、奥行きを使えるとき（ポートレート）の説明
+    var detail: String {
+        switch self {
+        case .street35: return "少し広め。四隅をわずかに暗く"
+        case .fast50: return "背景を大きくぼかす。四隅を少し暗く"
+        case .softPortrait: return "光をふわっとにじませ、背景をぼかす"
+        case .vintage: return "四隅を暗く、光のにじみと色のずれ"
+        case .cinema: return "縦長の楕円のボケと、横に伸びる光"
+        }
+    }
+
+    /// 奥行きを使えない撮り方（ふつうの写真）で効くもの
+    var detailWithoutDepth: String {
+        switch self {
+        case .street35: return "四隅をわずかに暗く"
+        case .fast50: return "四隅を少し暗く"
+        case .softPortrait: return "光をふわっとにじませる"
+        case .vintage: return "四隅を暗く、光のにじみと色のずれ"
+        case .cinema: return "強い光が横に伸びる"
+        }
+    }
+
+    /// 見本の図の種類（帯と S-10）
+    enum Sample { case small, large, soft, ring, oval }
+
+    var sample: Sample {
+        switch self {
+        case .street35: return .small
+        case .fast50: return .large
+        case .softPortrait: return .soft
+        case .vintage: return .ring
+        case .cinema: return .oval
+        }
+    }
+
+    var spec: LensSpec {
+        switch self {
+        case .street35:
+            return LensSpec(fNumber: 2.0, zoom: 1.5, catEye: 0.2, vignetteStops: 0.5, distortion: 0.01)
+        case .fast50:
+            return LensSpec(fNumber: 1.4, zoom: 2, catEye: 0.6, ring: 0.15, vignetteStops: 1.0, scatter: 0.06, scatterRadius: 0.006)
+        case .softPortrait:
+            return LensSpec(fNumber: 1.2, catEye: 0.3, soft: 0.5, vignetteStops: 0.7, scatter: 0.30, scatterRadius: 0.01)
+        case .vintage:
+            return LensSpec(fNumber: 2.0, catEye: 0.45, ring: 1.5, vignetteStops: 1.5, distortion: 0.015,
+                            scatter: 0.18, scatterRadius: 0.012, veil: 0.08, chroma: 0.0015, halo: 0.5)
+        case .cinema:
+            return LensSpec(fNumber: 1.4, squeeze: 1.5, vignetteStops: 0.7, distortion: 0.02, streak: 1)
+        }
+    }
+}
+
+/// レンズの数値。ボケは「35mm 判のカメラに、いまの画角と同じ焦点距離・この絞り値のレンズを付けた」として計算する（LookBokeh）
+struct LensSpec: Sendable, Equatable {
+    /// 絞り値（F）。小さいほどボケが大きい
+    var fNumber: Double
+    /// 選んだときに 1 回だけ動かす倍率（「mm」の付くレンズ。倍率 1 を 24mm 相当として 35mm→1.5、50mm→2）
+    var zoom: Double?
+    /// 口径食：四隅でボケがレモン形に欠ける量（絞りの円を欠く、もう 1 つの円のずれ ÷ 半径。0 で欠けない）
+    var catEye = 0.0
+    /// ボケの横の縮み（1.5 で縦横 1.5:1 の縦長の楕円）
+    var squeeze = 1.0
+    /// ボケのふちの輪の強さ
+    var ring = 0.0
+    /// ボケをふちへ向かって弱める量（やわらかいボケ）
+    var soft = 0.0
+    /// 四隅の暗さ（段。1 で半分の明るさ）
+    var vignetteStops = 0.0
+    /// たる形のゆがみ（四隅でのずれの割合。0.01 で 1%）
+    var distortion = 0.0
+    /// にじみ：光のうち広がる割合と、広がる半径（短い辺に対する割合）
+    var scatter = 0.0
+    var scatterRadius = 0.0
+    /// 画面全体にうすくかぶる光（明暗の差が下がる）
+    var veil = 0.0
+    /// 色のずれ（四隅で赤と青がずれる量。中心からの距離に対する割合）
+    var chroma = 0.0
+    /// 強い光のまわりのうすい輪
+    var halo = 0.0
+    /// 強い光から横に伸びる青い筋
+    var streak = 0.0
+}
+
+/// いま当てる写り（本体・レンズと、それぞれの強さ 0〜1）
+struct LookSelection: Sendable, Equatable {
+    var body: BodyLook?
+    var bodyStrength = 1.0
+    var lens: LensLook?
+    var lensStrength = 1.0
+
+    var isEmpty: Bool { body == nil && lens == nil }
+
+    /// 強さの保存に使う名前（本体・レンズの 1 つずつに覚える）
+    static func key(_ b: BodyLook) -> String { "body:\(b.rawValue)" }
+    static func key(_ l: LensLook) -> String { "lens:\(l.rawValue)" }
+}
