@@ -150,6 +150,8 @@ struct CameraScreen: View {
         .onChange(of: settings.distortionCorrection) { _, _ in model.applyConfig() }
         // レンズの汚れの検出（F38）
         .onChange(of: settings.smudgeNotice) { _, _ in model.applyConfig() }
+        // 被写体の追従（F40）
+        .onChange(of: settings.proTracking) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
         .onChange(of: settings.mode) { _, _ in closeStrips() }
@@ -476,7 +478,7 @@ struct CameraScreen: View {
         default:
             PreviewView(
                 session: model.engine.session,
-                onLayer: { model.engine.attach(previewLayer: $0) },
+                onLayer: { model.attach(previewLayer: $0) },
                 onTap: { model.tap(at: $0, devicePoint: $1) },
                 onLongPress: { model.longPress(at: $0, devicePoint: $1) },
                 onVerticalDrag: { model.verticalDrag($0, ended: $1) },
@@ -589,6 +591,13 @@ struct CameraScreen: View {
                 }
                 if model.dualRunning {
                     PiPHandle(corner: settings.dualCorner, size: size, swapped: model.dualSwapped) { model.moveDual(to: $0) }
+                }
+                if let r = model.trackedRect, model.cam.tracking {
+                    TrackBox()
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.1), value: r)
+                        .allowsHitTesting(false)
                 }
                 if let p = model.focusPoint {
                     FocusBox(locked: model.cam.locked, bias: model.cam.exposureBias)
@@ -725,7 +734,12 @@ struct CameraScreen: View {
                                                        duration: settings.rackDuration,
                                                        go: { model.rackFocus(slot: $0) },
                                                        store: { model.storeRack(slot: $0) },
-                                                       setDuration: { settings.rackDuration = $0 }))
+                                                       setDuration: { settings.rackDuration = $0 }),
+                                 // 使えないフォーマットでも、オンのままならボタンを出す（オフに戻せるように）
+                                 tracking: model.cam.trackingAvailable || settings.proTracking ? settings.proTracking : nil,
+                                 trackingUsable: model.cam.trackingAvailable,
+                                 trackingLocked: model.cam.recording,
+                                 setTracking: { settings.proTracking = $0 })
                     }
                     if lutOpen && showsLUT {
                         LUTStrip(store: LUTStore.shared, selected: model.lutInfo?.id,
@@ -1096,6 +1110,23 @@ private struct FocusBox: View {
             }
         }
         .onAppear { withAnimation(.easeOut(duration: 0.2)) { appear = true } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// 被写体の追従（F40）：追っている物を囲む枠。四隅だけを描く（ピントの枠と見分ける）
+private struct TrackBox: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let l = min(16, min(size.width, size.height) / 3)
+            var p = Path()
+            let w = size.width, h = size.height
+            p.move(to: CGPoint(x: 0, y: l)); p.addLine(to: .zero); p.addLine(to: CGPoint(x: l, y: 0))
+            p.move(to: CGPoint(x: w - l, y: 0)); p.addLine(to: CGPoint(x: w, y: 0)); p.addLine(to: CGPoint(x: w, y: l))
+            p.move(to: CGPoint(x: w, y: h - l)); p.addLine(to: CGPoint(x: w, y: h)); p.addLine(to: CGPoint(x: w - l, y: h))
+            p.move(to: CGPoint(x: l, y: h)); p.addLine(to: CGPoint(x: 0, y: h)); p.addLine(to: CGPoint(x: 0, y: h - l))
+            ctx.stroke(p, with: .color(Theme.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }
         .accessibilityHidden(true)
     }
 }

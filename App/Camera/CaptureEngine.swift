@@ -69,6 +69,10 @@ struct CameraState: Equatable {
     var distortionCorrectionAvailable = false
     /// いまのフォーマットでレンズの汚れの検出を使える（F38。設定に行を出す）
     var smudgeDetectionAvailable = false
+    /// 被写体の追従（F40）を使えるか（プロ・写真かビデオ・いまのフォーマットが対応）
+    var trackingAvailable = false
+    /// 追従で物を追っているか
+    var tracking = false
     /// 24MP で使える望遠の倍率（無ければ nil）。記録形式のシートの説明に使う
     var telephotoZoom: Double?
     /// いまの構成で Apple ProRAW を使えるか（F13）
@@ -317,6 +321,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     override init() {
         super.init()
+        qrReader.onTrackedBounds = { [weak self] b in self?.trackedBounds(b) }
         lut.onBokehPreview = { [weak self] s in
             guard let self else { return }
             self.queue.async { self.bokehPreviewChanged(s) }
@@ -343,6 +348,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         get { qrReader.onRead }
         set { qrReader.onRead = newValue }
     }
+
+    /// 追従（F40）で追っている物の範囲（メタデータの出力の座標 0〜1。追っていなければ nil）。メインスレッドで呼ぶ
+    var onTracked: (@MainActor (CGRect?) -> Void)?
 
     /// 書類のモードで紙の四隅を検出したとき（見つからなければ nil。メインスレッドで呼ぶ）
     var onDocument: (@MainActor (DocQuad?) -> Void)? {
@@ -571,6 +579,118 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         d.unlockForConfiguration()
     }
 
+    // MARK: - 被写体の追従（F40。プロ）
+
+    /// タップで追従を始めた（キューの上で触る）。追っている物がいるかは state.tracking
+    private var trackingOn = false
+    private var trackingObservation: NSKeyValueObservation?
+    /// 明るさを追っている物に合わせた時刻と場所（合わせすぎないように間をあける）
+    private var trackingExposureAt: CFTimeInterval = 0
+    private var trackingExposurePoint: CGPoint?
+
+    /// 追従を始められるか：プロで選んでいて、いまのフォーマットが対応し、ピントが自動で、シネマティックでない
+    private func trackingReady(_ d: AVCaptureDevice) -> Bool {
+        (config?.tracking ?? false) && state.trackingAvailable && !cinematicOn && manual.lensPosition == nil
+            && d.activeFormat.isContinuousAutoFocusTrackingSupported
+    }
+
+    /// 追従をやめる（ロックした device で呼ぶ）。やめたあとピントの方式を選び直すのは呼ぶ側
+    private func stopTracking(_ d: AVCaptureDevice) {
+        if d.isContinuousAutoFocusTrackingEnabled { d.isContinuousAutoFocusTrackingEnabled = false }
+        trackingOn = false
+        trackingExposurePoint = nil
+        if state.tracking {
+            state.tracking = false
+            sendTracked(nil)
+        }
+    }
+
+    /// 組み直したあと（キューの上で）：追従を使えるかを決め、追っている物の位置を受け取る種類を足す。
+    /// 種類はフォーマットで変わり、使えない種類を渡すと例外になるので、使える一覧を見てから渡す
+    private func applyTracking(_ c: CaptureConfig, device d: AVCaptureDevice) {
+        state.trackingAvailable = c.pro && (c.mode == .photo || c.mode == .video) && !cinematicOn
+            && d.activeFormat.isContinuousAutoFocusTrackingSupported
+        trackingObservation = nil
+        // 追従の結果はメタデータの出力で受け取る。つなげなかったときは使えないことにする
+        if c.tracking && !session.outputs.contains(metadataOutput) { state.trackingAvailable = false }
+        // 組み直したら、前に始めた追従はやめる（フォーマットやカメラが替わると、追っていた物の続きは当てにならない。もう一度タップで始める）
+        if trackingOn || d.isContinuousAutoFocusTrackingEnabled {
+            do {
+                try d.lockForConfiguration()
+                stopTracking(d)
+                if manual.lensPosition == nil, !cinematicOn, d.isFocusModeSupported(.continuousAutoFocus) {
+                    d.focusMode = .continuousAutoFocus
+                }
+                d.unlockForConfiguration()
+            } catch {
+                announce("追従をやめられませんでした（\(error.localizedDescription)）")
+            }
+        }
+        guard session.outputs.contains(metadataOutput) else { return }
+        let available = metadataOutput.availableMetadataObjectTypes
+        var types: [AVMetadataObject.ObjectType] = []
+        if c.mode == .photo && !state.portrait && available.contains(.qr) { types.append(.qr) }
+        if c.tracking && state.trackingAvailable && available.contains(.focusTrackedObject) {
+            types.append(.focusTrackedObject)
+            trackingObservation = d.observe(\.isContinuousAutoFocusTrackingSubjectAcquired, options: [.new]) { [weak self] dev, _ in
+                let acquired = dev.isContinuousAutoFocusTrackingSubjectAcquired
+                guard let self else { return }
+                self.queue.async {
+                    guard self.device === dev, self.state.tracking != acquired else { return }
+                    self.state.tracking = acquired
+                    if !acquired {
+                        self.trackingExposurePoint = nil
+                        self.sendTracked(nil)
+                    }
+                    self.publish()
+                }
+            }
+        } else if c.tracking && state.trackingAvailable {
+            // 追従の種類を受け取れないと、追従は結果を出さない（Apple の説明）。使えないことにする
+            state.trackingAvailable = false
+        }
+        if metadataOutput.metadataObjectTypes != types { metadataOutput.metadataObjectTypes = types }
+    }
+
+    /// 追っている物の範囲を画面の側へ渡す（キューの上で）
+    private func sendTracked(_ r: CGRect?) {
+        let cb = onTracked
+        Task { @MainActor in cb?(r) }
+    }
+
+    /// 追っている物の範囲（メタデータの出力の座標 0〜1）が届いたとき（メタデータのキューから）
+    private func trackedBounds(_ bounds: CGRect?) {
+        queue.async {
+            guard self.trackingOn else { return }
+            self.sendTracked(bounds)
+        }
+    }
+
+    /// 追従（F40）：明るさを自動で測っているあいだは、測る場所を追っている物の中心（カメラの座標 0〜1）に寄せる。
+    /// 合わせすぎないように、0.3 秒に 1 回まで、少し動いたときだけ
+    func exposeTracked(at point: CGPoint) {
+        queue.async {
+            guard self.trackingOn, self.state.tracking, let d = self.device, !self.exposureHeld,
+                  d.isExposurePointOfInterestSupported, d.isExposureModeSupported(.continuousAutoExposure) else { return }
+            let center = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+            let now = CACurrentMediaTime()
+            if let last = self.trackingExposurePoint, hypot(last.x - center.x, last.y - center.y) < 0.03 { return }
+            guard now - self.trackingExposureAt > 0.3 else { return }
+            do {
+                try d.lockForConfiguration()
+            } catch {
+                self.announce("明るさを追っている物に合わせられませんでした（\(error.localizedDescription)）")
+                self.publish()
+                return
+            }
+            d.exposurePointOfInterest = center
+            d.exposureMode = .continuousAutoExposure
+            d.unlockForConfiguration()
+            self.trackingExposureAt = now
+            self.trackingExposurePoint = center
+        }
+    }
+
     /// レンズの汚れの検出の間隔（F38。1 分ごとに 1 回）
     static let smudgeInterval = CMTime(value: 60, timescale: 1)
     /// 汚れを知らせたか（きれいになったと分かるまで、もう一度は知らせない。キューの上で触る）
@@ -753,14 +873,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(dataOutput)
             detector.reset()
         }
-        if c.mode == .photo && !portrait {
+        // 被写体の追従（F40）も、追っている物の位置をこの出力で受け取る（受け取らないと追従の結果が届かない。Apple の説明）
+        let wantTracking = c.tracking && (c.mode == .photo || c.mode == .video) && !wantCinematic
+        if (c.mode == .photo && !portrait) || wantTracking {
             if !session.outputs.contains(metadataOutput), session.canAddOutput(metadataOutput) {
                 session.addOutput(metadataOutput)
                 metadataOutput.setMetadataObjectsDelegate(qrReader, queue: qrReader.queue)
             }
-            if metadataOutput.availableMetadataObjectTypes.contains(.qr) {
-                metadataOutput.metadataObjectTypes = [.qr]
-            }
+            // 種類はフォーマットを決めたあと（applyTracking）で決め直す。追従の種類はフォーマットで出たり消えたりする
+            let qr: [AVMetadataObject.ObjectType] = c.mode == .photo && !portrait && metadataOutput.availableMetadataObjectTypes.contains(.qr) ? [.qr] : []
+            metadataOutput.metadataObjectTypes = qr
         } else if session.outputs.contains(metadataOutput) {
             session.removeOutput(metadataOutput)
         }
@@ -1231,6 +1353,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         configureZoomRange()
         resetFocus()
         carryManual(c, device: device)
+        applyTracking(c, device: device)
         configureControls(c, device: device)
         observeSubjectArea()
         observePressure()
@@ -1647,6 +1770,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     }
                 } else if self.manual.lensPosition == nil, device.isFocusPointOfInterestSupported {
                     // 手動のピント（F23）のあいだは、タップでピントを動かさない（明るさだけ測る）
+                    // 被写体の追従（F40）：追っているあいだのタップと長押しは追従をやめる。追っていなければ、タップした所の物を追い始める
+                    let cancel = lock || self.state.tracking
+                    if cancel {
+                        self.stopTracking(device)
+                    } else if self.trackingReady(device) {
+                        device.isContinuousAutoFocusTrackingEnabled = true
+                        self.trackingOn = true
+                    }
                     device.focusPointOfInterest = point
                     let mode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
                     if device.isFocusModeSupported(mode) { device.focusMode = mode }
@@ -1658,8 +1789,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     if !self.exposureHeld, device.isExposureModeSupported(mode) { device.exposureMode = mode }
                 }
                 device.setExposureTargetBias(0, completionHandler: nil)
-                // シネマティックビデオは、被写体が変わったときのピントの移り方をカメラに任せる
-                device.isSubjectAreaChangeMonitoringEnabled = !lock && !self.cinematicOn
+                // シネマティックビデオは、被写体が変わったときのピントの移り方をカメラに任せる。
+                // 追従（F40）のあいだも見ない（被写体が変わったとして中央に戻すと、追っている物から外れる）
+                device.isSubjectAreaChangeMonitoringEnabled = !lock && !self.cinematicOn && !self.trackingOn
                 device.unlockForConfiguration()
                 self.state.locked = lock
                 self.state.exposureBias = 0
@@ -1688,6 +1820,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 if state.locked { device.setCinematicVideoTrackingFocus(at: center, focusMode: .weak) }
             } else if manual.lensPosition == nil {
                 // 手動のピント（F23）のあいだは触らない
+                // 追従（F40）は、先にやめてから中央の自動にする（やめずに自動にすると中央の物を追い始める）
+                stopTracking(device)
                 if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = center }
                 if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
             }
@@ -1737,7 +1871,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
-                guard !self.state.locked else { return }
+                // 追従（F40）のあいだは中央に戻さない（追っている物から外れる）
+                guard !self.state.locked, !self.trackingOn else { return }
                 self.resetFocus()
                 self.publish()
             }
@@ -2465,6 +2600,8 @@ extension CaptureEngine {
         state.pro.flickerDuration = flickerD
         // ピント（F23）
         if let p = manual.lensPosition, r.focus {
+            // 手動のピントのあいだは追従（F40）を使わない
+            stopTracking(d)
             d.setFocusModeLocked(lensPosition: min(max(p, 0), 1), completionHandler: nil)
         } else if was.lensPosition != nil, !cinematicOn, d.isFocusModeSupported(.continuousAutoFocus) {
             d.focusMode = .continuousAutoFocus
@@ -2535,6 +2672,7 @@ extension CaptureEngine {
         let p = from + (to - from) * t * t * (3 - 2 * t)
         do {
             try d.lockForConfiguration()
+            stopTracking(d)
             d.setFocusModeLocked(lensPosition: p, completionHandler: nil)
             d.unlockForConfiguration()
         } catch {
@@ -2857,8 +2995,14 @@ private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBu
 private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "shizuka.qr")
     var onRead: (@MainActor (String) -> Void)?
+    /// 追従（F40）で追っている物の範囲（このキューから呼ぶ）
+    var onTrackedBounds: ((CGRect?) -> Void)?
 
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        if output.metadataObjectTypes.contains(.focusTrackedObject) {
+            let tracked = metadataObjects.first { $0 is AVMetadataFocusTrackedObject }
+            onTrackedBounds?(tracked?.bounds)
+        }
         guard let code = metadataObjects.compactMap({ $0 as? AVMetadataMachineReadableCodeObject }).first(where: { $0.type == .qr }),
               let text = code.stringValue, !text.isEmpty else { return }
         let cb = onRead

@@ -448,6 +448,13 @@ struct ProStrip: View {
     let focusEditing: (Bool) -> Void
     /// ピント送り（F34。ピントの帯の下の段）
     var rackRow: RackFocusRow? = nil
+    /// 被写体の追従（F40）。nil はこのカメラ・フォーマットで使えない（ボタンを出さない）
+    var tracking: Bool? = nil
+    /// いまのカメラ・フォーマットで追従が働くか
+    var trackingUsable = true
+    /// 録画中など、追従を切り替えられないとき
+    var trackingLocked = false
+    var setTracking: (Bool) -> Void = { _ in }
 
     private var manual: ManualValues { pro.manual }
     private var ranges: ManualRanges { pro.ranges }
@@ -642,13 +649,33 @@ struct ProStrip: View {
         }
     }
 
+    private var focusNote: String {
+        var t = ranges.focus ? "目盛りを動かすあいだ、プレビューを拡大します" : "このカメラではピントを手動にできません"
+        if let tracking {
+            if manual.lensPosition != nil {
+                t += "。追従は、ピントが自動のときだけ使えます"
+            } else if tracking && !trackingUsable {
+                t += "。いまのカメラと形式では追従が働きません"
+            } else if tracking {
+                t += "。追従：タップした物をピントで追います。もう一度タップか長押しでやめます"
+            }
+        }
+        return t
+    }
+
     // ピント
     private var focusStrip: some View {
         let positions = Array(stride(from: Float(0), through: 1, by: 0.02))
         let current = manual.lensPosition ?? reading?.lensPosition ?? 1
         let i = ProRuler.nearest(current, in: positions)
         return ProStripCard(title: "ピント", value: manual.lensPosition == nil ? "自動" : "手動",
-                            note: ranges.focus ? "目盛りを動かすあいだ、プレビューを拡大します" : "このカメラではピントを手動にできません") {
+                            note: focusNote) {
+            if let tracking {
+                ProStripButton(title: "追従", on: tracking && manual.lensPosition == nil) { setTracking(!tracking) }
+                    .disabled(trackingLocked || manual.lensPosition != nil)
+                    .accessibilityLabel("被写体の追従")
+                    .accessibilityValue(tracking ? "オン" : "オフ")
+            }
             ProStripButton(title: "自動", on: manual.lensPosition == nil) { setFocus(nil) }
                 .accessibilityLabel("ピントを自動にする")
         } content: {

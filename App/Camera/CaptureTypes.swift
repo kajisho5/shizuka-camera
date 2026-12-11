@@ -245,6 +245,8 @@ struct CaptureConfig: Equatable {
     var distortionCorrection = true
     /// レンズの汚れを検出して知らせる（F38。対応するフォーマットだけで効く）
     var smudgeDetection = true
+    /// 被写体の追従（F40。プロの写真とビデオ。対応するフォーマットだけで効く）
+    var tracking = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

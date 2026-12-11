@@ -1158,3 +1158,29 @@ AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、qui
   オフにすると出ないか。行が出ない機種・カメラはどれか。オンにしても写真・録画の開始と停止で音が鳴らないか。切り替えたときにプレビューが長く止まらないか。
 - P41 AirPods：AirPods を着けて軸を押すと、写真が撮れるか・ビデオの録画が始まり止まるか。そのとき端末のスピーカーから音が鳴らないか（周りの人に聞こえないか）。
   AirPods の中で撮影の音が聞こえるか。設定のシートを開いているときは撮れないか。ロック中の拡張でも撮れるか。
+
+## F40 被写体の追従（2026-12-11。実装した。実機での確認待ち）
+
+作り（参考：MIT の Prism の AVCaptureDevice+FocusTracking.swift・PRMCamera+Tracking.swift。コードは写していない）：
+
+- 設定は AppSettings.proTracking（"pro.tracking"、既定オフ。「設定を最初に戻す」で戻る）→ CaptureConfig.tracking（プロのときだけ）。
+- CaptureEngine.applyTracking（組み直しのあと）：activeFormat.isContinuousAutoFocusTrackingSupported で使えるかを決め（CameraState.trackingAvailable）、
+  追従の結果を受けるために AVCaptureMetadataOutput（QR と同じ出力）に .focusTrackedObject を足す。種類は availableMetadataObjectTypes に出たときだけ渡す
+  （形式で出たり消えたりし、使えない種類を渡すと例外。受けないと追従は結果を出さない、と Apple の説明）。出なければ使えないことにする。
+- タップ（focus(at:lock: false)）で isContinuousAutoFocusTrackingEnabled = true にしてから、focusPointOfInterest とピントの方式 continuousAutoFocus を当てる＝その所の物を追い始める。
+  追っているあいだ（isContinuousAutoFocusTrackingSubjectAcquired を KVO。CameraState.tracking）のタップと長押しは、先に追従を切ってからいつもどおり合わせる。
+  手動のピント・ピント送り・組み直し・中央に戻す（resetFocus）でも切る。被写体が変わった知らせ（subjectAreaDidChange）は、追従のあいだは見ない（中央に戻すと外れる）。
+- 物の位置：AVMetadataFocusTrackedObject の bounds（メタデータの出力の座標）を、CameraModel でプレビューの層の layerRectConverted(fromMetadataOutputRect:) で画面の枠（trackedRect）にし、
+  中心を captureDevicePointConverted(fromLayerPoint:) でカメラの座標にして exposeTracked(at:) で明るさを測る場所にする（手動の明るさのときは何もしない）。
+- 写真の撮り方・音の経路には触れていない（ピントの方式を変えるだけ）。
+
+Apple の資料で確かめたこと（JSON を読んだ）：AVCaptureDevice.Format.isContinuousAutoFocusTrackingSupported、AVCaptureDevice.isContinuousAutoFocusTrackingEnabled
+（対応しない形式・シネマティックで true にすると NSInvalidArgumentException、ロックせずに変えると NSGenericException）、isContinuousAutoFocusTrackingSubjectAcquired（KVO できる）、
+AVMetadataObject.ObjectType.focusTrackedObject・AVMetadataFocusTrackedObject。いずれも iOS 27。
+
+確かめること（iPhone で）：
+
+- P42 追従：プロの写真で「追従」をオンにし、動く物（人・ペット）をタップすると四隅の枠が付いてついていくか。ピントが物に合い続けるか。明るさが物に合うか。
+  もう一度タップ・長押しでやめられるか。物が画面から出ると枠が消えるか。ボタンが出る機種・カメラ・倍率・形式はどれか。
+- P43 追従とほかの操作：ピントを手動にすると追従がやめになり、ボタンが押せなくなるか。ピント送りのあと戻るか。前後の切り替え・モードの切り替えで枠が残らないか。
+  ビデオで追従したまま録画できるか（録画中のタップ）。追従を使っても写真・録画の開始と停止で音が鳴らないか。

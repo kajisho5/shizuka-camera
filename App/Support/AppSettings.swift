@@ -99,6 +99,7 @@ final class AppSettings {
         static let mirrorFront = "settings.mirrorFront"
         static let distortionCorrection = "settings.distortionCorrection"
         static let smudgeNotice = "settings.smudgeNotice"
+        static let proTracking = "pro.tracking"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -115,7 +116,7 @@ final class AppSettings {
             guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
-            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection, smudgeNotice,
+            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
         ]
     }
 
@@ -306,6 +307,8 @@ final class AppSettings {
     var proPhoto48: Bool { didSet { defaults.set(proPhoto48, forKey: Key.proPhoto48) } }
     /// 確認の表示（F25）のオン・オフ。覚える（docs/06 §8.1）。既定は全部オフ
     var peaking: Bool { didSet { defaults.set(peaking, forKey: Key.peaking) } }
+    /// 被写体の追従（F40。プロ）。オンのあいだ、プレビューをタップした所の物をピントで追う。既定はオフ
+    var proTracking: Bool { didSet { defaults.set(proTracking, forKey: Key.proTracking) } }
     var zebra: Bool { didSet { defaults.set(zebra, forKey: Key.zebra) } }
     /// 明るさの分布（ビデオでは「ビデオの明るさの表示」で選んだもの）
     var brightnessMeter: Bool { didSet { defaults.set(brightnessMeter, forKey: Key.brightnessMeter) } }
@@ -354,7 +357,7 @@ final class AppSettings {
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
-            Key.peaking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
+            Key.peaking: false, Key.proTracking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
             Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
             Key.proBayer: false, Key.bracket: false, Key.recordExternal: false,
             Key.controlAssignment: ControlAssignment.bias.rawValue,
@@ -456,6 +459,7 @@ final class AppSettings {
         proLens = CameraLens(rawValue: defaults.string(forKey: Key.proLens) ?? "") ?? .wide
         proPhoto48 = defaults.bool(forKey: Key.proPhoto48)
         peaking = defaults.bool(forKey: Key.peaking)
+        proTracking = defaults.bool(forKey: Key.proTracking)
         zebra = defaults.bool(forKey: Key.zebra)
         brightnessMeter = defaults.bool(forKey: Key.brightnessMeter)
         peakingColor = PeakingColor(rawValue: defaults.string(forKey: Key.peakingColor) ?? "") ?? .yellow
@@ -503,7 +507,7 @@ final class AppSettings {
         videoKind = d.videoKind; mic = d.mic; lut = d.lut; lutStrengths = d.lutStrengths
         lookBody = d.lookBody; lookLens = d.lookLens; lookStrengths = d.lookStrengths; lookLensSide = d.lookLensSide
         eraDate = d.eraDate; portrait = d.portrait; portrait48 = d.portrait48; cinematic4K = d.cinematic4K
-        proLens = d.proLens; proPhoto48 = d.proPhoto48; peaking = d.peaking; zebra = d.zebra
+        proLens = d.proLens; proPhoto48 = d.proPhoto48; peaking = d.peaking; zebra = d.zebra; proTracking = d.proTracking
         brightnessMeter = d.brightnessMeter; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
         videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment

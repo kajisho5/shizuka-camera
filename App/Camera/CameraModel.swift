@@ -50,6 +50,10 @@ final class CameraModel {
     /// ピントの枠（画面の座標）と、出した時刻
     private(set) var focusPoint: CGPoint?
     private(set) var focusStamp = Date()
+    /// 被写体の追従（F40）で追っている物の枠（画面の座標）。追っていなければ nil
+    private(set) var trackedRect: CGRect?
+    /// プレビューの層（追っている物の位置を画面の座標に直すのに使う）
+    @ObservationIgnored private weak var previewLayer: AVCaptureVideoPreviewLayer?
     /// タイマーのカウント中の残り秒
     private(set) var countdown: Int?
     /// 画面の上に一時的に出す知らせ（保存できなかったときなど）
@@ -140,7 +144,7 @@ final class CameraModel {
                              flicker: proVideo ? settings.flicker : .off,
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
-                             smudgeDetection: settings.smudgeNotice)
+                             smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -681,6 +685,9 @@ final class CameraModel {
         }
         engine.onQR = { [weak self] text in
             self?.qrSeen(text)
+        }
+        engine.onTracked = { [weak self] r in
+            self?.tracked(r)
         }
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
@@ -1489,6 +1496,29 @@ final class CameraModel {
     }
 
     // MARK: - ピント・明るさ（F4）
+
+    /// プレビューの層を受け取る（エンジンにも渡す）
+    func attach(previewLayer layer: AVCaptureVideoPreviewLayer) {
+        previewLayer = layer
+        engine.attach(previewLayer: layer)
+    }
+
+    /// 追従（F40）で追っている物の範囲が届いた（メタデータの出力の座標）。画面の座標の枠にして出し、
+    /// 明るさを測る場所をその中心（カメラの座標）に寄せる
+    private func tracked(_ r: CGRect?) {
+        guard let r, let layer = previewLayer, !dualRunning else {
+            trackedRect = nil
+            return
+        }
+        let rect = layer.layerRectConverted(fromMetadataOutputRect: r)
+        guard rect.width > 0, rect.height > 0 else {
+            trackedRect = nil
+            return
+        }
+        trackedRect = rect
+        focusPoint = nil
+        engine.exposeTracked(at: layer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: rect.midX, y: rect.midY)))
+    }
 
     func tap(at viewPoint: CGPoint, devicePoint: CGPoint) {
         // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
