@@ -7,9 +7,9 @@ import UIKit
 // 本体の CaptureEngine は構成が多く、手動の露出や優先度「速度」を混ぜると本体の撮影まで変わるため、
 // 試験は専用の小さなセッションで行う。試験のあいだ本体のカメラは止めておく（CameraModel.beginProTest）。
 
-/// 試すレンズ（背面のレンズ 1 本のカメラ）
+/// 試すレンズ（背面のレンズ 1 本のカメラ）。比べるために本体と同じまとめたカメラも選べる
 enum ProLens: String, CaseIterable, Identifiable {
-    case ultra, wide, tele
+    case ultra, wide, tele, combined
 
     var id: String { rawValue }
 
@@ -18,22 +18,31 @@ enum ProLens: String, CaseIterable, Identifiable {
         case .ultra: return "超広角"
         case .wide: return "広角"
         case .tele: return "望遠"
-        }
-    }
-
-    var deviceType: AVCaptureDevice.DeviceType {
-        switch self {
-        case .ultra: return .builtInUltraWideCamera
-        case .wide: return .builtInWideAngleCamera
-        case .tele: return .builtInTelephotoCamera
+        case .combined: return "まとめた"
         }
     }
 
     func device() -> AVCaptureDevice? {
-        AVCaptureDevice.default(deviceType, for: .video, position: .back)
+        switch self {
+        case .ultra: return AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
+        case .wide: return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        case .tele: return AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
+        case .combined: return Self.combinedBack()
+        }
     }
 
-    /// この機種にあるレンズ
+    /// 本体と同じまとめたカメラ（CaptureEngine.virtualBack と同じ順。レンズ 1 本しかない機種では無い）
+    static func combinedBack() -> AVCaptureDevice? {
+        for t in [AVCaptureDevice.DeviceType.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera] {
+            if let d = AVCaptureDevice.default(t, for: .video, position: .back) { return d }
+        }
+        return nil
+    }
+
+    /// レンズ 1 本のカメラ
+    static let singles: [ProLens] = [.ultra, .wide, .tele]
+
+    /// この機種にあるもの
     static var available: [ProLens] { allCases.filter { $0.device() != nil } }
 }
 
@@ -491,7 +500,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
             self.state.busy = true
             self.publish()
             var lines: [String] = []
-            for lens in ProLens.allCases {
+            for lens in ProLens.singles {
                 guard lens.device() != nil else {
                     lines.append("\(lens.name)：この機種にはありません")
                     continue
@@ -530,14 +539,6 @@ final class ProTestSession: NSObject, @unchecked Sendable {
 
     // MARK: - P4：切り替えの時間
 
-    /// 本体と同じまとめたカメラ（CaptureEngine.virtualBack と同じ順）
-    private static func virtualBack() -> AVCaptureDevice? {
-        for t in [AVCaptureDevice.DeviceType.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera] {
-            if let d = AVCaptureDevice.default(t, for: .video, position: .back) { return d }
-        }
-        return nil
-    }
-
     /// 入力を入れ替える組み直し（beginConfiguration〜commitConfiguration）にかかる時間を測る。できなければ理由
     private func timedSwitch(to dev: AVCaptureDevice, name: String) -> Result<Double, SwitchError> {
         let t0 = CACurrentMediaTime()
@@ -557,7 +558,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
     /// まとめたカメラ ↔ レンズ 1 本の切り替えを、レンズごとに 3 回ずつ測る。終わったら元に戻す
     func measureSwitch(done: @escaping @MainActor ([String]) -> Void) {
         queue.async {
-            guard let virtual = Self.virtualBack() else {
+            guard let virtual = ProLens.combinedBack() else {
                 Task { @MainActor in done(["この機種には、まとめたカメラ（2 眼・3 眼）がありません"]) }
                 return
             }
@@ -570,7 +571,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
             if self.output.isAutoDeferredPhotoDeliveryEnabled { self.output.isAutoDeferredPhotoDeliveryEnabled = false }
             if self.session.canSetSessionPreset(.photo) { self.session.sessionPreset = .photo }
             self.session.commitConfiguration()
-            for lens in ProLens.allCases {
+            for lens in ProLens.singles {
                 guard let single = lens.device() else { continue }
                 var toSingle: [String] = []
                 var toVirtual: [String] = []

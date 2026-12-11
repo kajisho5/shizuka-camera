@@ -69,8 +69,8 @@ struct ProTestScreen: View {
                     .pickerStyle(.segmented)
                 }
             } footer: {
-                let missing = ProLens.allCases.filter { !ProLens.available.contains($0) }
-                Text("レンズ 1 本のカメラで試します。試しているあいだ、ふつうのカメラは止めています。"
+                let missing = ProLens.singles.filter { !ProLens.available.contains($0) }
+                Text("超広角・広角・望遠はレンズ 1 本のカメラ、「まとめた」は本体と同じカメラ（比べるため）です。試しているあいだ、ふつうのカメラは止めています。"
                      + (missing.isEmpty ? "" : "この機種に無いレンズ：\(missing.map(\.name).joined(separator: "、"))"))
                     .foregroundStyle(Theme.secondaryText)
             }
