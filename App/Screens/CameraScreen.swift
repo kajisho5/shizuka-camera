@@ -105,6 +105,7 @@ struct CameraScreen: View {
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
+        .onChange(of: settings.proPhoto48) { _, _ in model.applyConfig() }
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
@@ -114,6 +115,7 @@ struct CameraScreen: View {
         .onChange(of: settings.mode) { _, _ in closeStrips() }
         .onChange(of: settings.videoKind) { _, _ in closeStrips() }
         .onChange(of: settings.portrait) { _, _ in closeStrips() }
+        .onChange(of: settings.pro) { _, _ in closeStrips() }
         .onChange(of: showFormat) { _, v in if v { closeStrips() } }
         .onChange(of: showSettings) { _, v in if v { closeStrips() } }
         .onChange(of: showViewer) { _, v in if v { closeStrips() } }
@@ -168,7 +170,7 @@ struct CameraScreen: View {
         .onChange(of: settings.location) { _, _ in model.syncLocation() }
         .onChange(of: model.location.status) { _, _ in model.syncLocation() }
         // 数値の帯（DESIGN.md の案 B）。帯を出すあいだだけ値を読む
-        .onChange(of: settings.numbers, initial: true) { _, on in model.setNumbers(on) }
+        .onChange(of: settings.numbers || model.proActive, initial: true) { _, on in model.setNumbers(on) }
         .onChange(of: settings.level, initial: true) { _, on in
             if on { level.start() } else { level.stop() }
         }
@@ -457,8 +459,24 @@ struct CameraScreen: View {
                         .allowsHitTesting(false)
                 }
                 VStack(spacing: 8) {
-                    if showsNumbers, let e = model.exposure {
-                        NumbersTopBand(reading: e, video: isVideo ? model.cam.video : nil)
+                    if model.proActive && model.cam.running {
+                        // プロ（F21。案 A）：数値の帯を常に出し、左端にプロの切り替え
+                        ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
+                                   fps: isVideo ? model.cam.video?.fps : nil,
+                                   showsToggle: model.showsProToggle, open: nil,
+                                   toggle: { model.setPro(false) }, select: nil)
+                    } else {
+                        if model.showsProToggle {
+                            // おまかせ：プレビューの左上に「プロ」
+                            HStack {
+                                ProToggle(on: false) { model.setPro(true) }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                        }
+                        if showsNumbers, let e = model.exposure {
+                            NumbersTopBand(reading: e, video: isVideo ? model.cam.video : nil)
+                        }
                     }
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
@@ -513,7 +531,8 @@ struct CameraScreen: View {
                     }
                     ZStack {
                         if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) {
-                            ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
+                            ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom,
+                                     captions: model.cam.pro.lens == nil ? nil : model.cam.pro.lenses.map(\.lens.name)) {
                                 model.selectZoom($0)
                             }
                         }
@@ -582,7 +601,8 @@ struct CameraScreen: View {
     }
 
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
-    private var showsNumbers: Bool { settings.numbers && !isDocument && !model.dualRunning && model.cam.running }
+    /// プロのあいだは常に出す（設定の「数値を表示」はおまかせのときだけ効く。docs/06 §7.3）
+    private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
 
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
     private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }
@@ -839,6 +859,8 @@ private struct ZoomPill: View {
     let presets: [Double]
     let active: Double
     let current: Double
+    /// プロ（F21）：倍率のボタンはレンズを選ぶもの。数字の下にレンズの名前（超広角・広角・望遠）を出す
+    var captions: [String]?
     let select: (Double) -> Void
 
     var body: some View {
@@ -846,20 +868,35 @@ private struct ZoomPill: View {
         // 当たる範囲は文字や丸だけでなく枠いっぱい（contentShape）。これが無いと、選んでいない倍率は数字の上しか反応せず、
         // 外れた所はプレビューのタップ（ピント合わせ）になっていた
         HStack(spacing: 0) {
-            ForEach(presets, id: \.self) { p in
+            ForEach(Array(presets.enumerated()), id: \.element) { i, p in
                 let on = p == active
+                let caption = captions.flatMap { i < $0.count ? $0[i] : nil }
                 Button {
                     select(p)
                 } label: {
-                    Text(on ? "\(current.zoomLabel)×" : p.zoomLabel)
-                        .font(.footnote.weight(on ? .bold : .medium).monospacedDigit())
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 50, height: 44)
-                        .background(Circle().fill(on ? Theme.surf : Color.clear).frame(width: 36, height: 36))
-                        .contentShape(Rectangle())
+                    VStack(spacing: 0) {
+                        Text(on ? "\(current.zoomLabel)×" : p.zoomLabel)
+                            .font(.footnote.weight(on ? .bold : .medium).monospacedDigit())
+                        if let caption {
+                            Text(caption)
+                                .font(.system(size: 9, weight: on ? .bold : .regular))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 50, height: 44)
+                    .background(Group {
+                        if caption != nil {
+                            Capsule().fill(on ? Theme.surf : Color.clear).frame(width: 48, height: 38)
+                        } else {
+                            Circle().fill(on ? Theme.surf : Color.clear).frame(width: 36, height: 36)
+                        }
+                    })
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("倍率 \(p.zoomLabel)")
+                .accessibilityLabel(caption.map { "\($0)のレンズ、\(p.zoomLabel) 倍" } ?? "倍率 \(p.zoomLabel)")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }

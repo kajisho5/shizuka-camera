@@ -120,7 +120,57 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard || eraSmallPhoto)
+                             standardPhoto: lockedStandard || eraSmallPhoto,
+                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48)
+    }
+
+    // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
+
+    /// プロを出せるモードか：写真・ビデオ・スロー。書類・ポートレート・シネマティック・空間ビデオ・前後同時は出さない。
+    /// ロック中の拡張はいつもおまかせで始める（docs/06 §7.5）
+    var proAllowedMode: Bool {
+        guard !host.locked else { return false }
+        switch settings.mode {
+        case .photo: return !portraitOn
+        case .video: return (settings.videoKind == .normal || settings.videoKind == .slow) && !wantsDual
+        case .document: return false
+        }
+    }
+
+    /// いまプロで撮っている（選んでいて、プロを出せるモードにいる）
+    var proActive: Bool { settings.pro && proAllowedMode }
+
+    /// プロの切り替えを出すか。録画中は出さない（docs/06 §8.2）
+    var showsProToggle: Bool { proAllowedMode && !cam.recording && permission == .allowed && cam.running }
+
+    /// おまかせ ↔ プロ。プロに入るときは、いまの倍率に近いレンズにする。値は自動から（手動の値は持ち越さない）
+    func setPro(_ on: Bool) {
+        guard showsProToggle, settings.pro != on else { return }
+        cancelCountdown()
+        if burstTask != nil { burstEnd() }
+        focusPoint = nil
+        settings.pro = on
+        if on, !cam.front, let near = Self.nearestLens(to: cam.displayZoom, in: cam.lensStops) {
+            settings.proLens = near.lens
+            applyConfig(zoom: near.zoom)
+        } else {
+            applyConfig()
+        }
+        // LUT はプロのときだけ当てる（docs/06 の決定）。選んだ LUT は設定に覚えたまま。applyConfig が LUT の中身も渡し直す
+    }
+
+    /// いまの倍率に近いレンズ（倍率の比で比べる）
+    static func nearestLens(to zoom: Double, in stops: [LensStop]) -> LensStop? {
+        stops.min { abs(log(max($0.zoom, 0.01) / max(zoom, 0.01))) < abs(log(max($1.zoom, 0.01) / max(zoom, 0.01))) }
+    }
+
+    /// プロのレンズを選ぶ（倍率のボタン）。ピントは自動に戻す（docs/06 §8.2）
+    func chooseProLens(_ stop: LensStop) {
+        guard proActive, !cam.recording, cam.pro.lens != stop.lens else { return }
+        cancelCountdown()
+        focusPoint = nil
+        settings.proLens = stop.lens
+        applyConfig(zoom: stop.zoom)
     }
 
     // MARK: - 写り（F19）
@@ -299,6 +349,8 @@ final class CameraModel {
 
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。書類・スロー・空間ビデオでは使わない
     var lutAllowed: Bool {
+        // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
+        guard proActive else { return false }
         switch settings.mode {
         case .photo: return !settings.raw
         case .video: return settings.videoKind == .normal || cinematicOn
@@ -1257,6 +1309,15 @@ final class CameraModel {
     // MARK: - 倍率（F5）
 
     func selectZoom(_ value: Double) {
+        // プロ：倍率のボタンはレンズを選ぶもの。いまのレンズのボタンなら、そのレンズの 1 倍に戻す
+        if cam.pro.lens != nil, let stop = cam.pro.lenses.first(where: { abs($0.zoom - value) < 0.05 }) {
+            if stop.lens != cam.pro.lens {
+                chooseProLens(stop)
+            } else {
+                engine.setZoom(display: stop.zoom, ramp: true)
+            }
+            return
+        }
         // 48MP の 0.5 倍は別のカメラ（超広角）に付け替えるので、ほかの切り替えと同じ見せ方にする（F3）
         if cam.photoResolution == .mp48 && settings.mode == .photo && !cam.recording && (value < 0.95) != (cam.displayZoom < 0.95) {
             beginSwitch(flip: false)

@@ -167,6 +167,12 @@ struct CaptureConfig: Equatable {
     var portrait48 = false
     /// 写真を機種の標準の大きさ（12MP）で撮る（ロック中の拡張で写り・LUT・縦横比の切り抜きをするとき。加工に使うメモリを抑える）
     var standardPhoto = false
+    /// プロ（F21）：背面はレンズ 1 本ずつのカメラで撮る（手動の操作のため。docs/06 §4.1）。写真・ビデオ・スローだけ
+    var pro = false
+    /// プロのあいだ使うレンズ。機種に無ければ広角
+    var proLens: CameraLens = .wide
+    /// プロの写真を、レンズが対応すれば 48MP で撮る（対応しなければ機種の標準の大きさ）
+    var pro48 = true
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

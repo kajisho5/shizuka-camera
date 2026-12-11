@@ -13,6 +13,12 @@ struct ExposureReading: Equatable {
     var kelvin: Float?
     /// 露出補正（EV）
     var bias: Float
+    /// 測った明るさとのずれ（EV。exposureTargetOffset）。手動の明るさのあいだの露出計に使う（F22）
+    var offset: Float = 0
+    /// ピントの位置（0＝近い〜1＝遠い）
+    var lensPosition: Float = 1
+    /// 色かぶり（求められないときは nil）
+    var tint: Float?
 
     /// 「1/60」「1/4000」「0.5"」の形
     var shutterText: String {
@@ -93,6 +99,10 @@ struct CameraState: Equatable {
     var hot = false
     /// 組み直した回数。画面は、切り替えの間のぼかしを外す合図に使う
     var configGeneration = 0
+    /// 背面のレンズと、それぞれの画面の倍率（プロに入るとき、いまの倍率に近いレンズを選ぶのに使う。F21）
+    var lensStops: [LensStop] = []
+    /// プロ（F21〜F30）
+    var pro = ProState()
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -193,6 +203,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var displayScale: Double = 1
     /// 48MP の単体カメラの構成か（F3）
     private var in48 = false
+    /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
+    private var proBase: Double?
     /// 空間ビデオのあいだは倍率を変えない（Phase 0 の T7h は倍率を変えずに記録を確かめた）
     private var zoomLocked = false
     /// 24MP（後から仕上げる方式）がこの機種で使えないと分かった
@@ -429,6 +441,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return r
     }
 
+    /// 背面のレンズと、それぞれの画面の倍率（F21）。まとめたカメラの切り替え点（virtualDeviceSwitchOverVideoZoomFactors）に
+    /// 画面の倍率の掛け数（displayVideoZoomFactorMultiplier）を掛けて求める。切り替え点は constituentDevices と同じ順に並ぶ（Apple の説明）
+    private func computeLensStops() -> [LensStop] {
+        guard let v = virtualBack() else { return [] }
+        guard v.isVirtualDevice else {
+            return CameraLens(deviceType: v.deviceType).map { [LensStop(lens: $0, zoom: 1)] } ?? []
+        }
+        let mult = Double(v.displayVideoZoomFactorMultiplier)
+        let factors = [1.0] + v.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
+        var out: [LensStop] = []
+        for (i, d) in v.constituentDevices.enumerated() where i < factors.count {
+            guard let lens = CameraLens(deviceType: d.deviceType), lens.device() != nil else { continue }
+            out.append(LensStop(lens: lens, zoom: ((factors[i] * mult) * 10).rounded() / 10))
+        }
+        return out
+    }
+
+    /// プロのあいだ、いまのモードで選べるレンズ。スローは 1080p・240fps を出せるレンズだけ
+    private func proLenses(_ c: CaptureConfig) -> [LensStop] {
+        let all = state.lensStops
+        if c.mode == .video && c.video.kind == .slow {
+            return all.filter { $0.lens.device().flatMap { Self.slowFormat($0) } != nil }
+        }
+        return all
+    }
+
     /// 48MP のあいだ 0.5 倍（超広角の 48MP）を使えるか
     private func ultraWide48Available() -> Bool {
         guard ultraToMainRatio() != nil, let u = ultraBack() else { return false }
@@ -444,6 +482,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.photoOptions = photoOptions
         computeVideoKinds()
         state.mode = c.mode
+        if state.lensStops.isEmpty { state.lensStops = computeLensStops() }
+        // プロ（F21）：背面はレンズ 1 本ずつのカメラ。選んだレンズがこのモードで使えなければ広角（無ければ最初のレンズ）
+        let proStops = c.pro && !c.front && (c.mode == .photo || c.mode == .video) ? proLenses(c) : []
+        let proStop = proStops.first { $0.lens == c.proLens } ?? proStops.first { $0.lens == .wide } ?? proStops.first
+        let proDevice = proStop.flatMap { $0.lens.device() }
 
         var photoRes: PhotoResolution?
         var target: AVCaptureDevice?
@@ -463,6 +506,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 target = portraitTarget
             } else if c.front {
                 target = frontCamera()
+            } else if let proDevice {
+                // プロ：選んだレンズ 1 本。48MP はそのレンズが出せるときだけ（出せなければ機種の標準の大きさ）
+                target = proDevice
+                photoRes = c.pro48 && Self.format(of: proDevice, photo: PhotoResolution.mp48.dimensions) != nil ? .mp48 : nil
             } else if c.standardPhoto {
                 // 機種の標準の大きさ（12MP）で撮る。24MP・48MP は使わない
                 target = virtualBack()
@@ -481,10 +528,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         case .video:
             // スロー・空間ビデオは背面だけ（Phase 0 で確かめたカメラ）。前面のときも背面で録る
             switch c.video.kind {
-            case .slow: target = mainBack()
+            case .slow: target = proDevice ?? mainBack()
             case .spatial: target = spatialBack()
             case .cinematic: target = cinematicCamera(front: c.front) ?? cinematicCamera(front: !c.front)
-            case .normal: target = c.front ? frontCamera() : virtualBack()
+            case .normal: target = c.front ? frontCamera() : proDevice ?? virtualBack()
             }
         case .document:
             // 書類は背面だけ（紙に向けて撮るため）
@@ -633,8 +680,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.commitConfiguration()
             return
         }
-        let isMain48 = c.mode == .photo && photoRes == .mp48
+        // プロのレンズ 1 本の 48MP は、超広角とメインの付け替え（in48）をしない（レンズはプロのレンズの選び方で替える）
+        let isMain48 = c.mode == .photo && photoRes == .mp48 && proDevice == nil
         in48 = isMain48
+        proBase = proDevice != nil && device.uniqueID == proDevice?.uniqueID ? proStop?.zoom : nil
         zoomLocked = c.mode == .video && c.video.kind == .spatial
 
         // フォーマットと写真の寸法
@@ -862,12 +911,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.maxBias = min(device.maxExposureTargetBias, 2)
         state.torchAvailable = device.hasTorch
 
-        if isMain48 {
+        if let proBase {
+            displayScale = proBase
+        } else if isMain48 {
             displayScale = device.deviceType == .builtInUltraWideCamera ? 1 / (ultraToMainRatio() ?? 1) : 1
         } else {
             displayScale = Double(device.displayVideoZoomFactorMultiplier)
         }
         state.zoomScale = displayScale
+        state.pro.on = c.pro && (c.mode == .photo || c.mode == .video)
+        state.pro.lens = proBase != nil ? proStop?.lens : nil
+        state.pro.lenses = proBase != nil ? proStops : []
+        state.pro.photo48Available = proBase != nil && Self.format(of: device, photo: PhotoResolution.mp48.dimensions) != nil
         configureZoomRange()
         resetFocus()
         observeSubjectArea()
@@ -1115,6 +1170,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.zoomPresets = device.position == .front ? [presets.first ?? 1] : presets
             state.minDisplayZoom = low
             state.maxDisplayZoom = min(high, max(presets.max() ?? low, low) * 2.5)
+            return
+        }
+        if let base = proBase {
+            // プロ（F21）：倍率のボタンはレンズを選ぶもの（画面の倍率で並べる）。ピンチはそのレンズの中で 3 倍まで
+            let presets = state.pro.lenses.map(\.zoom)
+            state.zoomPresets = presets.count > 1 ? presets : []
+            state.minDisplayZoom = minF * base
+            state.maxDisplayZoom = min(maxF, 3) * base
             return
         }
         if in48 {
@@ -1519,7 +1582,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let tt = d.temperatureAndTintValues(for: gains)
             let r = ExposureReading(iso: d.iso, duration: d.exposureDuration.seconds,
                                     kelvin: tt.temperature.isFinite ? tt.temperature : nil,
-                                    bias: d.exposureTargetBias)
+                                    bias: d.exposureTargetBias, offset: d.exposureTargetOffset,
+                                    lensPosition: d.lensPosition, tint: tt.tint.isFinite ? tt.tint : nil)
             Task { @MainActor in done(r) }
         }
     }

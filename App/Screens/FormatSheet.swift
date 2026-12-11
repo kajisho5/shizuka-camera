@@ -55,6 +55,20 @@ struct FormatSheet: View {
                     row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
                         settings.portrait48 = true
                     }
+                } else if let lens = cam.pro.lens {
+                    // プロ（F21）：レンズ 1 本で撮るので、24MP（まとめたカメラの後から仕上げる方式）は使わない。
+                    // そのレンズが 48MP を出せるときだけ 48MP を選べる
+                    if cam.pro.photo48Available {
+                        let d = PhotoResolution.mp48.dimensions
+                        row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)・\(lens.name)",
+                            selected: settings.proPhoto48) {
+                            settings.proPhoto48 = true
+                        }
+                    }
+                    row(title: "HEIF 標準", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)・\(lens.name)" : "機種の標準の大きさ",
+                        selected: !settings.proPhoto48 || !cam.pro.photo48Available) {
+                        settings.proPhoto48 = false
+                    }
                 } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
@@ -142,6 +156,11 @@ struct FormatSheet: View {
                 return "ポートレートは奥行きを一緒に取ります。48MP は 1 枚の保存に時間がかかります。ProRAW と連写は使えません。\n変えた形式は、次に撮る写真から使います。"
             }
             return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
+        }
+        if let lens = cam.pro.lens {
+            return cam.pro.photo48Available
+                ? "プロでは\(lens.name)のレンズ 1 本で撮ります。24MP は使えません。\n変えた形式は、次に撮る写真から使います。"
+                : "プロでは\(lens.name)のレンズ 1 本で撮ります。このレンズは \(megapixels)MP で記録します。"
         }
         if model.lockedStandard {
             return "ロック画面から開いたときは、写り・LUT・4:3 以外の縦横比で撮る写真を \(megapixels)MP で記録します。24MP・48MP で撮るには、ロックを外してアプリを開いてください。"

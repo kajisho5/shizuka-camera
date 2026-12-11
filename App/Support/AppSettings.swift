@@ -46,6 +46,9 @@ final class AppSettings {
         static let cinematic4K = "camera.cinematic4K"
         static let numbers = "settings.numbers"
         static let location = "settings.location"
+        static let pro = "camera.pro"
+        static let proLens = "camera.proLens"
+        static let proPhoto48 = "camera.proPhoto48"
     }
 
     private let defaults: UserDefaults
@@ -143,6 +146,12 @@ final class AppSettings {
     var portrait48: Bool { didSet { defaults.set(portrait48, forKey: Key.portrait48) } }
     /// シネマティックビデオ（F19 の段階 4）を 4K で録る。既定はオフ（1080p）
     var cinematic4K: Bool { didSet { defaults.set(cinematic4K, forKey: Key.cinematic4K) } }
+    /// 撮り方（F21）：プロ。既定はおまかせ（false）。覚える（docs/06 §8.1）。ロック中の拡張には渡さない（いつもおまかせで始める）
+    var pro: Bool { didSet { defaults.set(pro, forKey: Key.pro) } }
+    /// プロのあいだ使うレンズ（F21）。覚える
+    var proLens: CameraLens { didSet { defaults.set(proLens.rawValue, forKey: Key.proLens) } }
+    /// プロの写真を、レンズが対応すれば 48MP で撮る（オフは機種の標準の大きさ）。既定はオン
+    var proPhoto48: Bool { didSet { defaults.set(proPhoto48, forKey: Key.proPhoto48) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -161,6 +170,7 @@ final class AppSettings {
             Key.guideLine: GuideLine.thirds.rawValue, Key.triangleTurn: 0, Key.spiralTurn: 0, Key.docAuto: true, Key.numbers: false, Key.location: false,
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
+            Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -200,6 +210,9 @@ final class AppSettings {
         portrait = defaults.bool(forKey: Key.portrait)
         portrait48 = defaults.bool(forKey: Key.portrait48)
         cinematic4K = defaults.bool(forKey: Key.cinematic4K)
+        pro = defaults.bool(forKey: Key.pro)
+        proLens = CameraLens(rawValue: defaults.string(forKey: Key.proLens) ?? "") ?? .wide
+        proPhoto48 = defaults.bool(forKey: Key.proPhoto48)
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
