@@ -238,8 +238,7 @@ struct ViewerScreen: View {
         if a.mediaType == .video {
             return "\(clock(a.creationDate))・ビデオ \(durationText(a.duration))"
         }
-        let mp = Double(a.pixelWidth * a.pixelHeight) / 1_000_000
-        return "\(clock(a.creationDate))・\(Int(mp.rounded()))MP"
+        return "\(clock(a.creationDate))・\(PhotoResolution.nominalMegapixels(width: a.pixelWidth, height: a.pixelHeight))MP"
     }
 
     static func durationText(_ seconds: TimeInterval) -> String {

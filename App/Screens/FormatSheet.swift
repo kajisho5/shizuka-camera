@@ -164,7 +164,7 @@ struct FormatSheet: View {
     }
 
     private var megapixels: Int {
-        Int((Double(cam.photoWidth) * Double(cam.photoHeight) / 1_000_000).rounded())
+        PhotoResolution.nominalMegapixels(width: cam.photoWidth, height: cam.photoHeight)
     }
 
     private func row(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {

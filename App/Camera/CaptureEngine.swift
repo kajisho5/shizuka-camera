@@ -109,7 +109,7 @@ struct CameraState: Equatable {
         case .document:
             return ""
         case .photo:
-            let mp = (Double(photoWidth) * Double(photoHeight) / 1_000_000).rounded()
+            let mp = Double(PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight))
             if raw { return photoWidth > 0 ? "RAW \(Int(mp))MP" : "RAW" }
             if portrait48 { return PhotoResolution.mp48.label }
             if let photoResolution { return photoResolution.label }

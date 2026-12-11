@@ -30,6 +30,12 @@ enum PhotoResolution: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// 寸法から出す画素数の呼び名（切り捨て）。8064×6048 は 48.8 百万画素だが「48MP」と呼ぶ（Apple の呼び方。四捨五入すると 49 になる）。
+    /// 5712×4284（24.5）は 24、4032×3024（12.2）は 12
+    static func nominalMegapixels(width: Int, height: Int) -> Int {
+        Int((Double(width) * Double(height) / 1_000_000).rounded(.down))
+    }
+
     /// 機種の実フォーマットから探す寸法（docs/03 §3）
     var dimensions: CMVideoDimensions {
         switch self {
