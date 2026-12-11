@@ -2740,7 +2740,8 @@ def overview():
         for row in rows:
             x, hmax = mx, 0
             for name, cap in row:
-                w_ = next(v for k_, v in (("iphone-duo-inner-landscape", 951), ("iphone-small", 393), ("iphone-large", 440))
+                w_ = next(v for k_, v in (("iphone-duo-inner-landscape", 951), ("iphone-small", 393), ("iphone-large", 440),
+                                          ("watch-ultra", 211))
                           if name.startswith(k_))   # 画面の幅（pt）。1pt＝1px で並べる
                 im_svg, h = img(name, x, y, w_)
                 body += f'<rect x="{x-1}" y="{y-1}" width="{w_+2}" height="{h+2:.1f}" fill="#C6C6C8"/>' + im_svg
@@ -2780,6 +2781,42 @@ def overview():
          ("iphone-small-S-01-pro-a-wb", "狭い画面\nいちばん高い帯（WB）も収まる")],
         [("iphone-duo-inner-landscape-S-01-pro-a", "Duo 内側・開いた\n帯はプレビューの下寄りの中央"),
          ("iphone-duo-inner-landscape-S-01-pro-a-folded", "Duo 内側・半分折り\n操作の帯は右半分（操作の側）")]])
+    # F33〜F36 プロの追加（docs/06 §3.5・design-spec §10）。1pt＝1px で並べる
+    X, XV = "iphone-large-S-01-pro-x", "iphone-large-S-02-pro-x"
+    sheet_a("pro-extra-1.png", "プロの追加 F33 撮影の基本（しずかカメラ・2026-12-11）", [
+        "記録形式のシートにフレームレートの細かい選択・ProRes の種類・H.264・ビットレート・手ぶれ補正・ちらつき防止。明るさの補正は ±3。",
+        "タイムラプスはモードの列に。録画中の右下に「画面を暗くする」。割り当てたボタン（右の縦の 3 つ）で撮る向きを固定すると、左上に印。"], [
+        [("iphone-large-S-03-video-pro", "記録形式（上）\nフレームレート・ProRes の種類・伸ばし"),
+         ("iphone-large-S-03-video-pro-more", "記録形式（下へ送った）\nビットレート・手ぶれ補正・ちらつき防止"),
+         (X + "-ev3", "明るさの補正 ±3\n露出計と同じ幅"), ("iphone-large-S-02-timelapse", "タイムラプス\n間隔と長さ、できあがりの長さ")],
+        [("iphone-large-S-02-timelapse-rec", "タイムラプス撮影中\nコマ数・できあがり・あと何分"),
+         (XV, "撮る向きの固定\n左上に印。ボタンも白地に黒"), (XV + "-dim", "録画中に画面を暗くした\n触れると戻る")]])
+    sheet_a("pro-extra-2.png", "プロの追加 F34 確認の道具（しずかカメラ・2026-12-11）", [
+        "偽色は割り当てたボタンか表示の帯で出す。色の意味はプレビューの上に 1 行（色だけにせず言葉を添える）。RGB の分布は色ごとの白とびの印つき。",
+        "構図の線の色と濃さは設定、セーフエリアの % は表示の帯の「枠」の右で替える。ピント送りはピントの帯の下に 3 つの位置と移す時間。"], [
+        [(XV + "-false", "偽色\n凡例は 1 行"), (X + "-rgb", "RGB の明るさの分布\nR だけ白とびの印"),
+         (XV + "-safe", "セーフエリア 90%\n線は緑・60%（設定）"), (XV + "-rack", "ピント送り\n1〜3 の位置・2 秒で移す")]])
+    sheet_a("pro-extra-3.png", "プロの追加 F35 音と記録の情報（しずかカメラ・2026-12-11）", [
+        "音の設定は記録形式のシートの「音」から。音声のレベルを押すと音声の帯（VU のメーター・外部マイクの入力の大きさ・イヤホンで聞いている印）。",
+        "タイムコードは数値の帯の下の右、録画中は赤。スレートは左の「シーン 12・テイク 3」から。ファイル名・保存先・プロキシは設定（pro-extra-5）。"], [
+        [("iphone-large-S-03-audio", "音\n形式・チャンネル・サンプルレート・メーター"), (XV + "-audio", "音声の帯\nVU と入力の大きさ"),
+         (XV + "-tc", "タイムコードとスレート\nメーターは PPM の形"), (XV + "-tc-rec", "録画中\nタイムコードは赤")],
+        [("iphone-large-S-03-slate", "スレート\n直前のテイクに良いテイクの印"), ("iphone-large-S-03-slate-kb", "スレート（入力中）\n入れている行はキーボードの上")]])
+    sheet_a("pro-extra-4.png", "プロの追加 F36 特殊なもの（しずかカメラ・2026-12-11）", [
+        "伸ばして表示は横に持った形（画だけ回し、文字は回さない）。全面 4:3 は 9:16 と 16:9 の切り出しの目安つき。絞りは対応機種だけ数値の帯に増える。",
+        "プリセットは記録形式のシートの右上から。Apple Watch は iPhone のしずかカメラが開いているあいだだけ、端末どうしの通信で動く。"], [
+        [(XV + "-anam", "伸ばして表示 1.33×\n記録は伸ばさない"), (XV + "-opengate", "全面 4:3\n切り出しの目安"),
+         (X + "-aperture", "可変絞り（対応機種）\n数値の帯は 6 つ"), (XV + "-hdmi", "外のモニター\nつないでいるあいだの印")],
+        [("iphone-large-S-03-preset", "プリセット\n選ぶと全部をその値に"), ("iphone-large-S-03-preset-save", "プリセットを保存\n名前を入れる"),
+         ("watch-ultra-W-01", "Apple Watch\n待機"), ("watch-ultra-W-01-rec", "Apple Watch\n録画中"),
+         ("watch-ultra-W-01-off", "Apple Watch\nつながっていない")]])
+    sheet_a("pro-extra-5.png", "プロの追加：設定（S-07）に足す行（しずかカメラ・2026-12-11）", [
+        "ビデオの記録（ファイル名の付け方・保存先・プロキシ・タイムコード・スレート）、構図の線の色と濃さ、RGB の分布と偽色の凡例。",
+        "割り当てるボタン 3 つ、外のモニター、Apple Watch。最大文字では名前を折り返し、値は次の行に（省かない）。"], [
+        [("iphone-large-S-07-pro-x-light", "設定（ライト）\nビデオの記録・構図の線・確認の表示"), ("iphone-large-S-07-pro-x-dark", "設定（ダーク）"),
+         ("iphone-large-S-07-pro-x-more-light", "設定（下へ送った・ライト）\nボタン・外のモニター・Apple Watch"),
+         ("iphone-large-S-07-pro-x-more-dark", "設定（下へ送った・ダーク）"),
+         ("iphone-large-S-07-pro-x-ax5-light", "最大文字（AX5・ライト）"), ("iphone-large-S-07-pro-x-ax5-dark", "最大文字（AX5・ダーク）")]])
     # 確認用の一覧（暗い地に並べる。2026-12-11、LUT はプロのときだけの形に作り直した）
     def dark_grid(fname, rows, w=330, gap=16, mx=16, overlay=None):
         y, body, wmax = 16, "", 0
@@ -2849,6 +2886,918 @@ def overview():
           4, [[("黄金比＋枠 1:1",), ("らせん＋枠 2.39:1",), ("放射＋内側の枠",), ("縦横比 4:5：線は切り抜きの内側",)],
               [("S-12 線の一覧（らせん・向き）",), ("S-12 枠と SNS の目安（ダーク）",), ("S-12 最大文字（AX5）",), ("S-12 線の一覧（ダーク）",)]],
           sw=440)
+
+
+# ============================================================
+# F33〜F36 プロの追加（docs/06 §3.5。2026-12-11 夜に利用者が 4 つとも選んだ）。案 A の形にそろえる
+# - 帯は LUT・写りの帯と同じカード（ボタンの行の上）。手動・オンは白地に黒。色は白・灰・黒
+#   （例外：偽色・RGB の分布・構図の線の色は、色そのものが情報なので色を使う）
+# - アプリの画面には他社の名前を出さない。見本のスレートの作品名などは架空
+# ============================================================
+FALSE_COLORS = [("#7B3FC4", "黒つぶれ"), ("#2F6FE0", "暗い"), ("#3BB273", "18% の灰"),
+                ("#E58BC0", "肌"), ("#F2D03B", "明るい"), ("#E5322D", "白とび")]
+GRID_GREEN = "#30D158"   # 構図の線の色の見本（設定で 白・黒・赤・緑・青 から選ぶ）
+TL_STOPS = ["2 秒", "3 秒", "5 秒", "10 秒", "15 秒", "30 秒", "1 分", "2 分", "5 分", "10 分"]
+F_STOPS = ["F1.4", "F1.6", "F1.8", "F2", "F2.2", "F2.5", "F2.8", "F3.2", "F3.5", "F4"]
+EV3_STOPS = [("+" if v > 0 else "−" if v < 0 else "") + (f"{abs(v)/3:.1f}".rstrip("0").rstrip(".") if v % 3 else str(abs(v) // 3))
+             for v in range(-9, 10)]
+GAIN_STOPS = [("+" if v > 0 else "−" if v < 0 else "") + str(abs(v)) for v in range(-12, 13)]
+
+
+def tw(s, size):
+    """文字の幅の目安（英数字 0.58・空白 0.3・かな漢字 1.0）。"""
+    return sum(size * (0.3 if c == " " else 0.58 if c.isascii() else 1.0) for c in s)
+
+
+def chip_auto(x, cy, text, on=False, size=13, pad=24, fill=PILL, anchor="start"):
+    """文字の幅に合わせたカプセル。anchor=end なら x は右端。"""
+    w = tw(text, size) + pad
+    x0 = x - w if anchor == "end" else x
+    return chip(x0 + w / 2, cy, text, fill=INK if on else fill, size=size, w=w, fg="#000" if on else INK), w
+
+
+def ic_lockrot(cx, cy, c=INK):  # lock.rotation（回る矢印の中に錠）
+    return (f'<path d="M{cx+7} {cy-6} a9 9 0 1 0 2 7" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round"/>'
+            f'<path d="M{cx+9} {cy-10} v5 h-5" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<rect x="{cx-3.5}" y="{cy-1}" width="7" height="6" rx="1.2" fill="{c}"/>'
+            f'<path d="M{cx-2} {cy-1} v-2 a2 2 0 0 1 4 0 v2" fill="none" stroke="{c}" stroke-width="1.4"/>')
+
+
+def ic_moon(cx, cy, c=INK):  # moon.fill（録画中に画面を暗くする）
+    return (f'<path d="M{cx+3} {cy-9} a9 9 0 1 0 6 13 a7 7 0 0 1 -6 -13 Z" fill="{c}"/>')
+
+
+def ic_display(cx, cy, c=INK):  # display（外のモニター）
+    return (f'<rect x="{cx-9}" y="{cy-7}" width="18" height="12" rx="2" fill="none" stroke="{c}" stroke-width="1.7"/>'
+            f'<path d="M{cx-4} {cy+9} h8 M{cx} {cy+5} v4" stroke="{c}" stroke-width="1.7" stroke-linecap="round"/>')
+
+
+def ic_slate(cx, cy, c=INK):  # movieclapper（スレート）
+    return (f'<rect x="{cx-9}" y="{cy-3}" width="18" height="11" rx="2" fill="none" stroke="{c}" stroke-width="1.7"/>'
+            f'<path d="M{cx-9} {cy-4} l17 -5 l1 3 l-17 5 Z" fill="{c}"/>')
+
+
+def ic_star(cx, cy, c=INK, r=8, fill=True):  # star.fill / star
+    pts = []
+    for i in range(10):
+        a = math.radians(-90 + i * 36)
+        rr = r if i % 2 == 0 else r * 0.45
+        pts.append(f"{cx + rr*math.cos(a):.1f},{cy + rr*math.sin(a):.1f}")
+    f = c if fill else "none"
+    return f'<polygon points="{" ".join(pts)}" fill="{f}" stroke="{c}" stroke-width="1.4" stroke-linejoin="round"/>'
+
+
+def ic_phones(cx, cy, c=INK):  # headphones（イヤホンで聞いている）
+    return (f'<path d="M{cx-8} {cy+3} v-3 a8 8 0 0 1 16 0 v3" fill="none" stroke="{c}" stroke-width="1.8"/>'
+            f'<rect x="{cx-9}" y="{cy+1}" width="4" height="7" rx="1.5" fill="{c}"/><rect x="{cx+5}" y="{cy+1}" width="4" height="7" rx="1.5" fill="{c}"/>')
+
+
+def tag(x, cy, text, icon=None, fill=PILL, fg=INK, anchor="start", size=13):
+    """プレビューの左上（数値の帯の下）に出す小さな印。icon は (関数) で左に記号。"""
+    w = tw(text, size) + (44 if icon else 24)
+    x0 = x - w if anchor == "end" else x
+    b = f'<rect x="{x0:.1f}" y="{cy-14}" width="{w:.1f}" height="28" rx="14" fill="{fill}"/>'
+    if icon:
+        b += icon(x0 + 20, cy, fg)
+    b += T(round(x0 + (36 if icon else 12), 1), cy + 5, text, size, fg, 600, bg=fill, font=NUM)
+    return b, w
+
+
+def assign_buttons(on=(), xr=424, ybot=618, step=44):
+    """好きな機能を割り当てる 3 つのボタン（プロのとき。プレビューの右の端、写りの上に縦に並べる）。
+    見本の割り当て：1 偽色・2 白とびの縞・3 撮る向きの固定。オンは白地に黒。"""
+    b = ""
+    for i, lab in enumerate(("偽色", "白とび", "向き固定")):
+        s, _ = chip_auto(xr, ybot - (2 - i) * step, lab, on=lab in on, anchor="end")
+        b += s
+    return b
+
+
+def info_capsule(y, left, meter="vu", right="水平 0.3°", lv=(0.62, 0.55)):
+    """プレビューの下の情報の行（カプセル）。残り・音声のレベル・水平。meter: vu / ppm / None"""
+    b = f'<rect x="16" y="{y}" width="408" height="28" rx="14" fill="{PILL}"/>'
+    b += T(28, y + 20, left, 13, INK, 600, bg=PILL, font=NUM)
+    lx = 28 + tw(left, 13) + 14
+    if meter:
+        b += T(lx, y + 19, "音声", 11, DIM, 600, bg=PILL)
+        mx0, mx1 = lx + 30, 330
+        for k, l in enumerate(lv):
+            yy = y + 9 + k * 7
+            if meter == "ppm":   # 細かい区切りの棒と、少しのあいだ残る山の印（PPM）
+                n = 22
+                for j in range(n):
+                    sx = mx0 + (mx1 - mx0) * j / n
+                    lit = j / n < l
+                    b += f'<rect x="{sx:.1f}" y="{yy}" width="{(mx1-mx0)/n-1.6:.1f}" height="4" fill="{INK if lit else FAINT}"/>'
+                px = mx0 + (mx1 - mx0) * (l + 0.12)
+                b += f'<rect x="{px:.1f}" y="{yy}" width="2" height="4" fill="{INK}"/>'
+            else:
+                b += f'<rect x="{mx0}" y="{yy}" width="{mx1-mx0}" height="4" rx="2" fill="{FAINT}"/>'
+                b += f'<rect x="{mx0}" y="{yy}" width="{(mx1-mx0)*l:.1f}" height="4" rx="2" fill="{INK}"/>'
+        for db in (0.70, 0.85):
+            x = mx0 + (mx1 - mx0) * db
+            b += f'<line x1="{x:.1f}" y1="{y+6}" x2="{x:.1f}" y2="{y+22}" stroke="{INK}" stroke-opacity="0.5" stroke-width="1"/>'
+    b += T(412, y + 20, right, 13, DIM, 500, "end", bg=PILL, font=NUM)
+    return b
+
+
+def cells_v(**over):
+    """ビデオの数値の帯（見出し, 値, 手動か, 帯を開いているか）。"""
+    c = {"ISO": ("400", False, False), "角度": ("180°", False, False), "WB": ("5600K", True, False),
+         "EV": ("±0.0", False, False), "ピント": ("自動", False, False)}
+    c.update(over)
+    return [(k, *c[k]) for k in ("ISO", "角度", "WB", "EV", "ピント")]
+
+
+def false_scene(x, y, w, h, uid):
+    """偽色を重ねたプレビュー（scene と同じ形を、明るさの段ごとの色で塗った近似）。
+    実装では明るさを段に分けて色を当てる（Core Image。記録には写らない）。"""
+    cx, cy = x + w * 0.52, y + h * 0.63
+    P, B, G, K, Y, R = (c for c, _ in FALSE_COLORS)
+    return f'''<defs><clipPath id="fc{uid}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath>
+<linearGradient id="fw{uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4A4A"/><stop offset="0.6" stop-color="#2E2E2E"/><stop offset="1" stop-color="#1E1E1E"/></linearGradient></defs>
+<g clip-path="url(#fc{uid})">
+  <rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#fw{uid})"/>
+  <path d="M{x} {y + h*0.30} C {x + w*0.18} {y + h*0.34}, {x + w*0.30} {y + h*0.50}, {x + w*0.22} {y + h*0.70} L {x} {y + h*0.72} Z" fill="{B}" fill-opacity="0.8"/>
+  <ellipse cx="{x + w*0.80}" cy="{y + h*0.18}" rx="{w*0.34}" ry="{w*0.30}" fill="#6A6A6A"/>
+  <circle cx="{x + w*0.80}" cy="{y + h*0.18}" r="{w*0.13}" fill="{Y}"/>
+  <circle cx="{x + w*0.80}" cy="{y + h*0.18}" r="{w*0.05}" fill="{R}"/>
+  <path d="M{x} {y + h*0.70} C {x + w*0.3} {y + h*0.58}, {x + w*0.7} {y + h*0.60}, {x + w} {y + h*0.66} L {x + w} {y + h} L {x} {y + h} Z" fill="#555555"/>
+  <path d="M{x} {y + h*0.86} C {x + w*0.35} {y + h*0.80}, {x + w*0.6} {y + h*0.90}, {x + w} {y + h*0.84} L {x + w} {y + h} L {x} {y + h} Z" fill="{B}"/>
+  <rect x="{x}" y="{y + h*0.94}" width="{w}" height="{h*0.06}" fill="{P}"/>
+  <ellipse cx="{cx}" cy="{cy}" rx="{w*0.24}" ry="{h*0.085}" fill="#8C8C8C"/>
+  <ellipse cx="{cx - w*0.02}" cy="{cy - h*0.035}" rx="{w*0.15}" ry="{h*0.035}" fill="{G}"/>
+  <circle cx="{cx - w*0.19}" cy="{cy - h*0.035}" r="{w*0.075}" fill="{K}"/>
+  <path d="M{cx - w*0.245} {cy - h*0.07} l {w*0.025} {-h*0.05} l {w*0.035} {h*0.035} Z" fill="#8C8C8C"/>
+  <path d="M{cx - w*0.165} {cy - h*0.085} l {w*0.035} {-h*0.04} l {w*0.02} {h*0.05} Z" fill="#8C8C8C"/>
+  <path d="M{cx + w*0.20} {cy + h*0.02} C {cx + w*0.30} {cy + h*0.05}, {cx + w*0.10} {cy + h*0.11}, {cx - w*0.05} {cy + h*0.08}" stroke="{B}" stroke-width="{w*0.04}" fill="none" stroke-linecap="round"/>
+</g>'''
+
+
+def false_legend(y):
+    """偽色の凡例（数値の帯の下に 1 行）。色だけでなく言葉を添える。"""
+    b = f'<rect x="16" y="{y-14}" width="408" height="28" rx="14" fill="{PILL}"/>'
+    x = 28
+    for col, lab in FALSE_COLORS:
+        b += f'<rect x="{x}" y="{y-5}" width="10" height="10" rx="2" fill="{col}"/>'
+        b += T(x + 14, y + 4, lab, 11, INK, 600, bg=PILL, font=NUM)
+        x += 14 + tw(lab, 11) + 12
+    return b
+
+
+def rgb_hist(x, y, w=150, h=80):
+    """RGB の明るさの分布。色ごとの山と、右上に色ごとの白とびの印（明かりで R だけ白とび）。"""
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{PILL}"/>'
+    base = y + h - 8
+    for col, sh, lamp in (("#0A84FF", -0.05, 0.0), ("#30D158", 0.0, 0.15), ("#FF453A", 0.05, 0.55)):
+        pts = []
+        for i in range(41):
+            t = i / 40
+            v = (0.8 * math.exp(-((t - 0.28 - sh) / 0.13) ** 2) + 0.3 * math.exp(-((t - 0.6 - sh) / 0.08) ** 2) + 0.05
+                 + lamp * math.exp(-((t - 1.0) / 0.04) ** 2))
+            pts.append((x + 8 + t * (w - 16), base - min(v, 1) * (h - 30)))
+        d = f"M{x+8} {base} " + " ".join(f"L{a:.1f} {c:.1f}" for a, c in pts) + f" L{x+w-8} {base} Z"
+        b += f'<path d="{d}" fill="{col}" fill-opacity="0.28" stroke="{col}" stroke-width="1.3"/>'
+    for i, (col, lab, clip) in enumerate((("#FF453A", "R", True), ("#30D158", "G", False), ("#0A84FF", "B", False))):
+        lx = x + 12 + i * 18
+        b += T(lx, y + 18, lab, 11, col, 700, bg=PILL, font=NUM)
+        cxr = x + w - 14 - (2 - i) * 14
+        b += (f'<rect x="{cxr-5}" y="{y+8}" width="10" height="10" rx="2" fill="{col if clip else "none"}" '
+              f'stroke="{col}" stroke-width="1.2"/>')
+    return b
+
+
+def seg_s(y, items, sel, x=16, w=408, bg=SHEET_ROW, size=15):
+    """seg と同じ形で、文字の大きさを変えられるもの（長い選択肢のため）。"""
+    n = len(items)
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="36" rx="18" fill="{bg}"/>'
+    cw = w / n
+    for i, it in enumerate(items):
+        on = it == sel
+        if on:
+            b += f'<rect x="{x + cw*i + 3:.1f}" y="{y+3}" width="{cw-6:.1f}" height="30" rx="15" fill="#636366"/>'
+        b += T(round(x + cw * i + cw / 2, 1), y + 23, it, size, INK, 600 if on else 500, "middle",
+               bg="#636366" if on else bg, font=NUM)
+    return b
+
+
+def chip_grid(y, rows, sel, x=16, w=408, gap=8):
+    """フレームレートの細かい選択（2 行のカプセル。機種が録れない値は出さない）。"""
+    b = ""
+    for r, items in enumerate(rows):
+        cw = (w - gap * (len(items) - 1)) / len(items)
+        for i, it in enumerate(items):
+            cx = x + i * (cw + gap)
+            on = it == sel
+            f = "#636366" if on else SHEET_ROW
+            b += f'<rect x="{cx:.1f}" y="{y + r*44}" width="{cw:.1f}" height="36" rx="18" fill="{f}"/>'
+            b += T(round(cx + cw / 2, 1), y + r * 44 + 23, it, 15, INK, 600 if on else 500, "middle", bg=f, font=NUM)
+    return b
+
+
+def nav_row(y, label, value, h=52, x=16, w=408, bg=SHEET_ROW, sub=None):
+    """シートの中で次へ進む行（値と chevron）。"""
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" fill="{bg}"/>'
+    b += T(x + 16, y + 33, label, 17, INK, 400, bg=bg)
+    b += T(x + w - 40, y + 33, value, 17, DIM, 400, "end", bg=bg, font=NUM)
+    b += (f'<path d="M{x+w-26} {y+20} l6 6 l-6 6" fill="none" stroke="{DIM}" stroke-width="2.2" '
+          f'stroke-linecap="round" stroke-linejoin="round"/>')
+    return b
+
+
+def sheet_head(top, title, back=False, right=None):
+    """カメラの上に出すシートの頭（S-03 と同じ形）。back=True はシートの中で進んだ画面（chevron.left）。"""
+    b = f'<rect x="0" y="0" width="{W}" height="{H}" fill="#000" fill-opacity="0.5"/>'
+    b += f'<rect x="0" y="{top}" width="{W}" height="{H-top+40}" rx="34" fill="{SHEET}"/>'
+    b += f'<rect x="200" y="{top+7}" width="40" height="5" rx="2.5" fill="{FAINT}"/>'
+    icon = ic_chev_left(40, top + 44, INK) if back else ic_xmark(44, top + 44, INK)
+    b += round_btn(44, top + 44, icon, r=22, fill=SHEET_ROW)
+    b += T(220, top + 50, title, 17, INK, 600, "middle", bg=SHEET)
+    if right:
+        s, _ = chip_auto(424, top + 44, right, fill=SHEET_ROW, size=15, anchor="end")
+        b += s
+    return b
+
+
+def keyboard(y0=646, ret="完了"):
+    """ソフトウェアキーボード（ダーク。英字。シーンやリールは英数字なので英字の配列）。"""
+    KB, KEY, FN = "#2B2B2D", "#5A5A5E", "#3A3A3C"
+    b = f'<rect x="0" y="{y0}" width="{W}" height="{H-y0}" fill="{KB}"/>'
+    kw, gap = (440 - 8 - 9 * 6) / 10, 6
+
+    def key(x, y, w, s, f=KEY, size=22, fg=INK, wt=400):
+        r = f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="44" rx="8" fill="{f}"/>'
+        return r + (T(round(x + w / 2, 1), y + 29 if size > 18 else y + 27, s, size, fg, wt, "middle", bg=f, font=NUM) if s else "")
+    rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    y = y0 + 8
+    for ch in rows[0]:
+        pass
+    for i, ch in enumerate(rows[0]):
+        b += key(4 + i * (kw + gap), y, kw, ch)
+    y += 54
+    off = 4 + (kw + gap) / 2
+    for i, ch in enumerate(rows[1]):
+        b += key(off + i * (kw + gap), y, kw, ch)
+    y += 54
+    b += key(4, y, 50, "", FN)
+    b += f'<path d="M29 {y+12} l-9 10 h5 v9 h8 v-9 h5 Z" fill="none" stroke="{INK}" stroke-width="1.6" stroke-linejoin="round"/>'
+    x0 = 4 + 50 + (440 - 8 - 100 - 7 * kw - 6 * gap) / 2
+    for i, ch in enumerate(rows[2]):
+        b += key(x0 + i * (kw + gap), y, kw, ch)
+    b += key(386, y, 50, "", FN)
+    b += (f'<path d="M402 {y+22} l7 -8 h17 v16 h-17 Z" fill="none" stroke="{INK}" stroke-width="1.6" stroke-linejoin="round"/>'
+          f'<path d="M414 {y+18} l6 8 M420 {y+18} l-6 8" stroke="{INK}" stroke-width="1.6" stroke-linecap="round"/>')
+    y += 54
+    b += key(4, y, 92, "123", FN, 16)
+    b += key(102, y, 236, "空白", KEY, 16)
+    b += key(344, y, 92, ret, "#0A84FF", 16, wt=600)
+    # 地球儀と音声入力（キーボードの下）
+    gy = y + 76
+    b += (f'<circle cx="36" cy="{gy}" r="10" fill="none" stroke="{DIM}" stroke-width="1.6"/>'
+          f'<ellipse cx="36" cy="{gy}" rx="4.5" ry="10" fill="none" stroke="{DIM}" stroke-width="1.4"/>'
+          f'<path d="M26 {gy} h20" stroke="{DIM}" stroke-width="1.4"/>')
+    b += (f'<rect x="399" y="{gy-11}" width="8" height="14" rx="4" fill="{DIM}"/>'
+          f'<path d="M397 {gy-1} a6 6 0 0 0 12 0 M403 {gy+5} v5" fill="none" stroke="{DIM}" stroke-width="1.6"/>')
+    return b
+
+
+# ---- 帯（操作の帯と同じカード）----
+def band_card(y0, h, x0=12, x1=428):
+    return f'<rect x="{x0}" y="{y0}" width="{x1-x0}" height="{h}" rx="24" fill="{PILL}"/>'
+
+
+def band_ev3(zy):
+    """明るさの補正を ±3 に（F33）。目盛りは露出計と同じ ±3。"""
+    H_ = 146
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_) + band_head(12, 428, y0, "明るさの補正", "+1.3", chips=(("0 に戻す", 80),))
+    b += ruler(70, 370, y0 + 66, EV3_STOPS, "+1.3", {"−3", "−2", "−1", "0", "+1", "+2", "+3"}, step=14, uid="ev3")
+    b += pm_btn(42, y0 + 84, False) + pm_btn(398, y0 + 84, True)
+    b += T(32, y0 + H_ - 18, "−3〜＋3 まで、1/3 段ずつ動かせます", 13, DIM, 500, bg=PILL)
+    return b
+
+
+def band_aperture(zy):
+    """可変絞り（F36。対応機種だけ）。"""
+    H_ = 146
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_) + band_head(12, 428, y0, "絞り", "F2.8")
+    b += ruler(70, 370, y0 + 66, F_STOPS, "F2.8", {"F1.4", "F2", "F2.8", "F4"}, step=22, uid="fno")
+    b += pm_btn(42, y0 + 84, False) + pm_btn(398, y0 + 84, True)
+    b += T(32, y0 + H_ - 18, "絞ると背景のぼけが減り、暗くなります", 13, DIM, 500, bg=PILL)
+    return b
+
+
+def band_rack(zy):
+    """ピント送り（F34 ラックフォーカス）。ピントの帯の下に、覚えた 3 つの位置と移す時間。"""
+    H_ = 268
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_) + band_head(12, 428, y0, "ピント", "手動")
+    b += ruler(70, 370, y0 + 66, FOCUS_STOPS, "0.55", {"0.00", "0.25", "0.50", "0.75", "1.00"}, step=12,
+               label=lambda s: "", uid="rack")
+    # 覚えた位置の印（目盛りの上の小さな三角と番号）
+    for n, v in (("1", 0.20), ("3", 0.85)):
+        x = 220 + (v - 0.55) * 20 * 12
+        if 70 < x < 370:
+            b += f'<path d="M{x-5:.1f} {y0+56} h10 l-5 7 Z" fill="{INK}" fill-opacity="0.8"/>'
+            b += T(round(x, 1), y0 + 52, n, 11, INK, 700, "middle", bg=PILL, font=NUM)
+    b += pm_btn(42, y0 + 84, False) + pm_btn(398, y0 + 84, True)
+    b += T(42, y0 + 118, "近く", 11, DIM, 500, "middle", bg=PILL) + T(398, y0 + 118, "遠く", 11, DIM, 500, "middle", bg=PILL)
+    b += f'<line x1="32" y1="{y0+132}" x2="408" y2="{y0+132}" stroke="{FAINT}" stroke-width="0.8"/>'
+    b += T(32, y0 + 156, "ピント送り", 13, DIM, 600, bg=PILL)
+    # 3 つの位置のボタン（押すとその位置へ移す。いま居る位置は白地に黒。長押しで覚え直す）
+    for i, (n, sub, on) in enumerate((("1", "0.20", False), ("2", "0.55", True), ("3", "0.85", False))):
+        x = 28 + i * 72
+        f = INK if on else SURF
+        b += f'<rect x="{x}" y="{y0+168}" width="64" height="44" rx="14" fill="{f}"/>'
+        b += T(x + 32, y0 + 187, n, 15, "#000" if on else INK, 700, "middle", bg=f, font=NUM)
+        b += T(x + 32, y0 + 204, sub, 11, "#3A3A3C" if on else DIM, 600, "middle", bg=f, font=NUM)
+    b += T(244, y0 + 182, "移す時間", 11, DIM, 600, bg=PILL)
+    for i, (s, on) in enumerate((("0.5", False), ("1", False), ("2 秒", True), ("4", False))):
+        x = 244 + i * 42
+        f = INK if on else SURF
+        b += f'<rect x="{x}" y="{y0+190}" width="38" height="28" rx="14" fill="{f}"/>'
+        b += T(x + 19, y0 + 209, s, 11 if len(s) > 2 else 13, "#000" if on else INK, 600, "middle", bg=f, font=NUM)
+    b += T(32, y0 + 236, "押すとその位置へ 2 秒でなめらかに移します。", 13, DIM, 500, bg=PILL)
+    b += T(32, y0 + 256, "長押しで、いまのピントを覚え直します。", 13, DIM, 500, bg=PILL)
+    return b
+
+
+def band_audio(zy):
+    """音声の帯（F35）。情報の行の音声のレベルを押すと開く。VU のメーターと外部マイクの入力の大きさ。"""
+    H_ = 258
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_) + band_head(12, 428, y0, "音声", chips=(("音の設定", 84),))
+    b += T(32, y0 + 58, "VU（0 VU ＝ −18 dBFS）", 11, DIM, 600, bg=PILL, font=NUM)
+    sx0, sx1 = 52, 404
+    marks = [("−20", 0.0), ("−10", 0.33), ("−7", 0.45), ("−5", 0.55), ("−3", 0.66), ("0", 0.82), ("+3", 1.0)]
+    for k, (ch, lv) in enumerate((("L", 0.70), ("R", 0.64))):
+        yy = y0 + 72 + k * 18
+        b += T(32, yy + 10, ch, 11, DIM, 700, bg=PILL, font=NUM)
+        b += f'<rect x="{sx0}" y="{yy}" width="{sx1-sx0}" height="10" rx="3" fill="{FAINT}"/>'
+        b += f'<rect x="{sx0}" y="{yy}" width="{(sx1-sx0)*lv:.1f}" height="10" rx="3" fill="{INK}"/>'
+    zx = sx0 + (sx1 - sx0) * 0.82
+    b += f'<rect x="{zx:.1f}" y="{y0+70}" width="{sx1-zx:.1f}" height="30" fill="none" stroke="{INK}" stroke-opacity="0.5" stroke-dasharray="2 2"/>'
+    for s, f in marks:
+        x = sx0 + (sx1 - sx0) * f
+        b += T(round(x, 1), y0 + 124, s, 11, DIM, 500, "middle", bg=PILL, font=NUM)
+    b += f'<line x1="32" y1="{y0+138}" x2="408" y2="{y0+138}" stroke="{FAINT}" stroke-width="0.8"/>'
+    b += T(32, y0 + 162, "入力の大きさ（USB-C マイク）", 13, DIM, 600, bg=PILL)
+    b += T(408, y0 + 162, "+6 dB", 15, INK, 700, "end", bg=PILL, font=NUM)
+    b += pm_btn(42, y0 + 192, False, r=16) + pm_btn(398, y0 + 192, True, r=16)
+    b += ruler(70, 370, y0 + 180, GAIN_STOPS, "+6", {"−12", "−6", "0", "+6", "+12"}, step=11, uid="gain")
+    s, _ = tag(28, y0 + 236, "イヤホンで聞いています", icon=ic_phones, fill=SURF, size=13)
+    return b + s
+
+
+def band_interval(zy):
+    """タイムラプスの間隔と長さ（F33）。記録形式の横の「2 秒ごと」を押すと開く。"""
+    H_ = 222
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_) + band_head(12, 428, y0, "間隔", "2 秒ごと", chips=())
+    b += ruler(70, 370, y0 + 66, TL_STOPS, "2 秒", {"2 秒", "10 秒", "1 分", "10 分"}, step=34, uid="tl")
+    b += pm_btn(42, y0 + 84, False) + pm_btn(398, y0 + 84, True)
+    b += T(32, y0 + 132, "長さ", 13, DIM, 600, bg=PILL)
+    x = 72
+    for s, on in (("止めるまで", False), ("10 分", False), ("30 分", True), ("1 時間", False), ("2 時間", False)):
+        w = tw(s, 13) + 18
+        f = INK if on else SURF
+        b += f'<rect x="{x:.1f}" y="{y0+114}" width="{w:.1f}" height="28" rx="14" fill="{f}"/>'
+        b += T(round(x + w / 2, 1), y0 + 133, s, 13, "#000" if on else INK, 600, "middle", bg=f, font=NUM)
+        x += w + 6
+    b += T(32, y0 + 172, "30 分撮ると、30fps で 30 秒のビデオになります。", 13, INK, 600, bg=PILL)
+    b += T(32, y0 + 196, "間隔は 2 秒〜10 分。録画中も無音です。", 13, DIM, 500, bg=PILL)
+    return b
+
+
+def view_band_video(zy, x0=12, x1=428):
+    """表示の帯（ビデオ）：確認の表示に偽色、枠の並びにセーフエリア（% は帯の中で替える）。"""
+    H_ = 300
+    y0 = zy - 38 - H_
+    b = band_card(y0, H_)
+    b += T(32, y0 + 28, "確認の表示", 13, DIM, 600, bg=PILL)
+    x = 28
+    for lab, on in (("ピントの縁取り", False), ("白とびの縞", False), ("偽色", False), ("波形", True)):
+        s, w = chip_auto(x, y0 + 56, lab, on=on, fill=SURF)
+        b += s
+        x += w + 8
+    # 構図の線（三分割を選んでいる。色は緑・濃さ 60% の見本）
+    ry = y0 + 102
+    b += T(32, ry, "構図の線", 13, DIM, 600, bg=PILL)
+    b += T(408, ry, "緑・60%", 13, DIM, 500, "end", bg=PILL, font=NUM)
+    b += f'<defs><clipPath id="vbv1"><rect x="12" y="{ry+6}" width="416" height="80"/></clipPath></defs><g clip-path="url(#vbv1)">'
+    for i, (k, n) in enumerate([("none", "なし")] + [(k, n) for k, n, _ in GUIDE_LINES][:6]):
+        cx = 52 + i * 70
+        b += guide_icon(k, cx - 20, ry + 12, 40, INK, SURF)
+        if k == "thirds":
+            b += f'<rect x="{cx-24}" y="{ry+8}" width="48" height="48" rx="12" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        if cx + 30 <= 428:
+            b += T(cx, ry + 74, n, 11, INK if k == "thirds" else DIM, 700 if k == "thirds" else 500, "middle", bg=PILL)
+    b += '</g>'
+    # 枠：セーフエリアを選び、右に % の増減
+    ry = y0 + 202
+    b += T(32, ry, "枠", 13, DIM, 600, bg=PILL)
+    b += pm_btn(316, ry - 5, False, r=14) + T(362, ry, "90%", 15, INK, 700, "middle", bg=PILL, font=NUM) + pm_btn(408, ry - 5, True, r=14)
+    b += f'<defs><clipPath id="vbv2"><rect x="12" y="{ry+12}" width="416" height="80"/></clipPath></defs><g clip-path="url(#vbv2)">'
+    items = [("none", "なし"), ("safe", "セーフ 90%"), ("1:1", "1:1"), ("4:5", "4:5"), ("9:16", "9:16"), ("16:9", "16:9")]
+    for i, (k, n) in enumerate(items):
+        cx = 52 + i * 70
+        if k == "safe":
+            b += f'<rect x="{cx-20}" y="{ry+12}" width="40" height="40" rx="8.8" fill="{SURF}"/>'
+            b += f'<rect x="{cx-15}" y="{ry+12}" width="30" height="40" fill="none" stroke="{INK}" stroke-opacity="0.45" stroke-width="1"/>'
+            b += f'<rect x="{cx-12}" y="{ry+16}" width="24" height="32" fill="none" stroke="{INK}" stroke-width="1.4"/>'
+        else:
+            b += guide_icon(k, cx - 20, ry + 12, 40, INK, SURF, frame=True)
+        on = k == "safe"
+        if on:
+            b += f'<rect x="{cx-24}" y="{ry+8}" width="48" height="48" rx="12" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        if cx + 30 <= 428:
+            b += T(cx, ry + 74, n, 11, INK if on else DIM, 700 if on else 500, "middle", bg=PILL, font=NUM)
+    b += '</g>'
+    return b
+
+
+# ---- カメラ画面（写真のプロ）----
+def camera_pro_x_photo(state):
+    """state: ev3（明るさの補正 ±3）/ rgb（RGB の明るさの分布）/ aperture（可変絞り。対応機種だけ）"""
+    G = GL
+    W_, PY_, PH_, zy = G["W"], G["PY"], G["PH"], G["zy"]
+    uid = f"px{state}"
+    b = scene(0, PY_, W_, PH_, uid) + guide_lines("thirds", 0, PY_, W_, PH_) + ic_level(W_ / 2, PY_ + PH_ / 2)
+    b += top_row_g(G, "HEIF 48MP")
+    cells = cells_a("on")
+    if state == "ev3":
+        cells = [c if c[0] != "EV" else ("EV", "+1.3", True, True) for c in cells]
+    if state == "aperture":   # 絞りを持つ機種だけ、数値の帯に「絞り」が増える（6 つ。値 1 つは 48pt 以上）
+        cells = cells[:2] + [("絞り", "F2.8", True, True)] + cells[2:]
+    b += pro_band_g(G, PY_, cells)
+    band = state in ("ev3", "aperture")
+    if state == "rgb":
+        b += rgb_hist(16, PY_ + 64)
+    if state == "ev3":
+        b += band_ev3(zy)
+    elif state == "aperture":
+        b += band_aperture(zy)
+    else:
+        b += lens_pill(W_ / 2, zy, "1")
+        b += assign_buttons(xr=W_ - 16, ybot=zy - 52)
+    b += lut_chip(zy) + look_chip(zy, xr=W_ - 16)
+    b += info_row(G, "残り 2,418 枚", "水平 0.3°")
+    b += mode_row(G["mode"], "写真", cx=W_ / 2, width=W_)
+    sh = G["sh"]
+    b += thumb(40, sh - 24, uid=uid) + shutter(W_ / 2, sh) + round_btn(W_ - 64, sh, ic_flip(W_ - 64, sh), r=24)
+    return b
+
+
+# ---- カメラ画面（ビデオのプロ）----
+VMODES = ["書類", "ポートレート", "写真", "ビデオ", "スロー", "タイムラプス", "空間ビデオ"]
+
+
+def bottom_video(rec=False, uid="pvx", mode="ビデオ", still=True):
+    """モードの列とシャッターの列（ビデオ）。録画中：左は録画中の静止画、中央は停止、右は「画面を暗くする」。"""
+    if not rec:
+        return (mode_row(768, mode, bg=PILL, modes=VMODES) + thumb(40, 812, uid=uid) + shutter(220, 836, "video")
+                + round_btn(376, 836, ic_flip(376, 836), r=24))
+    b = ""
+    if still:
+        b += f'<circle cx="64" cy="836" r="26" fill="{SURF}"/><circle cx="64" cy="836" r="16" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+    return b + shutter(220, 836, "stop") + round_btn(376, 836, ic_moon(376, 836), r=26)
+
+
+def rec_top(time="00:03:12"):
+    return (ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600) + f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
+            + T(220, 85, time, 17, INK, 600, "middle", bg=REC, font=NUM) + round_btn(404, 79, ic_torch(404, 79)))
+
+
+def camera_pro_x_video(state):
+    """S-02 のプロに F33〜F36 を足した形。state:
+    base（割り当てたボタン 3 つ・撮る向きの固定の印）/ dim（録画中に画面を暗くした）/ false（偽色と凡例）/ safe（セーフエリア・線の色）
+    / rack（ピント送り）/ audio（音声の帯）/ tc（タイムコード・スレート）/ tc-rec（録画中。タイムコードは赤）
+    / anam（伸ばして表示）/ opengate（全面 4:3）/ hdmi（外のモニター）"""
+    zy = 670
+    uid = f"pvx{state}"
+    rec = state in ("dim", "tc-rec")
+    if state == "dim":
+        # 画面を暗くした：プレビューをごく暗くし、操作はすべて隠す。録画の印と経過時間だけ残す。触れると戻る
+        b = f'<g opacity="0.12">{scene(0, VY, 440, 782, uid)}</g>'
+        b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
+        b += T(220, 85, "00:14:06", 17, INK, 600, "middle", bg=REC, font=NUM)
+        b += T(220, 478, "画面を暗くしています", 15, DIM, 600, "middle")
+        b += T(220, 502, "触れると元に戻ります。録画は続いています", 13, DIM, 500, "middle")
+        return b
+    if state == "false":
+        b = false_scene(0, VY, 440, 782, uid)
+    elif state == "anam":
+        # 横に持って撮っている。画は回して表示（文字と操作は回さない）。1.33 倍に伸ばすと 2.37:1
+        ph = 782 / 2.37
+        x0 = 220 - ph / 2
+        b = f'<rect x="0" y="{VY}" width="440" height="782" fill="#000"/>'
+        b += f'<g transform="translate({x0:.1f} {VY+782}) rotate(-90)">{scene(0, 0, 782, ph, uid)}</g>'
+        b += f'<rect x="{x0:.1f}" y="{VY}" width="{ph:.1f}" height="782" fill="none" stroke="{INK}" stroke-opacity="0.6"/>'
+    elif state == "opengate":
+        b = scene(0, PY, 440, PH, uid)
+    else:
+        b = scene(0, VY, 440, 782, uid)
+    if state == "safe":
+        b += guide_lines("thirds", 0, VY, 440, 782, c=GRID_GREEN, op=0.6, sw=1.2)
+        sx, sy = 440 * 0.05, VY + 782 * 0.05
+        b += f'<rect x="{sx}" y="{sy:.1f}" width="{440*0.9}" height="{782*0.9:.1f}" fill="none" stroke="{GRID_GREEN}" stroke-opacity="0.6" stroke-width="1.2" stroke-dasharray="6 4"/>'
+    elif state == "opengate":
+        # 全面（4:3）で録って、あとで 9:16 と 16:9 に切り出す目安
+        fw = PH * 9 / 16
+        b += f'<rect x="{220-fw/2:.1f}" y="{PY}" width="{fw:.1f}" height="{PH}" fill="none" stroke="{INK}" stroke-opacity="0.75" stroke-dasharray="6 4"/>'
+        fh = 440 * 9 / 16
+        b += f'<rect x="0" y="{PY+PH/2-fh/2:.1f}" width="440" height="{fh:.1f}" fill="none" stroke="{INK}" stroke-opacity="0.75" stroke-dasharray="6 4"/>'
+        b += chip_auto(220 + fw / 2 - 8, PY + 94, "9:16", anchor="end", size=11, pad=16)[0]
+        b += chip_auto(8, PY + PH / 2 - fh / 2 + 22, "16:9", size=11, pad=16)[0]
+    elif state not in ("anam", "false"):
+        b += guide_lines("thirds", 0, VY, 440, 782)
+    if state not in ("anam",):
+        b += ic_level(220, 405 if state == "opengate" else 497)
+    # 上の行
+    fmt = {"anam": "4K 24 HDR", "opengate": "全面 4:3 24", "tc": "ProRes 4K 24", "tc-rec": "ProRes 4K 24",
+           "audio": "4K 24 HDR"}.get(state, "4K 24 HDR")
+    if rec:
+        b += rec_top("00:00:41")
+    else:
+        b += top_row(fmt, right=("pip", "torch", "gear"))
+    pyb = PY if state == "opengate" else VY
+    # 数値の帯
+    over = {}
+    if state == "rack":
+        over["ピント"] = ("0.55", True, True)
+    if state == "audio":
+        pass
+    b += pro_band_g(GL, pyb, cells_v(**over), toggle=not rec, view_open=state == "safe")
+    # 数値の帯の下の印
+    ty = pyb + 80
+    if state == "base":
+        b += tag(16, ty, "向き：横で固定", icon=ic_lockrot)[0]
+    elif state == "false":
+        b += false_legend(ty)
+    elif state == "anam":
+        b += tag(16, ty, "伸ばして表示 1.33×（記録は伸ばしません）")[0]
+    elif state == "hdmi":
+        b += tag(16, ty, "外のモニターに出しています　1920×1080", icon=ic_display)[0]
+    elif state in ("tc", "tc-rec"):
+        b += tag(16, ty, "シーン 12・テイク 3", icon=ic_slate)[0]
+        tc = "TC 01:02:51:08" if rec else "TC 01:02:10:00"
+        b += tag(424, ty, tc, fill=REC if rec else PILL, anchor="end")[0]
+    # 帯・下のボタン
+    band = state in ("safe", "rack", "audio")
+    zy_ = 660 if state == "opengate" else zy
+    if state == "safe":
+        b += view_band_video(zy_)
+    elif state == "rack":
+        b += band_rack(zy_)
+    elif state == "audio":
+        b += band_audio(zy_)
+    if not rec:
+        if not band:
+            b += lens_pill(220, zy_, "1")
+        b += lut_chip(zy_) + look_chip(zy_, xr=424)
+    if not band:
+        on = {"base": ("向き固定",), "false": ("偽色",)}.get(state, ())
+        b += assign_buttons(on=on, ybot=zy_ - 52)
+    # 情報の行
+    if state == "opengate":
+        b += info_row(GL, "残り 1 時間 10 分", "水平 0.3°")
+        b += mode_row(760, "ビデオ", modes=VMODES)
+        b += thumb(40, 812, uid=uid) + shutter(220, 836, "video") + round_btn(376, 836, ic_flip(376, 836), r=24)
+        return b
+    meter = "ppm" if state in ("tc", "tc-rec") else "vu"
+    left = {"tc": "残り 38 分", "tc-rec": "残り 37 分"}.get(state, "残り 1 時間 52 分")
+    b += info_capsule(710, left, meter, lv=(0.74, 0.66) if state == "audio" else (0.62, 0.55))
+    if state == "audio":   # 帯を開いている音声のレベルに白い輪
+        b += f'<rect x="{28 + tw(left, 13) + 8:.1f}" y="707" width="{340 - 28 - tw(left, 13) - 2:.1f}" height="34" rx="17" fill="none" stroke="{INK}" stroke-width="1.5"/>'
+    b += bottom_video(rec, uid)
+    return b
+
+
+def camera_timelapse(state):
+    """タイムラプス（F33。モードの列に足す）。state: tl（待機。間隔の帯を開いた）/ tl-rec（撮影中）"""
+    uid = f"tl{state}"
+    b = scene(0, VY, 440, 782, uid) + guide_lines("thirds", 0, VY, 440, 782) + ic_level(220, 497)
+    zy = 670
+    if state == "tl-rec":
+        b += rec_top("00:12:40")
+        # 経過の印：左に次の 1 コマまでの輪（2 秒ごと）、続けてコマ数・できあがりの長さ・あと何分
+        cw_ = 300
+        cx0, cy0 = 220 - cw_ / 2, VY + 30
+        b += f'<rect x="{cx0}" y="{cy0-17}" width="{cw_}" height="34" rx="17" fill="{PILL}"/>'
+        b += f'<circle cx="{cx0+22}" cy="{cy0}" r="8" fill="none" stroke="{FAINT}" stroke-width="2.5"/>'
+        b += f'<path d="M{cx0+22} {cy0-8} A8 8 0 0 1 {cx0+30} {cy0}" fill="none" stroke="{INK}" stroke-width="2.5" stroke-linecap="round"/>'
+        b += T(cx0 + 40, cy0 + 5, "380 コマ・ビデオ 0:12・あと 17:20", 13, INK, 600, bg=PILL, font=NUM)
+        b += bottom_video(True, uid, still=False)
+        return b
+    # 上の行：記録形式の右に間隔のカプセル（押すと間隔の帯。開いているあいだ白地に黒）
+    b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
+    fw = tw("4K 30", 15) + 24
+    b += chip(96 + fw / 2, 79, "4K 30", w=fw)
+    iw = tw("2 秒ごと", 15) + 24
+    b += chip(96 + fw + 8 + iw / 2, 79, "2 秒ごと", fill=INK, w=iw, fg="#000")
+    b += round_btn(352, 79, ic_torch(352, 79)) + round_btn(404, 79, ic_gear(404, 79))
+    b += pro_toggle(16, VY + 30, False, w=54)
+    b += band_interval(zy)
+    b += look_chip(zy, xr=424)
+    b += mode_row(768, "タイムラプス", bg=PILL, modes=VMODES)
+    b += thumb(40, 812, uid=uid) + shutter(220, 836, "video") + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+# ---- 記録形式のシート（S-03）に足すもの ----
+def format_sheet_pro(part):
+    """S-03 ビデオ（プロ）。シートを最大まで広げた形。part: top（解像度〜伸ばし）/ more（下へ送った：H.264 のビットレート〜）"""
+    b = camera_video()
+    top = 60
+    b += sheet_head(top, "ビデオの記録形式", right="プリセット")
+    y = top + 92
+
+    def label(y, s):
+        return T(32, y, s, 13, DIM, 600, bg=SHEET)
+
+    def note(y, lines):
+        return "".join(T(32, y + k * 20, ln, 13, DIM, 400, bg=SHEET) for k, ln in enumerate(lines))
+    if part == "top":
+        b += label(y, "解像度") + seg_s(y + 12, ["4K", "1080p", "全面 4:3"], "4K")
+        y += 84
+        b += label(y, "フレームレート") + chip_grid(y + 12, [["23.98", "24", "25", "29.97", "30"],
+                                                          ["48", "50", "59.94", "60", "100", "120"]], "24")
+        b += note(y + 120, ["この機種で録れるものだけを出します。"])
+        y += 160
+        b += label(y, "形式") + seg_s(y + 12, ["HEVC", "H.264", "ProRes"], "ProRes")
+        y += 84
+        b += label(y, "ProRes の種類") + seg_s(y + 12, ["422 HQ", "422", "422 LT", "Proxy"], "422 LT")
+        y += 84
+        b += label(y, "色") + seg_s(y + 12, ["SDR", "HDR", "Log"], "Log")
+        y += 84
+        b += label(y, "レンズの伸ばし（アナモルフィック）") + seg_s(y + 12, ["なし", "1.33×", "1.55×", "2.0×"], "なし")
+        b += note(y + 68, ["伸ばすのは表示だけで、記録は伸ばしません。"])
+        b += T(32, y + 112, "残り 1 時間 4 分（ProRes 422 LT・4K 24）", 15, INK, 600, bg=SHEET, font=NUM)
+        return b
+    b += label(y, "形式") + seg_s(y + 12, ["HEVC", "H.264", "ProRes"], "H.264")
+    y += 84
+    b += label(y, "ビットレート") + seg_s(y + 12, ["最大", "高", "中", "低"], "高")
+    b += note(y + 68, ["高：1 分 約 0.6 GB（4K 24 の目安）"])
+    y += 104
+    b += label(y, "手ぶれ補正") + seg_s(y + 12, ["オフ", "標準", "シネマティック", "最強"], "標準", size=13)
+    b += note(y + 68, ["最強では、写る範囲が少し狭くなります。"])
+    y += 104
+    b += label(y, "ちらつき防止") + seg_s(y + 12, ["オフ", "50Hz", "60Hz"], "50Hz")
+    b += note(y + 68, ["蛍光灯や LED のちらつきに合うシャッター速度だけにします。",
+                       "東日本は 50Hz、西日本は 60Hz が目安です。"])
+    y += 124
+    b += nav_row(y, "マイク", "USB-C マイク")
+    b += nav_row(y + 60, "音", "PCM 48kHz ステレオ")
+    b += T(32, y + 150, "残り 2 時間 41 分（H.264 高・4K 24）", 15, INK, 600, bg=SHEET, font=NUM)
+    return b
+
+
+def audio_sheet():
+    """S-03-audio 音（記録形式のシートの中で進む画面。F35）。"""
+    b = camera_video()
+    top = 150
+    b += sheet_head(top, "音", back=True)
+    y = top + 92
+    for lab, items, sel, sz in (("形式", ["AAC", "リニア PCM"], "リニア PCM", 15),
+                                ("チャンネル", ["モノ", "ステレオ", "デュアルモノ", "4ch"], "ステレオ", 13),
+                                ("サンプルレート", ["44.1kHz", "48kHz"], "48kHz", 15),
+                                ("メーター", ["VU", "PPM"], "VU", 15),
+                                ("基準", ["−18 dBFS", "−20 dBFS"], "−18 dBFS", 15)):
+        b += T(32, y, lab, 13, DIM, 600, bg=SHEET) + seg_s(y + 12, items, sel, size=sz)
+        y += 80
+    b += f'<rect x="16" y="{y}" width="408" height="62" rx="14" fill="{SHEET_ROW}"/>'
+    b += T(32, y + 27, "イヤホンで聞く", 17, INK, 400, bg=SHEET_ROW)
+    b += T(32, y + 48, "スピーカーからは鳴らしません", 13, DIM, 400, bg=SHEET_ROW)
+    b += toggle(345, y + 17, True, PAL["dark"])
+    y += 90
+    for k, ln in enumerate(["4ch は 4ch のマイクをつないだときだけ出します。",
+                            "イヤホンをつないでいないあいだは聞けません。"]):
+        b += T(32, y + k * 20, ln, 13, DIM, 400, bg=SHEET)
+    return b
+
+
+SLATE = [("作品名", "雨やどりの午後"), ("カメラ", "A"), ("リール", "A002"), ("シーン", "12"), ("テイク", "3"),
+         ("メモ", "窓ぎわ・ゆっくり寄る")]
+
+
+def slate_rows(y, focus=None):
+    b = f'<rect x="16" y="{y}" width="408" height="{len(SLATE)*52}" rx="14" fill="{SHEET_ROW}"/>'
+    for i, (lab, val) in enumerate(SLATE):
+        ry = y + i * 52
+        if i:
+            b += f'<line x1="32" y1="{ry}" x2="424" y2="{ry}" stroke="{FAINT}" stroke-width="0.8"/>'
+        b += T(32, ry + 33, lab, 17, DIM, 400, bg=SHEET_ROW)
+        if lab == "テイク":   # 数字は − ＋ で（キーボードを出さない）
+            b += T(300, ry + 33, val, 17, INK, 600, "middle", bg=SHEET_ROW, font=NUM)
+            b += pm_btn(256, ry + 26, False, r=15, fill="#3A3A3C") + pm_btn(392, ry + 26, True, r=15, fill="#3A3A3C")
+            continue
+        v = "12A" if (focus == lab) else val
+        b += T(120, ry + 33, v, 17, INK, 400, bg=SHEET_ROW, font=NUM)
+        if focus == lab:   # 入力中：文字の後ろに入力位置の線
+            x = 120 + tw(v, 17) + 2
+            b += f'<rect x="{x:.1f}" y="{ry+15}" width="2" height="24" rx="1" fill="#0A84FF"/>'
+            b += round_btn(396, ry + 26, ic_xmark(396, ry + 26, SHEET_ROW, s=4), r=9, fill=DIM)
+    return b
+
+
+def slate_sheet(kb=False):
+    """S-03-slate スレート（F35）。録画の前に、次のテイクの情報を入れる。直前のテイクに良いテイクの印。"""
+    b = camera_pro_x_video("tc")
+    if kb:   # シーンを入力中：シートは最大まで広がり、入れている行がキーボードの上に見える位置まで送る
+        top = 60
+        b += sheet_head(top, "スレート")
+        b += T(32, top + 92, "次のテイク", 13, DIM, 600, bg=SHEET)
+        b += slate_rows(top + 104, focus="シーン")
+        b += T(32, top + 440, "英字と数字で入れます（ファイル名に使うため）。", 13, DIM, 400, bg=SHEET)
+        b += keyboard(646)
+        return b
+    top = 110
+    b += sheet_head(top, "スレート")
+    y = top + 92
+    b += T(32, y, "直前のテイク", 13, DIM, 600, bg=SHEET)
+    b += f'<rect x="16" y="{y+12}" width="408" height="62" rx="14" fill="{SHEET_ROW}"/>'
+    b += T(32, y + 39, "シーン 12・テイク 2", 17, INK, 400, bg=SHEET_ROW)
+    b += T(32, y + 60, "0:42・A002_S12_T02", 13, DIM, 400, bg=SHEET_ROW, font=NUM)
+    w = tw("良いテイク", 13) + 44
+    b += f'<rect x="{408-w:.1f}" y="{y+26}" width="{w:.1f}" height="34" rx="17" fill="{INK}"/>'
+    b += ic_star(408 - w + 20, y + 43, "#000", r=7) + T(round(408 - w + 34, 1), y + 48, "良いテイク", 13, "#000", 600, bg=INK)
+    y += 108
+    b += T(32, y, "次のテイク", 13, DIM, 600, bg=SHEET)
+    b += slate_rows(y + 12)
+    y += 12 + len(SLATE) * 52 + 28
+    for k, ln in enumerate(["録画を止めると、テイクを 1 つ進めます。",
+                            "ファイル名と、ビデオの情報（メタデータ）に入れます。"]):
+        b += T(32, y + k * 20, ln, 13, DIM, 400, bg=SHEET)
+    return b
+
+
+PRESETS = [("夜の室内 24p", "4K 24 HEVC・WB 3200K・50Hz", True), ("舞台 Log", "ProRes 422 LT・Log・LUT は表示だけ", False),
+           ("夕方のタイムラプス", "5 秒ごと・4K 30・WB 5600K", False), ("会議の記録", "1080p 30 H.264・AAC モノ", False)]
+
+
+def preset_sheet(save=False):
+    """S-03-preset プリセット（F36）。記録形式のシートの「プリセット」から進む。save=True は保存の名前を入れるところ。"""
+    b = camera_video()
+    top = 150
+    b += sheet_head(top, "プリセット", back=True)
+    b += T(408, top + 50, "編集", 17, "#409CFF", 400, "end", bg=SHEET)
+    y = top + 84
+    b += option_rows(y, PRESETS)
+    y += len(PRESETS) * 62 + 16
+    b += f'<rect x="16" y="{y}" width="408" height="52" rx="14" fill="{SHEET_ROW}"/>'
+    b += T(32, y + 33, "いまの設定を保存…", 17, "#409CFF", 400, bg=SHEET_ROW)
+    y += 80
+    for k, ln in enumerate(["記録形式・明るさ・ピント・WB・LUT・音・構図の線と枠を", "まとめて覚えます。選ぶと全部をその値にします。",
+                            "手動の値も、プリセットから選んだときは戻します。"]):
+        b += T(32, y + k * 20, ln, 13, DIM, 400, bg=SHEET)
+    if not save:
+        return b
+    # 名前を入れるアラート（キーボードの上に収める）
+    b += f'<rect x="0" y="0" width="{W}" height="{H}" fill="#000" fill-opacity="0.4"/>'
+    ax, aw, ay, ah = 70, 300, 330, 252
+    AL = "#2C2C2E"
+    b += f'<rect x="{ax}" y="{ay}" width="{aw}" height="{ah}" rx="28" fill="{AL}"/>'
+    b += T(220, ay + 40, "プリセットを保存", 17, INK, 700, "middle", bg=AL)
+    for k, ln in enumerate(["いまの記録形式・明るさ・ピント・WB・", "LUT・音・構図の線と枠を覚えます。"]):
+        b += T(220, ay + 66 + k * 19, ln, 13, INK, 400, "middle", bg=AL)
+    b += f'<rect x="{ax+20}" y="{ay+112}" width="{aw-40}" height="40" rx="10" fill="{SHEET}"/>'
+    b += T(ax + 32, ay + 138, "雨の窓ぎわ", 17, INK, 400, bg=SHEET)
+    b += f'<rect x="{ax+32+tw("雨の窓ぎわ", 17)+2:.1f}" y="{ay+120}" width="2" height="24" rx="1" fill="#0A84FF"/>'
+    b += f'<rect x="{ax+20}" y="{ay+176}" width="124" height="48" rx="24" fill="#3A3A3C"/>'
+    b += T(ax + 82, ay + 206, "キャンセル", 17, INK, 500, "middle", bg="#3A3A3C")
+    b += f'<rect x="{ax+156}" y="{ay+176}" width="124" height="48" rx="24" fill="#0A84FF"/>'
+    b += T(ax + 218, ay + 206, "保存", 17, INK, 700, "middle", bg="#0A84FF")
+    b += keyboard(646)
+    return b
+
+
+# ---- 設定（S-07）に足す行（F33〜F36）----
+def settings_pro_x(mode, part="a", ax5=False):
+    """part: a（ビデオの記録・構図の線・確認の表示）/ b（割り当てるボタン・外のモニター・Apple Watch）"""
+    p = sheet_pal(mode)
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
+    b += T(220, 90, "設定", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    arrows = lambda x, yy, s=1.0: (f'<path d="M{x} {yy-4*s} l{5*s} {-5*s} l{5*s} {5*s} M{x} {yy+4*s} l{5*s} {5*s} l{5*s} {-5*s}" fill="none" '
+                                   f'stroke="{p["SUB"]}" stroke-width="{1.8*s}" stroke-linecap="round" stroke-linejoin="round"/>')
+    if ax5:
+        y = 128
+        b += T(24, y + 18, "ビデオの記録", 13, p["SUB"], 600, bg=p["BG"])
+        b += f'<rect x="16" y="{y+30}" width="408" height="{956-y-30}" rx="14" fill="{p["CELL"]}"/>'
+        yy = y + 100
+        for k, (lines, val) in enumerate(((["ファイル名の", "付け方"], ["リール・", "シーン・", "テイク"]),
+                                          (["保存先"], ["写真アプリ"]), (["プロキシを", "作る"], None))):
+            if k:
+                b += f'<line x1="32" y1="{yy-52}" x2="424" y2="{yy-52}" stroke="{p["SEP"]}"/>'
+            for j, ln in enumerate(lines):
+                b += T(32, yy + j * 64, ln, 53, p["LABEL"], 400, bg=p["CELL"])
+            vy = yy + len(lines) * 64
+            if val is None:   # トグルは文字の下
+                b += (f'<rect x="32" y="{vy-44}" width="94" height="42" rx="21" fill="{p["ON"]}"/>'
+                      f'<circle cx="105" cy="{vy-23}" r="18" fill="#FFFFFF"/>')
+                yy = vy + 64
+            else:
+                for j, ln in enumerate(val):
+                    b += T(32, vy + j * 64, ln, 53, p["SUB"], 400, bg=p["CELL"])
+                last = val[-1]
+                b += (arrows(32 + sum(36 if ch.isascii() else 53 for ch in last) + 20, vy + (len(val) - 1) * 64 - 18, 1.6)
+                      if k == 1 else
+                      f'<path d="M{32 + sum(36 if ch.isascii() else 53 for ch in last) + 24} {vy + (len(val)-1)*64 - 34} l12 14 l-12 14" '
+                      f'fill="none" stroke="{p["SUB"]}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
+                yy = vy + (len(val) - 1) * 64 + 116
+            if yy > 900:
+                break
+        return b
+    if part == "a":
+        secs = [("ビデオの記録", [("ファイル名の付け方", "リール・シーン・テイク", "chev"), ("保存先", "写真アプリ", "menu"),
+                               ("プロキシを作る", True, "tog"), ("タイムコード", "通し", "menu"), ("スレートを記録に入れる", True, "tog")],
+                 ["例：A002_S12_T03.mov。プロキシは 1080p の HEVC で、", "ファイルアプリの「しずかカメラ」に同じ名前で作ります。"]),
+                ("構図の線", [("線の色", "白", "menu"), ("線の濃さ", 40, "slider")],
+                 ["構図の線・枠・セーフエリアに効きます。"]),
+                ("確認の表示", [("明るさの分布", "RGB", "menu"), ("偽色の凡例", True, "tog")],
+                 ["偽色の色の意味は、プレビューの上に 1 行で出します。"])]
+    else:
+        secs = [("割り当てるボタン（プロ）", [("ボタン 1", "偽色", "menu"), ("ボタン 2", "白とびの縞", "menu"),
+                                       ("ボタン 3", "撮る向きの固定", "menu")],
+                 ["プレビューの右に縦に並びます。「なし」にすると出しません。"]),
+                ("外のモニター", [("出すもの", "画と構図の線・枠", "menu"), ("録画中は赤い枠", True, "tog"),
+                              ("iPhone の画面を暗くする", False, "tog")],
+                 ["USB-C でモニターをつないだときだけ効きます。"]),
+                ("Apple Watch", [("Apple Watch で操作", True, "tog")],
+                 ["iPhone の近くで、端末どうしの通信だけを使います。", "インターネットは使いません。しずかカメラを",
+                  "開いているあいだだけ動きます。"])]
+    y = 128
+    for title, rows, foot in secs:
+        b += T(32, y + 18, title, 13, p["SUB"], 600, bg=p["BG"])
+        y += 28
+        b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*52}" rx="14" fill="{p["CELL"]}"/>'
+        for i, (lab, val, kind) in enumerate(rows):
+            ry = y + i * 52
+            if i:
+                b += f'<line x1="32" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+            b += T(32, ry + 32, lab, 17, p["LABEL"], 400, bg=p["CELL"])
+            if kind == "tog":
+                b += toggle(345, ry + 12, val, p)
+            elif kind == "menu":
+                b += T(382, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM) + arrows(392, ry + 26)
+            elif kind == "slider":
+                x0, x1 = 128, 352
+                xk = x0 + (x1 - x0) * (val - 25) / 75
+                b += f'<line x1="{x0}" y1="{ry+26}" x2="{x1}" y2="{ry+26}" stroke="{p["OFFT"]}" stroke-width="4" stroke-linecap="round"/>'
+                b += f'<line x1="{x0}" y1="{ry+26}" x2="{xk:.1f}" y2="{ry+26}" stroke="{p["ACC"]}" stroke-width="4" stroke-linecap="round"/>'
+                b += f'<circle cx="{xk:.1f}" cy="{ry+26}" r="12" fill="#FFFFFF" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+                b += T(408, ry + 32, f"{val}%", 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
+            else:
+                b += T(388, ry + 32, val, 17, p["SUB"], 400, "end", bg=p["CELL"], font=NUM)
+                b += f'<path d="M400 {ry+20} l6 6 l-6 6" fill="none" stroke="{p["SUB"]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        y += len(rows) * 52
+        for k, ln in enumerate(foot):
+            b += T(32, y + 22 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+        y += 12 + 18 * len(foot) + 14
+    return b
+
+
+# ---- Apple Watch（watch-ultra、黒地。F36）----
+WW, WH = 211, 257
+
+
+def watch_screen(state):
+    """state: ready（待機）/ rec（録画中）/ off（iPhone のしずかカメラが開いていない）"""
+    b = ""
+    if state == "off":
+        b += f'<rect x="{WW/2-14}" y="62" width="28" height="48" rx="7" fill="none" stroke="{INK}" stroke-width="2.2"/>'
+        b += f'<rect x="{WW/2-5}" y="66" width="10" height="3" rx="1.5" fill="{INK}"/>'
+        for k, ln in enumerate(["iPhone で", "しずかカメラを", "開いてください"]):
+            b += T(WW / 2, 140 + k * 22, ln, 17, INK, 600, "middle")
+        for k, ln in enumerate(["近くの通信だけを使います"]):
+            b += T(WW / 2, 222 + k * 18, ln, 13, DIM, 400, "middle")
+        return doc(WW, WH, GROUND, b, "Apple Watch しずかカメラ（つながっていない）", home=False)
+    rec = state == "rec"
+    if rec:
+        b += f'<rect x="{WW/2-50}" y="12" width="100" height="28" rx="14" fill="{REC}"/>'
+        b += T(WW / 2, 32, "00:03:12", 15, INK, 600, "middle", bg=REC, font=NUM)
+    else:
+        b += ic_silent(14, 20) + T(40, 34, "無音", 13, INK, 600)
+        b += T(WW - 14, 34, "21:14", 15, INK, 600, "end", font=NUM)
+    px, py, pw, ph = 12, 48, WW - 24, 118
+    b += f'<defs><clipPath id="wp{state}"><rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="14"/></clipPath></defs>'
+    b += f'<g clip-path="url(#wp{state})"><g transform="translate(-55 {py - 348}) scale(0.7)">{scene(0, 106, 440, 782, "w" + state)}</g></g>'
+    if rec:
+        b += f'<rect x="{px+1}" y="{py+1}" width="{pw-2}" height="{ph-2}" rx="13" fill="none" stroke="{REC}" stroke-width="2"/>'
+        b += T(WW / 2, py + ph + 22, "TC 01:02:13:08", 13, INK, 600, "middle", font=NUM)
+    else:
+        b += T(WW / 2, py + ph + 22, "ビデオ・4K 24 HDR", 13, DIM, 500, "middle", font=NUM)
+    cy = 222
+    if rec:
+        b += f'<circle cx="{WW/2}" cy="{cy}" r="26" fill="none" stroke="{INK}" stroke-width="3"/>'
+        b += f'<rect x="{WW/2-10}" y="{cy-10}" width="20" height="20" rx="4" fill="{REC}"/>'
+        b += round_btn(36, cy, ic_star(36, cy, INK, r=8, fill=False), r=20)
+    else:
+        b += f'<circle cx="{WW/2}" cy="{cy}" r="26" fill="none" stroke="{INK}" stroke-width="3"/><circle cx="{WW/2}" cy="{cy}" r="21" fill="{REC}"/>'
+        b += round_btn(36, cy, T(36, cy + 5, "1×", 14, INK, 700, "middle", bg=SURF, font=NUM), r=20)
+        b += round_btn(WW - 36, cy, ic_flip(WW - 36, cy), r=20)
+    return doc(WW, WH, GROUND, b, "Apple Watch しずかカメラ" + ("（録画中）" if rec else ""), home=False)
 
 
 # ============================================================
@@ -2943,6 +3892,25 @@ if __name__ == "__main__":
         write(f"iphone-small-{nm}.svg", doc(GS["W"], GS["H"], GROUND, camera_pro_a(GS, st or "on"), nm, island=GS["island"]))
     write("iphone-duo-inner-landscape-S-01-pro-a.svg", duo_inner_pro())
     write("iphone-duo-inner-landscape-S-01-pro-a-folded.svg", duo_inner_pro(True))
+    # F33〜F36 プロの追加（docs/06 §3.5。design-spec §10）
+    cam("S-03-video-pro", format_sheet_pro("top"))
+    cam("S-03-video-pro-more", format_sheet_pro("more"))
+    cam("S-03-audio", audio_sheet())
+    cam("S-03-slate", slate_sheet())
+    cam("S-03-slate-kb", slate_sheet(kb=True))
+    cam("S-03-preset", preset_sheet())
+    cam("S-03-preset-save", preset_sheet(save=True))
+    for st in ["ev3", "rgb", "aperture"]:
+        cam(f"S-01-pro-x-{st}", camera_pro_x_photo(st))
+    for st in ["base", "dim", "false", "safe", "rack", "audio", "tc", "tc-rec", "anam", "opengate", "hdmi"]:
+        cam("S-02-pro-x" + ("" if st == "base" else f"-{st}"), camera_pro_x_video(st))
+    cam("S-02-timelapse", camera_timelapse("tl"))
+    cam("S-02-timelapse-rec", camera_timelapse("tl-rec"))
+    sys_screen("S-07-pro-x", settings_pro_x)
+    sys_screen("S-07-pro-x-more", settings_pro_x, part="b")
+    sys_screen("S-07-pro-x-ax5", settings_pro_x, ax5=True)
+    for st in ["ready", "rec", "off"]:
+        write(f"watch-ultra-W-01" + ("" if st == "ready" else f"-{st}") + ".svg", watch_screen(st))
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
     write("iphone-duo-inner-S-01.svg", duo_inner_portrait())

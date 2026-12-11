@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="211" height="257" viewBox="0 0 211 257" data-bg="#000000"><title>Apple Watch しずかカメラ</title><rect width="211" height="257" fill="#000000"/><g transform="translate(14,20) scale(1.0)" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M1 6h4l5-4v14l-5-4H1z" fill="#FFFFFF" stroke="none"/><path d="M13 4l8 10"/></g><text x="40" y="34" font-family="-apple-system, 'SF Pro Text', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif" font-size="13" font-weight="600" fill="#FFFFFF" text-anchor="start" data-bg="#000000">無音</text><text x="197" y="34" font-family="-apple-system, 'SF Pro Display', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif" font-size="15" font-weight="600" fill="#FFFFFF" text-anchor="end" data-bg="#000000">21:14</text><defs><clipPath id="wpready"><rect x="12" y="48" width="187" height="118" rx="14"/></clipPath></defs><g clip-path="url(#wpready)"><g transform="translate(-55 -300) scale(0.7)">
+<defs>
+  <linearGradient id="wallwready" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2B2420"/><stop offset="0.62" stop-color="#1D1815"/><stop offset="1" stop-color="#120E0C"/>
+  </linearGradient>
+  <radialGradient id="lampwready" cx="352.0" cy="246.76" r="272.8" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#E8A866" stop-opacity="0.55"/><stop offset="0.35" stop-color="#B06F3A" stop-opacity="0.22"/>
+    <stop offset="1" stop-color="#B06F3A" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="blanketwready" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5D4E44"/><stop offset="1" stop-color="#2A221D"/>
+  </linearGradient>
+  <radialGradient id="catwready" cx="198.8" cy="558.6600000000001" r="149.60000000000002" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#B89A80"/><stop offset="1" stop-color="#5E4A3C"/>
+  </radialGradient>
+  <clipPath id="clipwready"><rect x="0" y="106" width="440" height="782"/></clipPath>
+</defs>
+<g clip-path="url(#clipwready)">
+  <rect x="0" y="106" width="440" height="782" fill="url(#wallwready)"/>
+  <rect x="0" y="106" width="440" height="782" fill="url(#lampwready)"/>
+  <circle cx="352.0" cy="246.76" r="9" fill="#FFE2B8" opacity="0.9"/>
+  <circle cx="352.0" cy="246.76" r="26" fill="#FFD29A" opacity="0.18"/>
+  <circle cx="61.60000000000001" cy="309.32" r="18" fill="#E8A866" opacity="0.10"/>
+  <circle cx="110.0" cy="223.3" r="11" fill="#E8A866" opacity="0.08"/>
+  <path d="M0 653.4 C 132.0 559.56, 308.0 575.2, 440 622.12 L 440 888 L 0 888 Z" fill="url(#blanketwready)"/>
+  <path d="M0 778.52 C 154.0 731.6, 264.0 809.8000000000001, 440 762.88" fill="none" stroke="#6E5D51" stroke-width="2" opacity="0.5"/>
+  <ellipse cx="228.8" cy="598.6600000000001" rx="105.6" ry="66.47" fill="url(#catwready)"/>
+  <circle cx="145.20000000000002" cy="571.2900000000001" r="33.0" fill="url(#catwready)"/>
+  <path d="M121.00000000000001 543.9200000000001 l 11.0 -39.1 l 15.400000000000002 27.37 Z" fill="#9C8169"/>
+  <path d="M156.2 532.19 l 15.400000000000002 -31.28 l 8.8 39.1 Z" fill="#9C8169"/>
+  <path d="M134.20000000000002 575.2 q 6 4 12 0 M151.8 575.2 q 6 4 12 0" stroke="#3A2D24" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M316.8 614.3000000000001 C 360.8 637.7600000000001, 272.8 684.6800000000001, 206.8 661.22" stroke="#7A6352" stroke-width="17.6" fill="none" stroke-linecap="round"/>
+</g></g></g><text x="105.5" y="188" font-family="-apple-system, 'SF Pro Display', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif" font-size="13" font-weight="500" fill="#A1A1A6" text-anchor="middle" data-bg="#000000">ビデオ・4K 24 HDR</text><circle cx="105.5" cy="222" r="26" fill="none" stroke="#FFFFFF" stroke-width="3"/><circle cx="105.5" cy="222" r="21" fill="#FF453A"/><circle cx="36" cy="222" r="20" fill="#1C1C1E"/><text x="36" y="227" font-family="-apple-system, 'SF Pro Display', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle" data-bg="#1C1C1E">1×</text><circle cx="175" cy="222" r="20" fill="#1C1C1E"/><g fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M166 220 a9 9 0 0 1 16 -4"/><path d="M184 224 a9 9 0 0 1 -16 4"/><path d="M183 211 l-1 5 l-5 -1"/><path d="M167 233 l1 -5 l5 1"/></g></svg>
