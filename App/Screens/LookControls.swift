@@ -23,7 +23,7 @@ struct LookButton: View {
                 .font(.footnote.weight(.bold))
                 .foregroundStyle(on ? Color.black : Theme.ink)
                 .frame(width: 58, height: 34)
-                .background(Capsule().fill(on ? Theme.ink : Theme.pill))
+                .camGlass(Capsule(), fill: on ? Theme.ink : nil, interactive: true)
                 .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && !on ? 0.9 : 0), lineWidth: 1))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -160,7 +160,7 @@ struct LookStrip: View {
             .padding(.horizontal, 16)
         }
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.pill))
+        .camGlass(RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 12)
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         // 本体／レンズの切り替えや日付の行で高さが変わるときは、伸び縮みの動きを付けない（design-spec F20）

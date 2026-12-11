@@ -728,3 +728,15 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
   ノイズ 6% → 明るさ 10%・色 9%、JPEG の品質 0.25 → 0.1。写真（保存とプレビュー）は細部を保存の大きさの 0.6 倍まで落としてから
   保存の大きさに戻す（EraSpec.softness。レンズとセンサーの甘さ）。強さを下げると甘さも弱まる。ビデオは変えていない。
 
+## Liquid Glass（2026-12-11、利用者の依頼「Appleのリキッドグラスに対応したら？」）
+
+- design-spec §3 の CamPill は「`.glassEffect` の暗い外観」と決めてあったが、実装は不透明の塗り（Theme.pill・Theme.surf）だった。設計どおりに直した。
+- App/Support/Theme.swift の `camGlass(_:fill:fallback:interactive:)`：`glassEffect(.regular.tint(黒 30%).interactive(_), in: 形)`。
+  - 選択中の白い地（ライト・タイマーのオン、当てている LUT・写り）はガラスにせず白で塗る（黒い文字の読みやすさ）。
+  - 透明度を下げる設定は不透明の地（Theme.pill／Theme.surf）、コントラストを上げる設定は不透明の黒（design-spec §3）。
+  - 当てた所：上の行の丸いボタンと記録形式・縦横比のカプセル、モードの列、倍率のカプセル、LUT・写りのボタンと帯、切り替え・入れ替え・録画中の静止画のボタン、QR の帯。
+- API は developer.apple.com の資料で確かめた（iOS 26 から。Glass は regular・clear・identity・tint(_:)・interactive(_:)）。
+  https://developer.apple.com/documentation/swiftui/view/glasseffect(_:in:)
+  https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views
+- 実機で確かめること：明るい被写体の上で白い文字が読めるか（黒 30% の差し色で足りるか）、プレビューのコマ落ち・発熱が増えないか、透明度を下げる・コントラストを上げる設定での見え方。
+

@@ -246,7 +246,7 @@ struct CameraScreen: View {
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
-                .background(Capsule().fill(Theme.surf))
+                .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -275,7 +275,7 @@ struct CameraScreen: View {
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
-                .background(Capsule().fill(Theme.surf))
+                .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -330,7 +330,7 @@ struct CameraScreen: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(on ? Color.black : Theme.ink)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(on ? Theme.ink : Theme.surf))
+                .camGlass(Circle(), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -602,7 +602,7 @@ struct CameraScreen: View {
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 14)
             .frame(minHeight: 30)
-            .background(Capsule().fill(Theme.pill))
+            .camGlass(Capsule())
     }
 
     /// 撮れたときの合図。視差効果を減らす設定では、暗くする代わりに枠を一瞬出す（design-spec §5）。
@@ -648,7 +648,7 @@ struct CameraScreen: View {
             if model.cam.cinematicAvailable && !model.host.locked { kindButton("シネマティック", .cinematic) }
         }
         .padding(.horizontal, 8)
-        .background(Capsule().fill(Theme.pill))
+        .camGlass(Capsule())
         .opacity(model.permission == .allowed ? 1 : 0.4)
         .disabled(model.permission != .allowed)
     }
@@ -736,7 +736,7 @@ struct CameraScreen: View {
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .frame(width: 48, height: 48)
-                        .background(Circle().fill(Theme.surf))
+                        .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("前後を入れ替え")
@@ -752,7 +752,7 @@ struct CameraScreen: View {
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .frame(width: 48, height: 48)
-                        .background(Circle().fill(Theme.surf))
+                        .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("カメラを切り替え")
@@ -859,7 +859,7 @@ private struct ZoomPill: View {
             }
         }
         .padding(.horizontal, 6)
-        .background(Capsule().fill(Theme.pill))
+        .camGlass(Capsule())
     }
 }
 
@@ -939,7 +939,7 @@ private struct QRBanner: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .frame(minHeight: 52)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.pill))
+        .camGlass(RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("QR コード")
@@ -1156,7 +1156,7 @@ private struct StillButton: View {
             Circle().strokeBorder(Theme.ink, lineWidth: 2.5)
                 .frame(width: 40, height: 40)
                 .frame(width: 48, height: 48)
-                .background(Circle().fill(Theme.surf))
+                .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 .opacity(enabled ? 1 : 0.4)
                 .contentShape(Circle())
         }

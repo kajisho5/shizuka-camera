@@ -46,7 +46,7 @@ struct LUTButton: View {
         .foregroundStyle(name != nil ? Color.black : Theme.ink)
         .padding(.horizontal, 12)
         .frame(minHeight: 32)
-        .background(Capsule().fill(name != nil ? Theme.ink : Theme.pill))
+        .camGlass(Capsule(), fill: name != nil ? Theme.ink : nil, interactive: true)
         .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && name == nil ? 0.9 : 0), lineWidth: 1))
     }
 }
@@ -110,7 +110,7 @@ struct LUTStrip: View {
             }
         }
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.pill))
+        .camGlass(RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 12)
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }

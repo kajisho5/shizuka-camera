@@ -28,3 +28,35 @@ extension Double {
         return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
     }
 }
+
+/// カメラ画面のボタン・カプセル・帯の地（Liquid Glass。design-spec §3 の CamPill）。
+/// 白く塗る選択中の状態は fill に色を渡す（ガラスにしない。黒い文字の読みやすさを保つ）。
+/// 透明度を下げる設定では不透明の地、コントラストを上げる設定では不透明の黒にする（design-spec §3）。
+private struct CamGlass<S: Shape>: ViewModifier {
+    let shape: S
+    let fill: Color?
+    let fallback: Color
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        if let fill {
+            content.background(shape.fill(fill))
+        } else if contrast == .increased {
+            content.background(shape.fill(Color.black))
+        } else if reduceTransparency {
+            content.background(shape.fill(fallback))
+        } else {
+            // 明るい被写体の上でも白い文字が読めるように、暗い色を少し差す
+            content.glassEffect(.regular.tint(Color.black.opacity(0.3)).interactive(interactive), in: shape)
+        }
+    }
+}
+
+extension View {
+    /// カメラ画面の Liquid Glass の地。fill を渡すとその色で塗る（選択中の白など）
+    func camGlass<S: Shape>(_ shape: S, fill: Color? = nil, fallback: Color = Theme.pill, interactive: Bool = false) -> some View {
+        modifier(CamGlass(shape: shape, fill: fill, fallback: fallback, interactive: interactive))
+    }
+}
