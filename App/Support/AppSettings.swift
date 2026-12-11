@@ -47,6 +47,8 @@ final class AppSettings {
         static let numbers = "settings.numbers"
         static let location = "settings.location"
         static let pro = "camera.pro"
+        /// プロに入る前の構図の線と枠（おまかせの値）。プロを出るときに戻す
+        static let autoGuide = "camera.pro.autoGuide"
         static let proLens = "camera.proLens"
         static let proPhoto48 = "camera.proPhoto48"
         static let peaking = "pro.peaking"
@@ -181,7 +183,22 @@ final class AppSettings {
     /// シネマティックビデオ（F19 の段階 4）を 4K で録る。既定はオフ（1080p）
     var cinematic4K: Bool { didSet { defaults.set(cinematic4K, forKey: Key.cinematic4K) } }
     /// 撮り方（F21）：プロ。既定はおまかせ（false）。覚える（docs/06 §8.1）。ロック中の拡張には渡さない（いつもおまかせで始める）
-    var pro: Bool { didSet { defaults.set(pro, forKey: Key.pro) } }
+    var pro: Bool {
+        didSet {
+            defaults.set(pro, forKey: Key.pro)
+            guard pro != oldValue else { return }
+            // 構図の線と枠：プロの「表示」の帯で替えた分は、プロのあいだだけ（手動の値と同じく持ち越さない）。
+            // 入るときにおまかせの値を覚え、出るときに戻す（ビルド 44 の実機：戻してもプロで選んだ線が残った）
+            if pro {
+                defaults.set([grid ? "1" : "0", guideLine.rawValue, guideFrame.rawValue], forKey: Key.autoGuide)
+            } else if let saved = defaults.stringArray(forKey: Key.autoGuide), saved.count == 3 {
+                grid = saved[0] == "1"
+                guideLine = GuideLine(rawValue: saved[1]) ?? guideLine
+                guideFrame = GuideFrame(rawValue: saved[2]) ?? guideFrame
+                defaults.removeObject(forKey: Key.autoGuide)
+            }
+        }
+    }
     /// プロのあいだ使うレンズ（F21）。覚える
     var proLens: CameraLens { didSet { defaults.set(proLens.rawValue, forKey: Key.proLens) } }
     /// プロの写真を、レンズが対応すれば 48MP で撮る（オフは機種の標準の大きさ）。既定はオン
