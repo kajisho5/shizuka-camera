@@ -70,6 +70,10 @@ final class CameraModel {
     private(set) var timelapseFrames = 0
     /// 録画中に画面を暗くしている（F33）。最初に触れると元に戻る（録画は止めない）
     var screenDimmed = false
+    /// このテイクの始まりのタイムコード（秒。F35）
+    var takeStartTimecode: Double = 0
+    /// 直前に録ったテイク（F35。S-03-slate の上）
+    var lastTake: TakeRecord?
 
     /// マイクの抜き差しの知らせ（F17）
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
@@ -131,7 +135,8 @@ final class CameraModel {
                              codec: settings.videoCodec, proRes: settings.proResKind,
                              bitrate: proVideo ? settings.bitrate : nil,
                              stabilization: proVideo ? settings.stabilization : nil,
-                             flicker: proVideo ? settings.flicker : .off)
+                             flicker: proVideo ? settings.flicker : .off,
+                             audio: proVideo ? settings.audioRecord : nil)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -1211,10 +1216,13 @@ final class CameraModel {
                 return
             }
         }
+        // スレートとタイムコード（F35）をファイルに入れる（プロのふつうのビデオ）
+        if proVideo && !dualRunning { engine.setNextMetadata(recordMetadata()) }
         let start = dualRunning ? dual.startRecording : engine.startRecording
         start({ [weak self] in
             guard let self else { return }
             self.recordStart = Date()
+            self.takeStartTimecode = self.currentTimecodeSeconds(at: Date())
             self.recordBusy = false
             if self.settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
             self.watchSpace()
@@ -1227,6 +1235,7 @@ final class CameraModel {
     private func recordingFinished(_ result: RecordingResult) async {
         spaceTask?.cancel()
         spaceTask = nil
+        let takeSeconds = recordStart.map { Date().timeIntervalSince($0) } ?? 0
         recordStart = nil
         recordBusy = false
         screenDimmed = false
@@ -1248,10 +1257,15 @@ final class CameraModel {
         case .recorded(let url, let note):
             if let thumb = await Self.videoThumbnail(url) { thumbnail = thumb }
             if let note { recordingAlert = note }
-            do {
-                try await library.saveVideo(url, location: shotLocation)
-            } catch {
-                show(notice: error.localizedDescription)
+            if proVideo && !dualRunning {
+                // プロのふつうのビデオ（F35）：ファイル名・保存先・プロキシ・スレート
+                await finishProTake(url, seconds: takeSeconds)
+            } else {
+                do {
+                    try await library.saveVideo(url, location: shotLocation)
+                } catch {
+                    show(notice: error.localizedDescription)
+                }
             }
             updateLowSpace()
         case .failure(let text):

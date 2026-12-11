@@ -78,6 +78,18 @@ final class AppSettings {
         static let safeArea = "settings.safeArea"
         static let rackPositions = "pro.rackPositions"
         static let rackDuration = "pro.rackDuration"
+        static let audioFormat = "pro.audioFormat"
+        static let audioChannels = "pro.audioChannels"
+        static let audioRate = "pro.audioRate"
+        static let audioMeter = "pro.audioMeter"
+        static let audioReference = "pro.audioReference"
+        static let timecode = "pro.timecode"
+        static let timecodeRun = "pro.timecodeRun"
+        static let fileNaming = "pro.fileNaming"
+        static let videoDestination = "pro.videoDestination"
+        static let proxy = "pro.proxy"
+        static let slateInFile = "pro.slateInFile"
+        static let slate = "pro.slate"
     }
 
     private let defaults: UserDefaults
@@ -178,6 +190,28 @@ final class AppSettings {
     /// ピント送りの位置 1〜3（0〜1。nil はまだ覚えていない）と、移す時間（秒）
     var rackPositions: [Float?] { didSet { defaults.set(rackPositions.map { Double($0 ?? -1) }, forKey: Key.rackPositions) } }
     var rackDuration: Double { didSet { defaults.set(rackDuration, forKey: Key.rackDuration) } }
+    // F35（音と記録の情報）
+    /// 音の形式・チャンネル・サンプルレート
+    var audioFormat: AudioFormatChoice { didSet { defaults.set(audioFormat.rawValue, forKey: Key.audioFormat) } }
+    var audioChannels: AudioChannelsChoice { didSet { defaults.set(audioChannels.rawValue, forKey: Key.audioChannels) } }
+    var audioRate: Double { didSet { defaults.set(audioRate, forKey: Key.audioRate) } }
+    /// 音のメーター（VU・PPM）と基準（dBFS。−18 か −20）
+    var audioMeter: AudioMeterKind { didSet { defaults.set(audioMeter.rawValue, forKey: Key.audioMeter) } }
+    var audioReference: Int { didSet { defaults.set(audioReference, forKey: Key.audioReference) } }
+    /// タイムコード（通し・時刻）と、通しで録り終えた長さ（秒）
+    var timecode: TimecodeMode { didSet { defaults.set(timecode.rawValue, forKey: Key.timecode) } }
+    var timecodeRun: Double { didSet { defaults.set(timecodeRun, forKey: Key.timecodeRun) } }
+    /// ファイル名の付け方・保存先・プロキシを作る・スレートを記録に入れる
+    var fileNaming: FileNaming { didSet { defaults.set(fileNaming.rawValue, forKey: Key.fileNaming) } }
+    var videoDestination: VideoDestination { didSet { defaults.set(videoDestination.rawValue, forKey: Key.videoDestination) } }
+    var proxy: Bool { didSet { defaults.set(proxy, forKey: Key.proxy) } }
+    var slateInFile: Bool { didSet { defaults.set(slateInFile, forKey: Key.slateInFile) } }
+    /// 次に録るテイクのスレート
+    var slate: Slate { didSet { defaults.set(try? JSONEncoder().encode(slate), forKey: Key.slate) } }
+    /// 音の記録の設定（CaptureConfig に渡す）
+    var audioRecord: AudioRecordSettings {
+        AudioRecordSettings(format: audioFormat, channels: audioChannels.rawValue, sampleRate: audioRate)
+    }
     /// ビデオの種類（ふつう・スロー・空間ビデオ。F13）。モードの列で選ぶ
     var videoKind: VideoKind { didSet { defaults.set(videoKind.rawValue, forKey: Key.videoKind) } }
     /// 録音に使うマイク（F17）。MicChoice.id。既定は内蔵（自動）
@@ -272,6 +306,10 @@ final class AppSettings {
             Key.flicker: FlickerChoice.off.rawValue, Key.timelapseInterval: 2.0, Key.timelapseLength: 0.0,
             Key.falseColor: false, Key.falseColorLegend: true, Key.meterRGB: false,
             Key.guideColor: GuideColor.white.rawValue, Key.guideOpacity: 40, Key.safeArea: 90, Key.rackDuration: 1.0,
+            Key.audioFormat: AudioFormatChoice.aac.rawValue, Key.audioChannels: AudioChannelsChoice.stereo.rawValue,
+            Key.audioRate: 48000.0, Key.audioMeter: AudioMeterKind.vu.rawValue, Key.audioReference: -18,
+            Key.timecode: TimecodeMode.run.rawValue, Key.timecodeRun: 0.0, Key.fileNaming: FileNaming.date.rawValue,
+            Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -319,6 +357,20 @@ final class AppSettings {
         rackPositions = (0..<3).map { i in i < rp.count && (0...1).contains(rp[i]) ? Float(rp[i]) : nil }
         let rd = defaults.double(forKey: Key.rackDuration)
         rackDuration = RackFocus.durations.contains(rd) ? rd : 1
+        audioFormat = AudioFormatChoice(rawValue: defaults.string(forKey: Key.audioFormat) ?? "") ?? .aac
+        audioChannels = AudioChannelsChoice(rawValue: defaults.integer(forKey: Key.audioChannels)) ?? .stereo
+        let ar = defaults.double(forKey: Key.audioRate)
+        audioRate = AudioRecordSettings.sampleRates.contains(ar) ? ar : 48000
+        audioMeter = AudioMeterKind(rawValue: defaults.string(forKey: Key.audioMeter) ?? "") ?? .vu
+        let ref = defaults.integer(forKey: Key.audioReference)
+        audioReference = ref == -20 ? -20 : -18
+        timecode = TimecodeMode(rawValue: defaults.string(forKey: Key.timecode) ?? "") ?? .run
+        timecodeRun = max(0, defaults.double(forKey: Key.timecodeRun))
+        fileNaming = FileNaming(rawValue: defaults.string(forKey: Key.fileNaming) ?? "") ?? .date
+        videoDestination = VideoDestination(rawValue: defaults.string(forKey: Key.videoDestination) ?? "") ?? .photos
+        proxy = defaults.bool(forKey: Key.proxy)
+        slateInFile = defaults.bool(forKey: Key.slateInFile)
+        slate = defaults.data(forKey: Key.slate).flatMap { try? JSONDecoder().decode(Slate.self, from: $0) } ?? Slate()
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         lut = defaults.string(forKey: Key.lut)

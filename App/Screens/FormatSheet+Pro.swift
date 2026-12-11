@@ -15,6 +15,14 @@ extension FormatSheet {
             ProStabilizationSection(model: model, settings: settings)
             ProFlickerSection(model: model, settings: settings)
             micSection
+            // 音（F35。S-03-audio）
+            Section {
+                NavigationLink {
+                    AudioSettingsScreen(model: model, settings: settings)
+                } label: {
+                    LabeledContent("音", value: "\(settings.audioFormat.name)・\(AudioRecordSettings.rateText(settings.audioRate))")
+                }
+            }
             destinationSection
         }
     }

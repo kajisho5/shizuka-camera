@@ -237,6 +237,8 @@ struct CaptureConfig: Equatable {
     var stabilization: StabilizationChoice?
     /// ちらつき防止（シャッター速度を自動にしているあいだ、明滅の周期の倍数に合わせる）
     var flicker: FlickerChoice = .off
+    /// 音の記録の設定（F35。プロのふつうのビデオで MovieFileOutput に渡す）。nil はカメラの標準
+    var audio: AudioRecordSettings?
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

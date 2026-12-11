@@ -101,10 +101,12 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
     /// 保存できたら一時ファイルは写真アプリに移る（残らない）。失敗したときは一時ファイルを消す。
-    func saveVideo(_ url: URL, location: CLLocation? = nil) async throws {
+    /// filename は写真アプリに残す元のファイル名（F35。nil は自動）。入れたビデオの識別子を返す（ロック中は nil）
+    @discardableResult
+    func saveVideo(_ url: URL, location: CLLocation? = nil, filename: String? = nil) async throws -> String? {
         if let store = lockedStore {
             try await saveLocked(video: url, store: store)
-            return
+            return nil
         }
         defer { try? FileManager.default.removeItem(at: url) }
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
@@ -114,6 +116,7 @@ final class PhotoLibrary: @unchecked Sendable {
                 let req = PHAssetCreationRequest.forAsset()
                 let opts = PHAssetResourceCreationOptions()
                 opts.shouldMoveFile = true
+                if let filename { opts.originalFilename = filename }
                 req.addResource(with: .video, fileURL: url, options: opts)
                 if let location { req.location = location }
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
@@ -121,8 +124,26 @@ final class PhotoLibrary: @unchecked Sendable {
         } catch {
             throw SaveError.failed("写真アプリにビデオを保存できませんでした（\(error.localizedDescription)）")
         }
-        guard let id = box.value else { return }
+        guard let id = box.value else { return nil }
         await putInAlbum(id)
+        return id
+    }
+
+    /// 写真アプリのビデオに「お気に入り」の印を付ける・外す（F35 の良いテイク）
+    func setFavorite(_ id: String, _ on: Bool) async throws {
+        guard canReadWrite else {
+            throw SaveError.failed("良いテイクの印（お気に入り）を付けるには、写真ライブラリへのアクセスを許可してください")
+        }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+            throw SaveError.failed("写真アプリにそのビデオが見つかりません")
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest(for: asset).isFavorite = on
+            }
+        } catch {
+            throw SaveError.failed("お気に入りの印を変えられませんでした（\(error.localizedDescription)）")
+        }
     }
 
     // MARK: - ロック中（F10）

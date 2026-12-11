@@ -127,6 +127,8 @@ struct ProState: Equatable {
     var flickerDuration: Double?
     /// 撮る向きを固定している（F33）
     var orientationLocked = false
+    /// 音の形式・チャンネル・サンプルレートを変えられる（F35。MovieFileOutput の音の設定が受け付ける）
+    var audioSettable = false
 }
 
 /// カメラコントロール（側面のボタン）をなぞって変える値（F30）

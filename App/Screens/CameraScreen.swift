@@ -12,6 +12,8 @@ struct CameraScreen: View {
     @State private var showViewer = false
     @State private var showFormat = false
     @State private var showDocs = false
+    /// スレート（F35。S-03-slate）
+    @State private var showSlate = false
     @State private var dimOpacity: Double = 0
     @State private var frameFlash = false
     /// LUT を選ぶ帯を開いているか（F15）
@@ -108,6 +110,9 @@ struct CameraScreen: View {
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)
         }
+        .sheet(isPresented: $showSlate) {
+            SlateSheet(model: model, settings: settings)
+        }
         .fullScreenCover(isPresented: $showDocs, onDismiss: {
             model.reviewingDocument = false
         }) {
@@ -125,7 +130,7 @@ struct CameraScreen: View {
             Text(model.recordingAlert ?? "")
         }
         // シート・ビューア・書類のまとめを開いているあいだは受けない（見えていないカメラで撮らない。音量ボタンは音量に戻る）
-        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs)) { event in
+        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs || showSlate)) { event in
             // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る
             if event.phase == .ended { model.hardwareShutter() }
         }
@@ -245,6 +250,8 @@ struct CameraScreen: View {
             .onChange(of: settings.flicker) { _, _ in model.applyConfig() }
             .onChange(of: settings.timelapseInterval) { _, _ in model.pushTimelapse() }
             .onChange(of: settings.timelapseLength) { _, _ in model.pushTimelapse() }
+            // F35 音の記録
+            .onChange(of: settings.audioRecord) { _, _ in model.applyConfig() }
             // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
             .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
     }
@@ -597,6 +604,16 @@ struct CameraScreen: View {
                         }
                         .padding(.horizontal, 12)
                     }
+                    if model.proVideo && !model.dualRunning && model.cam.running {
+                        // スレート（左）とタイムコード（右）（F35）
+                        HStack {
+                            SlateChip(slate: settings.slate) { showSlate = true }
+                            Spacer()
+                            TimecodeChip(recording: model.cam.recording, fps: model.timecodeFps,
+                                         seconds: { model.currentTimecodeSeconds(at: $0) })
+                        }
+                        .padding(.horizontal, 12)
+                    }
                     if isTimelapse && model.cam.recording {
                         TimelapseStatus(frames: model.timelapseFrames, videoSeconds: model.timelapseVideoSeconds,
                                         remaining: { model.timelapseRemaining })
@@ -711,7 +728,8 @@ struct CameraScreen: View {
                     if showsNumbers {
                         NumbersBottomBand(remaining: model.remainingText,
                                           angle: settings.level && !level.flat ? level.angle : nil,
-                                          audio: isVideo && model.proActive ? model.audioLevels : nil)
+                                          audio: isVideo && model.proActive ? model.audioLevels : nil,
+                                          ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
                     }
                 }
                 .padding(.top, 12)
@@ -1292,6 +1310,9 @@ private struct NumbersBottomBand: View {
     let angle: Double?
     /// 音声のレベル（F28。プロのビデオだけ）
     var audio: [AudioLevel]?
+    /// PPM の形と基準（F35）
+    var ppm = false
+    var reference: Float?
 
     var body: some View {
         HStack {
@@ -1300,7 +1321,7 @@ private struct NumbersBottomBand: View {
                 .foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             if let audio {
-                AudioMeter(levels: audio)
+                AudioMeter(levels: audio, ppm: ppm, reference: reference)
                 Spacer(minLength: 8)
             }
             if let angle {

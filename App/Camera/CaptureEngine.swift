@@ -198,6 +198,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var flickerNoteKey: String?
     /// ピント送り（F34）の回。新しく送るか手で変えたら進め、前の送りを止める
     private var rackToken = 0
+    /// 音の記録の設定（F35。nil はカメラの標準）
+    private var audioRecord: AudioRecordSettings?
+    /// 音の設定を変える前の値（戻すときに使う）
+    private var audioDefaults: [String: Any]?
+    /// 次の録画のファイルに入れる情報（F35。スレートと始まりのタイムコード）
+    private var nextMetadata: [AVMetadataItem] = []
     /// 明るさをカメラの自動に任せていない（手動の明るさか、ちらつき防止で合わせている）
     private var exposureHeld: Bool { manual.exposureManual || flickerApplied }
     /// 書類の四隅の検出に使うプレビューのフレーム（F7）
@@ -952,6 +958,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
 
+        // 音の記録の設定（F35）
+        audioRecord = c.mode == .video && c.pro && state.video?.kind == .normal ? c.audio : nil
+        state.pro.audioSettable = applyAudioSettings()
         // 手ぶれ補正の強さ（F33）：プロのふつうのビデオで、フォーマットが対応する方式だけ
         if c.mode == .video, c.pro, state.video?.kind == .normal {
             state.pro.stabilizations = StabilizationChoice.allCases.filter { $0.mode(in: device.activeFormat) != nil }
@@ -1738,6 +1747,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
+            // 音の設定（F35。マイクをつなぎ直したあとでも効くように、録り始めにも当てる）とファイルに入れる情報
+            _ = self.applyAudioSettings()
+            self.movieOutput.metadata = self.nextMetadata.isEmpty ? nil : self.nextMetadata
+            self.nextMetadata = []
             // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
             let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
             self.externalURL = nil
@@ -1805,6 +1818,44 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
         }
+    }
+
+    /// 次の録画のファイルに入れる情報（F35）。録画を始める前に呼ぶ（MovieFileOutput の録画だけに入る）
+    func setNextMetadata(_ items: [AVMetadataItem]) {
+        queue.async { self.nextMetadata = items }
+    }
+
+    /// 音の記録の設定を MovieFileOutput の音のつながりに当てる（F35。キューの上で）。
+    /// 当てられる（受け付けるキーに形式・チャンネル・サンプルレートがある）とき true。
+    /// 受け付けないキーを渡すと例外になる（Apple の説明）ので、受け付けるキーだけを渡す
+    private func applyAudioSettings() -> Bool {
+        guard session.outputs.contains(movieOutput), let conn = movieOutput.connection(with: .audio) else { return false }
+        let keys = Set(movieOutput.supportedOutputSettingsKeys(for: conn))
+        let settable = [AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey].allSatisfy { keys.contains($0) }
+        guard settable else { return false }
+        guard let a = audioRecord else {
+            // プロをやめたときなど：変える前の設定（受け付けるキーだけ）に戻す
+            if let d = audioDefaults {
+                movieOutput.setOutputSettings(d, for: conn)
+                audioDefaults = nil
+            }
+            return true
+        }
+        if audioDefaults == nil {
+            audioDefaults = movieOutput.outputSettings(for: conn).filter { keys.contains($0.key) }
+        }
+        var s: [String: Any] = [AVNumberOfChannelsKey: a.channels, AVSampleRateKey: a.sampleRate]
+        switch a.format {
+        case .aac:
+            s[AVFormatIDKey] = kAudioFormatMPEG4AAC
+        case .pcm:
+            s[AVFormatIDKey] = kAudioFormatLinearPCM
+            let pcm: [String: Any] = [AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false,
+                                      AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+            for (k, v) in pcm where keys.contains(k) { s[k] = v }
+        }
+        movieOutput.setOutputSettings(s, for: conn)
+        return true
     }
 
     /// タイムラプスの間隔（秒）と長さ（秒。0 は止めるまで）。次に撮り始めるときに使う

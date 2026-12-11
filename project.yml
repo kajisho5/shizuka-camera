@@ -51,6 +51,9 @@ targets:
         NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
         NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「しずかカメラ」アルバムに保存します。
         NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
+        # ビデオの保存先「ファイルアプリ」とプロキシ（F35）：書類のフォルダをファイルアプリに出す
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera

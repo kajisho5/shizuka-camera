@@ -6,8 +6,42 @@ struct ProExtraSettingsSections: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
+        VideoRecordSection(settings: settings)
         GuideLookSection(settings: settings)
         AssistSettingsSection(settings: settings)
+    }
+}
+
+/// ビデオの記録（F35）：ファイル名・保存先・プロキシ・タイムコード・スレート
+private struct VideoRecordSection: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Section {
+            Picker("ファイル名の付け方", selection: $settings.fileNaming) {
+                ForEach(FileNaming.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Picker("保存先", selection: $settings.videoDestination) {
+                ForEach(VideoDestination.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Toggle("プロキシを作る", isOn: $settings.proxy)
+            Picker("タイムコード", selection: $settings.timecode) {
+                ForEach(TimecodeMode.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            if settings.timecode == .run {
+                Button("通しのタイムコードを 0 に戻す") { settings.timecodeRun = 0 }
+                    .disabled(settings.timecodeRun == 0)
+            }
+            Toggle("スレートを記録に入れる", isOn: $settings.slateInFile)
+        } header: {
+            Text("ビデオの記録（プロ）")
+        } footer: {
+            Text("プロのふつうのビデオで使います。ファイルアプリに保存したビデオは写真アプリには入らず、ファイルアプリの「このiPhone内」の「しずかカメラ」に入ります。プロキシ（プロキシ・メディア）は 1080p の HEVC の軽いビデオで、同じ場所の「Proxy」に作ります。タイムコードとスレートは、ビデオのファイルの説明に入れます（タイムコードのトラックは作りません）。")
+                .foregroundStyle(Theme.secondaryText)
+        }
     }
 }
 
