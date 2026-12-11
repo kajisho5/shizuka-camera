@@ -63,6 +63,10 @@ final class CameraModel {
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
     /// start() の途中（二重に動かさない）
     private var starting = false
+    /// stop() で止めるよう頼んでから、次に start() するまで true。
+    /// エンジンは止め終えてから running=false を届けるので、その前に戻ってきた start() が
+    /// cam.running（まだ true）を見て何もせず、カメラが止まったままになるのを防ぐ
+    private var stopRequested = false
     private var countdownTask: Task<Void, Never>?
     private var pinchBase: Double?
     private var dragStartBias: Float = 0
@@ -103,7 +107,7 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedLook)
+                             standardPhoto: lockedStandard)
     }
 
     // MARK: - 写り（F19）
@@ -111,9 +115,12 @@ final class CameraModel {
     /// ポートレートを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
     var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked }
 
-    /// ロック中の拡張で、写りを当てて写真を撮る。拡張が使えるメモリの上限は Apple の文書に数値が無いので、
-    /// 48MP・24MP の加工は避けて機種の標準の大きさ（12MP）で撮る（docs/03「F19 写り」）
-    var lockedLook: Bool { host.locked && settings.mode == .photo && lookActive }
+    /// ロック中の拡張で、撮ったあとに加工する写真（写り・LUT・4:3 以外の縦横比の切り抜き）を撮る。
+    /// 拡張が使えるメモリの上限は Apple の文書に数値が無いので、48MP・24MP の加工は避けて機種の標準の大きさ（12MP）で撮る
+    /// （docs/03「F19 写り」）。ProRAW は切り抜かないので、縦横比だけなら抑えない
+    var lockedStandard: Bool {
+        host.locked && settings.mode == .photo && (lookActive || lutActive || (settings.aspect != .r4x3 && !settings.raw))
+    }
 
     /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
     /// シネマティックビデオ・前後同時撮影。ロック中の拡張でも出す（ポートレートとシネマティックは拡張に無い）。
@@ -337,6 +344,19 @@ final class CameraModel {
         if wasActive != lutActive { applyConfig() }
     }
 
+    /// 設定の LUT の管理（S-09）で LUT を消す。カメラで選んでいた LUT なら「なし」にして、
+    /// chooseLUT と同じく LUT の中身を外し、記録の経路も組み直す（消した LUT の色で録らない）。
+    /// 設定は録画中に開けないので、録画の途中で LUT が変わることはない
+    func deleteLUT(_ id: String) throws {
+        // 消すと lutActive が変わるので、消す前の状態を覚えておく
+        let wasActive = lutActive
+        try LUTStore.shared.delete(id)
+        guard settings.lut == id else { return }
+        settings.lut = nil
+        pushLUT()
+        if wasActive != lutActive { applyConfig() }
+    }
+
     func setLUTStrength(_ v: Double) {
         guard let id = settings.lut else { return }
         settings.lutStrengths[id] = min(max(v, 0), 1)
@@ -385,7 +405,8 @@ final class CameraModel {
         applyConfig()
     }
 
-    /// 前回選んだマイクに戻す。つながっていなければ内蔵（自動）にして知らせる
+    /// 前回選んだマイクに戻す。つながっていなければ内蔵（自動）にして知らせる。
+    /// 内蔵（自動）以外では音声を録音の設定にして有効にする（ほかのアプリの音が止まる）ので、ビデオのモードに入ったときだけ呼ぶ
     private func restoreMic() {
         let id = settings.mic
         guard id != MicChoice.auto.id, id != MicChoice.silent.id else { return }
@@ -400,7 +421,9 @@ final class CameraModel {
     /// マイクの抜き差し（F17）。選んだマイクが外れたら内蔵（自動）に戻して知らせる
     private func routeChanged() {
         let id = settings.mic
-        guard id != MicChoice.auto.id, id != MicChoice.silent.id, MicRouter.find(id) == nil else { return }
+        // 写真・書類では音声を録音の設定にしていない（入力の一覧に外付けのマイクが出ない）ので、見ない。
+        // 外れていれば、ビデオに入ったときの restoreMic が内蔵に戻して知らせる
+        guard settings.mode == .video, id != MicChoice.auto.id, id != MicChoice.silent.id, MicRouter.find(id) == nil else { return }
         settings.mic = MicChoice.auto.id
         _ = MicRouter.apply(.auto)
         show(notice: "マイクが外れたので、内蔵マイクに戻しました")
@@ -454,8 +477,9 @@ final class CameraModel {
             settings.videoKind = .normal
             applyConfig()
         }
-        // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）
-        if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable {
+        // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）。
+        // 選んだ側のカメラで有効にできなかったときも同じ（反対側が対応していても、そちらへ黙って移らない）
+        if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable || s.cinematicFailed {
             settings.videoKind = .normal
             show(notice: "この機種・構成ではシネマティックを使えませんでした。ふつうのビデオにします")
             applyConfig()
@@ -467,7 +491,10 @@ final class CameraModel {
         }
         // スロー・空間ビデオと書類は背面で撮るので、前面の設定は書き換えない
         // （書き換えると、書類から写真に戻ったときに前面を選んでいたのに背面になる）
-        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document {
+        // ポートレート・シネマティックも、選んだ側で使えないときは反対側のカメラで動くので書き換えない
+        // （利用者がこの中で前後を切り替えたときは、switchCamera で設定を書き換える）
+        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document
+            && !s.portrait && !s.cinematic {
             settings.front = s.front
         }
         // 書類は 1 倍で撮るので、写真・ビデオの倍率は書き換えない（戻ったときに元の倍率にする）
@@ -479,8 +506,10 @@ final class CameraModel {
     /// 初回案内のあと・起動のたびに呼ぶ。カメラの許可を求めてから動かす。
     func start() async {
         // 画面が出たときと active の合図の両方から呼ばれるので、動いている・動かし始めたところなら何もしない
-        guard !starting, !(permission == .allowed && cam.running) else { return }
+        guard !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
         starting = true
+        // エンジン・同時撮影のキューは順に処理するので、止める途中でも、このあとの start は止めたあとで動く
+        stopRequested = false
         defer { starting = false }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -492,7 +521,8 @@ final class CameraModel {
         }
         guard permission == .allowed else { return }
         refreshMicStatus()
-        restoreMic()
+        // 音声の設定（録音の設定にして有効にする）はビデオのときだけ。写真で開いただけでほかのアプリの音を止めない
+        if settings.mode == .video { restoreMic() }
         validateLUT()
         pushLUT()
         pushLook()
@@ -506,6 +536,7 @@ final class CameraModel {
     }
 
     func stop() {
+        stopRequested = true
         cancelCountdown()
         if burstTask != nil { burstEnd() }
         location.setActive(false)
@@ -538,6 +569,8 @@ final class CameraModel {
         focusPoint = nil
         doc.reset()
         settings.mode = m
+        // ビデオに入ったときに、前回選んだマイクに戻す（構成の音声の扱いが変わることがあるので、組み直しより先に）
+        if m == .video { restoreMic() }
         // 書類は 1 倍で（超広角の歪みで四隅がずれないように）
         if dualRunning {
             // ほかのモードへ移ると同時撮影は止まる（ビデオに戻るとオンに戻る。design-spec §2）
@@ -811,7 +844,8 @@ final class CameraModel {
         if !photo.isRAW && !photo.isProxy && !photo.finished, let id = style.lutID, let cube = LUTStore.shared.cube(id) {
             let src = photo.data
             let strength = style.lutStrength
-            if let out = await Task.detached(priority: .userInitiated, operation: { PhotoLUT.apply(src, cube: cube, strength: strength) }).value {
+            // 1 枚ずつ順に（48MP を同時にいくつも展開しない）
+            if let out = await LookWorker.shared.applyLUT(src, cube: cube, strength: strength) {
                 photo = CapturedPhoto(data: out, isProxy: false)
             } else {
                 show(notice: "LUT を当てられなかったので、そのまま保存します")
@@ -821,7 +855,7 @@ final class CameraModel {
         let aspect = style.aspect
         if aspect != .r4x3 && !photo.isRAW && !photo.isProxy && !photo.finished {
             let src = photo.data
-            if let cropped = await Task.detached(priority: .userInitiated, operation: { PhotoCrop.crop(src, to: aspect) }).value {
+            if let cropped = await LookWorker.shared.crop(src, to: aspect) {
                 photo = CapturedPhoto(data: cropped, isProxy: false)
             } else {
                 show(notice: "\(aspect.rawValue) に切り抜けなかったので、4:3 のまま保存します")
@@ -875,7 +909,14 @@ final class CameraModel {
         }
         // マイクの許可は初めて録るときに求める（design-spec §2）。断られたら音なしで録る
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-            if await AVCaptureDevice.requestAccess(for: .audio) { engine.refreshAudio() }
+            if await AVCaptureDevice.requestAccess(for: .audio) {
+                if dualRunning {
+                    // 同時撮影は別のセッションなので、そちらにマイクをつなぎ直す（録画の開始より先に、同じキューで行う）
+                    dual.refreshAudio(withAudio: currentMic != .silent)
+                } else {
+                    engine.refreshAudio()
+                }
+            }
         }
         refreshMicStatus()
         let start = dualRunning ? dual.startRecording : engine.startRecording
@@ -1152,6 +1193,9 @@ final class CameraModel {
         cancelCountdown()
         focusPoint = nil
         settings.torch = false
+        // 利用者が選んだ前後を覚える。ポートレート・シネマティックでは apply(_:) が前後を書き換えないので、ここで書く
+        // （エンジンも、いま動いている側の反対を選ぶ）
+        settings.front = !cam.front
         beginSwitch(flip: true)
         engine.switchCamera()
     }

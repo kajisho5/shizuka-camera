@@ -76,7 +76,7 @@ struct CameraScreen: View {
         .statusBarHidden(true)
         .sheet(isPresented: $showSettings) {
             SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
-                           openSystemSettings: model.openSystemSettings)
+                           openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT)
         }
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)

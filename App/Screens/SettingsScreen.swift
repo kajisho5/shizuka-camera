@@ -9,6 +9,8 @@ struct SettingsScreen: View {
     let photoOptions: [PhotoResolution]
     let location: LocationRecorder
     let openSystemSettings: @MainActor () -> Void
+    /// LUT を消す（CameraModel.deleteLUT）
+    let deleteLUT: @MainActor (String) throws -> Void
     @Environment(\.dismiss) private var dismiss
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
     @State private var locationRefused = false
@@ -35,7 +37,7 @@ struct SettingsScreen: View {
                     Toggle("数値を表示", isOn: $settings.numbers)
                     // LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
                     NavigationLink {
-                        LUTManageScreen(settings: settings, store: LUTStore.shared)
+                        LUTManageScreen(store: LUTStore.shared, deleteLUT: deleteLUT)
                     } label: {
                         LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
                     }

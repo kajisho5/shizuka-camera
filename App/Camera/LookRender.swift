@@ -246,12 +246,23 @@ enum LookPhotoResult: Sendable {
     case failed
 }
 
-/// 写りを当てる仕事を 1 枚ずつ順に行う（48MP を同時にいくつも加工しない。連写でも順に仕上げる）
+/// 撮った写真の加工（写り・LUT・縦横比の切り抜き）を 1 枚ずつ順に行う
+/// （48MP を同時にいくつも展開しない。連写でも順に仕上げる。ロック中の拡張のメモリを抑えるため）
 actor LookWorker {
     static let shared = LookWorker()
 
     func run(_ job: LookJob) -> LookPhotoResult {
         LookPhoto.apply(job)
+    }
+
+    /// LUT（F15）を当てる。当てられなければ nil
+    func applyLUT(_ data: Data, cube: LUTCube, strength: Double) -> Data? {
+        PhotoLUT.apply(data, cube: cube, strength: strength)
+    }
+
+    /// 中央を縦横比（F14）に切り抜く。切り抜けなければ nil
+    func crop(_ data: Data, to aspect: AspectRatio) -> Data? {
+        PhotoCrop.crop(data, to: aspect)
     }
 }
 

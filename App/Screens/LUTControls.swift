@@ -131,8 +131,9 @@ struct LUTStrip: View {
 
 /// S-09 LUT の管理（設定の中）。一覧・削除・読み込み。選ぶのはカメラの帯だけ（design-spec §2）
 struct LUTManageScreen: View {
-    @Bindable var settings: AppSettings
     let store: LUTStore
+    /// LUT を消す。カメラで選んでいた LUT なら「なし」に戻し、カメラの記録の経路も戻す（CameraModel.deleteLUT）
+    let deleteLUT: @MainActor (String) throws -> Void
     @State private var importing = false
     @State private var error: String?
     @State private var pendingDelete: LUTInfo?
@@ -188,9 +189,7 @@ struct LUTManageScreen: View {
             Button("削除", role: .destructive) {
                 guard let info = pendingDelete else { return }
                 do {
-                    try store.delete(info.id)
-                    // カメラで選んでいた LUT を消したら「なし」に戻す
-                    if settings.lut == info.id { settings.lut = nil }
+                    try deleteLUT(info.id)
                 } catch {
                     self.error = "削除できませんでした（\(error.localizedDescription)）"
                 }

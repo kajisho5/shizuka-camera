@@ -68,6 +68,9 @@ struct CameraState: Equatable {
     var cinematicAvailable = false
     /// シネマティックビデオで動いている（背景のボケをカメラが付けている）
     var cinematic = false
+    /// 直近の組み直しで、選んだ側のカメラではシネマティックを有効にできず、ふつうのビデオで組んだ。
+    /// 画面はふつうのビデオに戻して知らせる（反対側のカメラへ黙って移らない）
+    var cinematicFailed = false
     /// シネマティックビデオの、いまの絞り値（ボケの量。小さいほど大きくぼける）。変えられない機種では nil
     var cinematicAperture: Double?
     /// 前後同時撮影（F16）で動いている
@@ -424,6 +427,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
         // 呼び出し側は組み直しのあとで publish するので、画面には組み直しが終わってから届く
         state.configGeneration &+= 1
+        state.cinematicFailed = false
         let photoOptions = computePhotoOptions()
         state.photoOptions = photoOptions
         computeVideoKinds()
@@ -699,6 +703,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     normal.video = VideoSpec(resolution: c.video.resolution, fps: VideoSpec.cinematicFps, hdr: false)
                     config = normal
                     reconfigure(normal, zoom: zoom)
+                    // 反対側のカメラが使えても cinematicAvailable は true のままなので、画面に戻すための合図を別に立てる
+                    state.cinematicFailed = true
                     return
                 }
             }
@@ -748,6 +754,20 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
 
+        // 手ぶれ補正：LUT・写り・シネマティックの録画（lut.videoOutput のコマを記録する）にも、MovieFileOutput と同じ決まりで掛ける
+        // （空間ビデオは cinematicExtendedEnhanced、ほかのビデオは auto）。
+        // 写真・書類ではこのコマはプレビューだけに使うので、撮る写真と画角を合わせるため掛けない
+        if session.outputs.contains(lut.videoOutput), let conn = lut.videoOutput.connection(with: .video), conn.isVideoStabilizationSupported {
+            let mode: AVCaptureVideoStabilizationMode
+            if c.mode != .video {
+                mode = .off
+            } else if state.video?.kind == .spatial {
+                mode = .cinematicExtendedEnhanced
+            } else {
+                mode = .auto
+            }
+            if conn.preferredVideoStabilizationMode != mode { conn.preferredVideoStabilizationMode = mode }
+        }
         // カメラのプレビューは前面で鏡のように映る。受け取るコマが反転していなければ、重ねる画面のほうを反転して合わせる
         let dataMirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
         lut.presenter.set(mirrored: (device.position == .front) != dataMirrored)

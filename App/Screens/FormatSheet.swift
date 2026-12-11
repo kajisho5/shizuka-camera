@@ -52,7 +52,7 @@ struct FormatSheet: View {
                     row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
                         settings.portrait48 = true
                     }
-                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedLook {
+                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
@@ -122,7 +122,9 @@ struct FormatSheet: View {
             return "4:3 以外は、撮った写真の中央を切り抜いて保存します（切り抜いた部分は残りません）。"
         }
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
-        if settings.photoResolution == .mp24 {
+        if model.lockedStandard {
+            lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
+        } else if settings.photoResolution == .mp24 {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
@@ -135,8 +137,8 @@ struct FormatSheet: View {
             }
             return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
         }
-        if model.lockedLook {
-            return "ロック画面から開いたときは、写りを当てる写真を \(megapixels)MP で記録します。24MP・48MP で写りを当てるには、ロックを外してアプリを開いてください。"
+        if model.lockedStandard {
+            return "ロック画面から開いたときは、写り・LUT・4:3 以外の縦横比で撮る写真を \(megapixels)MP で記録します。24MP・48MP で撮るには、ロックを外してアプリを開いてください。"
         }
         if cam.front {
             return "前面カメラは \(megapixels)MP で記録します。24MP・48MP は背面カメラで選べます。"
@@ -328,9 +330,11 @@ struct FormatSheet: View {
         }
     }
 
-    /// 選んだ組み合わせが録れないときは、近いもの（形式と解像度を保ち、色を SDR に、近いフレームレートに）にする
+    /// 選んだ組み合わせが録れないときは、近いもの（形式と解像度を保ち、色を SDR に、近いフレームレートに）にする。
+    /// 設定の形式から作り、変えた項目だけ差し替える（current はカメラが合わせた形式なので、LUT・写りで SDR にしている間や
+    /// 前面で近い形式にしている間に作ると、変えていない HDR・Log なども書き換えてしまう）
     private func choose(resolution: VideoResolution? = nil, fps: Int? = nil, hdr: Bool? = nil, log: Bool? = nil) {
-        var s = current
+        var s = settings.video
         s.kind = .normal
         if let resolution { s.resolution = resolution }
         if let fps { s.fps = fps }

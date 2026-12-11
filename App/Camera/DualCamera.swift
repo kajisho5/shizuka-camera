@@ -170,8 +170,18 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
+        // 途中で失敗したら、足したものを外してから返す（残したままだと、次にオンにしたときに入力を足せず必ず失敗する）
+        var addedInputs: [AVCaptureInput] = []
+        var addedOutputs: [AVCaptureOutput] = []
+        var addedConnections: [AVCaptureConnection] = []
+        func fail(_ why: String) -> String {
+            for c in addedConnections { session.removeConnection(c) }
+            for o in addedOutputs { session.removeOutput(o) }
+            for i in addedInputs { session.removeInput(i) }
+            return why
+        }
         for (dev, out, mirror) in [(back, backOut, false), (front, frontOut, true)] {
-            guard let fmt = Self.format(dev) else { return "同時撮影に使える形式が見つかりません" }
+            guard let fmt = Self.format(dev) else { return fail("同時撮影に使える形式が見つかりません") }
             do {
                 try dev.lockForConfiguration()
                 dev.activeFormat = fmt
@@ -180,20 +190,23 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 dev.activeVideoMaxFrameDuration = d
                 dev.unlockForConfiguration()
             } catch {
-                return "カメラを設定できませんでした"
+                return fail("カメラを設定できませんでした")
             }
             guard let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) else {
-                return "カメラをつなげませんでした"
+                return fail("カメラをつなげませんでした")
             }
             session.addInputWithNoConnections(input)
-            guard session.canAddOutput(out) else { return "カメラをつなげませんでした" }
+            addedInputs.append(input)
+            guard session.canAddOutput(out) else { return fail("カメラをつなげませんでした") }
             session.addOutputWithNoConnections(out)
+            addedOutputs.append(out)
             guard let port = input.ports(for: .video, sourceDeviceType: dev.deviceType, sourceDevicePosition: dev.position).first else {
-                return "カメラをつなげませんでした"
+                return fail("カメラをつなげませんでした")
             }
             let conn = AVCaptureConnection(inputPorts: [port], output: out)
-            guard session.canAddConnection(conn) else { return "カメラをつなげませんでした" }
+            guard session.canAddConnection(conn) else { return fail("カメラをつなげませんでした") }
             session.addConnection(conn)
+            addedConnections.append(conn)
             if !mirror { observePressure(dev) }
             // 縦向きで受け取る。前面は鏡に映したように（画面のプレビューと同じ）
             if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
@@ -204,7 +217,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）
         if session.hardwareCost > 1 {
-            return "この機種では、この画質で前と後ろを同時に録れません"
+            return fail("この機種では、この画質で前と後ろを同時に録れません")
         }
         return nil
     }
@@ -246,6 +259,16 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         }
         return eight.first ?? ok.first
+    }
+
+    /// マイクの許可が出たあとに呼ぶ。録画を始める前にマイクをつなぎ直す（startRecording と同じキューなので、この後の録画から音が入る）
+    func refreshAudio(withAudio: Bool) {
+        sessionQueue.async {
+            guard self.configured else { return }
+            self.setAudio(withAudio)
+            self.state.audio = self.micInput != nil
+            self.publish()
+        }
     }
 
     /// マイクをつなぐ・外す（sessionQueue の上で）

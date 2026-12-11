@@ -134,11 +134,18 @@ struct DocumentReviewScreen: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityActions {
+                    // 並べ替えたら、前に作った PDF とは順番が変わるので作り直す（onMove と同じ）
                     if i > 0 {
-                        Button("前へ移動") { doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i - 1) }
+                        Button("前へ移動") {
+                            doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i - 1)
+                            doc.exported = false
+                        }
                     }
                     if i < doc.pages.count - 1 {
-                        Button("後ろへ移動") { doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i + 2) }
+                        Button("後ろへ移動") {
+                            doc.pages.move(fromOffsets: IndexSet(integer: i), toOffset: i + 2)
+                            doc.exported = false
+                        }
                     }
                 }
             }

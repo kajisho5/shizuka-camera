@@ -159,7 +159,7 @@ struct CaptureConfig: Equatable {
     var previewDepth = false
     /// ポートレートを 48MP で撮りたい（F19）。奥行きつきで 48MP を撮れるフォーマットがあるときだけ効く
     var portrait48 = false
-    /// 写真を機種の標準の大きさ（12MP）で撮る（F19。ロック中の拡張で写りを当てるとき。加工に使うメモリを抑える）
+    /// 写真を機種の標準の大きさ（12MP）で撮る（ロック中の拡張で写り・LUT・縦横比の切り抜きをするとき。加工に使うメモリを抑える）
     var standardPhoto = false
 }
 

@@ -33,14 +33,23 @@ struct ShizukaCameraApp: App {
             .onContinueUserActivity(NSUserActivityTypeLockedCameraCapture) { activity in
                 handleLocked(activity)
             }
+            // ロック中に撮って、写真アプリに入れられなかったものを移す。写真の許可を尋ねることがあるので、
+            // 初回案内が終わってから（案内の上で尋ねない）。案内を終えたときにも 1 回移す
             .onChange(of: scenePhase, initial: true) { _, phase in
-                guard phase == .active else { return }
-                Task {
-                    // ロック中に撮って、写真アプリに入れられなかったものを移す
-                    if await LockedImport.run(model.library) > 0 {
-                        await model.loadLatestThumbnail()
-                    }
-                }
+                guard phase == .active, settings.onboarded else { return }
+                importLocked()
+            }
+            .onChange(of: settings.onboarded) { _, done in
+                guard done, scenePhase == .active else { return }
+                importLocked()
+            }
+        }
+    }
+
+    private func importLocked() {
+        Task {
+            if await LockedImport.run(model.library) > 0 {
+                await model.loadLatestThumbnail()
             }
         }
     }
