@@ -1324,15 +1324,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard let device, device.hasTorch else { state.torchOn = false; return }
         do {
             try device.lockForConfiguration()
+            // 点けるのに失敗しても（熱いときなど）、カメラの設定の鍵は必ず外す
+            defer { device.unlockForConfiguration() }
             if on, device.isTorchAvailable {
                 try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
             } else {
                 device.torchMode = .off
             }
-            device.unlockForConfiguration()
             state.torchOn = device.torchMode == .on
         } catch {
-            state.torchOn = false
+            state.torchOn = device.torchMode == .on
         }
     }
 
@@ -1407,6 +1408,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// LUT を当てて録る（F15）。キューの上で呼ぶ
+    /// LUT・写りの録画を始めるたびに増やす（始まらないときの見張りが、次の録画を止めないように）
+    private var lutRecordingID = 0
+
     private func startLUTRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
         // 写りを当てた録画は、続けられないほど熱いときには始めない（始めてすぐ止めることになるため）
         if config?.look == true, let level = device?.systemPressureState.level, level == .critical || level == .shutdown {
@@ -1417,6 +1421,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         let withAudio = audioInput != nil && session.outputs.contains(lut.audioOutput)
         lutRecording = true
+        lutRecordingID &+= 1
+        let id = lutRecordingID
+        // 最初のコマが届いたときに記録が始まる。届かないまま（着信などでカメラが止まったとき）だと、
+        // 録画中にも待機中にもならず止めるボタンも押せないので、3 秒待っても始まらなければ閉じて知らせる
+        queue.asyncAfter(deadline: .now() + 3) {
+            guard self.lutRecording, self.lutRecordingID == id, !self.state.recording else { return }
+            self.lut.stopRecording()
+        }
         lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, started: {
             self.queue.async {
                 self.state.recording = true

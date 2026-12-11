@@ -465,8 +465,9 @@ final class CameraModel {
             settings.portrait = false
             if s.mode == .photo { applyConfig() }
         }
-        // スロー・空間ビデオは背面で録るので、前面の設定は書き換えない
-        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) {
+        // スロー・空間ビデオと書類は背面で撮るので、前面の設定は書き換えない
+        // （書き換えると、書類から写真に戻ったときに前面を選んでいたのに背面になる）
+        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document {
             settings.front = s.front
         }
         if s.running { settings.zoom = s.displayZoom }
@@ -505,6 +506,7 @@ final class CameraModel {
 
     func stop() {
         cancelCountdown()
+        if burstTask != nil { burstEnd() }
         location.setActive(false)
         engine.stop()
         if dualRunning {
@@ -530,6 +532,7 @@ final class CameraModel {
     func setMode(_ m: CaptureMode) {
         guard m != settings.mode, !cam.recording else { return }
         cancelCountdown()
+        if burstTask != nil { burstEnd() }
         focusPoint = nil
         doc.reset()
         settings.mode = m
@@ -646,15 +649,39 @@ final class CameraModel {
         burstCount = nil
     }
 
+    /// シャッターを押した時点の写り・LUT・縦横比・撮影場所。仕上げ（finish）は撮ったあとで時間がかかるので、
+    /// そのあいだに利用者が設定を変えても、押したときの設定で保存する
+    private struct ShotStyle {
+        let look: LookSelection
+        let lutID: String?
+        let lutStrength: Double
+        /// 切り抜く縦横比。縦横比を選べるのは写真のときだけなので、ビデオ中の静止画などでは 4:3（切り抜かない）
+        let aspect: AspectRatio
+        let bokeh: Bool
+        let focal35: Double
+        let location: CLLocation?
+    }
+
+    private func currentStyle() -> ShotStyle {
+        ShotStyle(look: lookSelection,
+                  lutID: lutActive ? settings.lut : nil,
+                  lutStrength: lutStrength,
+                  aspect: settings.mode == .photo ? settings.aspect : .r4x3,
+                  bokeh: cam.portrait && lookSelection.lens != nil,
+                  focal35: 24 * max(cam.displayZoom, 0.5),
+                  location: shotLocation)
+    }
+
     private func takePhoto() {
         inFlight += 1
+        let style = currentStyle()
         engine.capturePhoto(willCapture: { [weak self] in
             self?.signalCaptured()
         }, done: { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let photo):
-                Task { await self.finish(photo) }
+                Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1
                 self.show(notice: text)
@@ -759,16 +786,16 @@ final class CameraModel {
         if settings.dim { flashCount += 1 }
     }
 
-    private func finish(_ original: CapturedPhoto) async {
+    private func finish(_ original: CapturedPhoto, _ style: ShotStyle) async {
         var photo = original
         // 写り（F19）：レンズ → 本体 → LUT の順に当て、縦横比の切り抜きも一緒に行う。ProRAW と仮の画像（24MP）には当てない。
         // 当てられなかったら、当てずに下の LUT・切り抜きへ進む（撮った写真は必ず残す）
-        let look = lookSelection
+        let look = style.look
         if !look.isEmpty && !photo.isRAW && !photo.isProxy && !photo.finished {
-            let cube = lutActive ? settings.lut.flatMap { LUTStore.shared.cube($0) } : nil
-            let job = LookJob(data: photo.data, look: look, aspect: settings.aspect, lut: cube, lutStrength: lutStrength,
-                              depth: photo.depth, wantsBokeh: cam.portrait && look.lens != nil, focus: photo.focus,
-                              fallbackFocal35: 24 * max(cam.displayZoom, 0.5))
+            let cube = style.lutID.flatMap { LUTStore.shared.cube($0) }
+            let job = LookJob(data: photo.data, look: look, aspect: style.aspect, lut: cube, lutStrength: style.lutStrength,
+                              depth: photo.depth, wantsBokeh: style.bokeh, focus: photo.focus,
+                              fallbackFocal35: style.focal35)
             switch await LookWorker.shared.run(job) {
             case .done(let out, let note):
                 photo = CapturedPhoto(data: out, isProxy: false, finished: true)
@@ -778,9 +805,9 @@ final class CameraModel {
             }
         }
         // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない
-        if lutActive && !photo.isRAW && !photo.isProxy && !photo.finished, let id = settings.lut, let cube = LUTStore.shared.cube(id) {
+        if !photo.isRAW && !photo.isProxy && !photo.finished, let id = style.lutID, let cube = LUTStore.shared.cube(id) {
             let src = photo.data
-            let strength = lutStrength
+            let strength = style.lutStrength
             if let out = await Task.detached(priority: .userInitiated, operation: { PhotoLUT.apply(src, cube: cube, strength: strength) }).value {
                 photo = CapturedPhoto(data: out, isProxy: false)
             } else {
@@ -788,7 +815,7 @@ final class CameraModel {
             }
         }
         // 縦横比（F14）：4:3 以外は中央を切り抜く。ProRAW と仮の画像（24MP）は切り抜かない
-        let aspect = settings.aspect
+        let aspect = style.aspect
         if aspect != .r4x3 && !photo.isRAW && !photo.isProxy && !photo.finished {
             let src = photo.data
             if let cropped = await Task.detached(priority: .userInitiated, operation: { PhotoCrop.crop(src, to: aspect) }).value {
@@ -803,7 +830,7 @@ final class CameraModel {
         let thumb = await Task.detached(priority: .userInitiated) { Self.makeThumbnail(data) }.value
         if let thumb { thumbnail = thumb }
         do {
-            try await library.savePhoto(photo, location: shotLocation)
+            try await library.savePhoto(photo, location: style.location)
         } catch {
             show(notice: error.localizedDescription)
         }
@@ -995,6 +1022,7 @@ final class CameraModel {
             // 合成した画面をそのまま撮る（F16 の決定）
             inFlight += 1
             signalCaptured()
+            let style = currentStyle()
             dual.snapshot { [weak self] data in
                 guard let self else { return }
                 guard let data else {
@@ -1004,7 +1032,7 @@ final class CameraModel {
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
                 photo.finished = true
-                Task { await self.finish(photo) }
+                Task { await self.finish(photo, style) }
             }
             return
         }
@@ -1013,6 +1041,7 @@ final class CameraModel {
             // シネマティックビデオも同じ（背景のボケが付いたコマをそのまま撮る）
             inFlight += 1
             signalCaptured()
+            let style = currentStyle()
             engine.snapshotRecording { [weak self] data in
                 guard let self else { return }
                 guard let data else {
@@ -1022,7 +1051,7 @@ final class CameraModel {
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
                 photo.finished = true
-                Task { await self.finish(photo) }
+                Task { await self.finish(photo, style) }
             }
             return
         }

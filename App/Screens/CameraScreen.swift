@@ -1191,8 +1191,21 @@ private struct ShutterButton: View {
     @State private var pressTask: Task<Void, Never>?
     @State private var bursting = false
     @State private var pressed = false
+    /// 指が触れているか。コントロールセンターや着信などで操作が取り消されると onEnded が呼ばれないので、
+    /// これが戻ったことで連写を止める（止めないと、指を離しても撮り続ける）
+    @GestureState private var touching = false
     /// この時間より長く押したら連写を始める（秒）
     private static let holdDelay = 0.35
+
+    private func endWithoutShot() {
+        pressTask?.cancel()
+        pressTask = nil
+        if bursting {
+            bursting = false
+            burstEnd()
+        }
+        pressed = false
+    }
 
     var body: some View {
         let face = ZStack {
@@ -1214,6 +1227,7 @@ private struct ShutterButton: View {
             face
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .updating($touching) { _, state, _ in state = true }
                         .onChanged { _ in
                             guard !pressed, enabled else { return }
                             pressed = true
@@ -1236,6 +1250,12 @@ private struct ShutterButton: View {
                             pressed = false
                         }
                 )
+                .onChange(of: touching) { _, now in
+                    // ふつうに離したときは onEnded で片付いている。取り消されたときだけここで止める（1 枚撮りはしない）
+                    guard !now, pressed || bursting else { return }
+                    endWithoutShot()
+                }
+                .onDisappear { endWithoutShot() }
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("シャッター")

@@ -381,6 +381,13 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                     }
                     Task { @MainActor in finished(result) }
                 })
+                // 最初のコマが届かないまま（着信などで止まったとき）だと止めるボタンも押せないので、
+                // 3 秒待っても始まらなければ閉じて知らせる
+                let w = self.writer
+                self.queue.asyncAfter(deadline: .now() + 3) {
+                    guard let w, self.writer === w, !w.hasStarted else { return }
+                    w.finish()
+                }
             }
         }
     }

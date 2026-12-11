@@ -352,6 +352,8 @@ final class LUTMovieWriter {
     private var audio: AVAssetWriterInput.SampleBufferReceiver?
     private var pool: CVPixelBufferPool?
     private var startTime: CMTime?
+    /// 最初のコマを書いて記録が始まったか
+    var hasStarted: Bool { startTime != nil }
     private var lastTime: CMTime?
     private var finishing = false
     private var failed = false

@@ -5,9 +5,16 @@ import LockedCameraCapture
 /// 移し終えた置き場は消す。移せなかった（許可がない・失敗）ものは残し、次に開いたときにやり直す。
 /// https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager
 enum LockedImport {
+    /// 移している最中か。アプリが前に出るたびに呼ばれるので、写真の許可の確認などで
+    /// 一度後ろに回って戻ったときに 2 本目が同じファイルを移し、二重に保存しないようにする
+    @MainActor private static var running = false
+
     /// 移した写真・ビデオの数
     @MainActor
     static func run(_ library: PhotoLibrary) async -> Int {
+        guard !running else { return 0 }
+        running = true
+        defer { running = false }
         let manager = LockedCameraCaptureManager.shared
         var moved = 0
         for dir in manager.sessionContentURLs {
