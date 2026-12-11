@@ -122,6 +122,9 @@ struct CameraScreen: View {
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.proBayer) { _, _ in model.applyConfig() }
+        .onChange(of: settings.controlAssignment) { _, _ in model.applyConfig() }
+        // カメラコントロールのつまみが全画面で出たら、操作の帯を閉じる（重ねない）
+        .onChange(of: model.cam.pro.controlsFullscreen) { _, v in if v { proPanel = nil; magnify = false } }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
@@ -320,7 +323,9 @@ struct CameraScreen: View {
     private var formatText: String {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
         // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
-        return isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        // 外部ストレージに録るとき（F29）
+        return isVideo && model.recordsExternal ? label + "・外部" : label
     }
 
     @ViewBuilder

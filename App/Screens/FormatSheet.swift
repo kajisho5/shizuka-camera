@@ -315,6 +315,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
                 micSection
+                destinationSection
             }
         case .cinematic:
             List {
@@ -408,10 +409,52 @@ struct FormatSheet: View {
                 }
             }
             micSection
+            destinationSection
         }
     }
 
     /// マイク（F17）。押すとマイクの一覧に進む
+    /// 記録先（F29）：プロで外部ストレージをつないでいるときだけ出す
+    @ViewBuilder
+    private var destinationSection: some View {
+        if model.proActive && model.external.device != nil {
+            Section {
+                row(title: "本体", detail: "写真アプリに保存", selected: !model.recordsExternal) {
+                    settings.recordExternal = false
+                }
+                if model.externalRecordable {
+                    row(title: model.external.name, detail: externalDetail, selected: model.recordsExternal) {
+                        settings.recordExternal = true
+                    }
+                }
+            } header: {
+                Text("記録先")
+            } footer: {
+                Text(destinationNote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+    }
+
+    private var externalDetail: String {
+        guard let free = model.external.freeSize else { return "外部ストレージ" }
+        return "空き " + ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file)
+    }
+
+    private var destinationNote: String {
+        if !model.externalRecordable {
+            return "LUT・写りを当てて録るあいだは、本体に記録します。"
+        }
+        var lines = ["外部ストレージに録ったビデオは、写真アプリには入りません。ファイルアプリなどで開けます。"]
+        if model.external.notRecommended {
+            lines.append("この機器は録画に向かないとシステムが知らせています（書き込みが遅いなど）。途中で止まることがあります。")
+        }
+        if current.log || current.resolution == .uhd {
+            lines.append("ProRes の 4K 60 は毎秒 220MB 以上、4K 120 は 440MB 以上書ける機器が要ります。")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private var micSection: some View {
         Section {
             NavigationLink {

@@ -123,7 +123,7 @@ final class CameraModel {
                              standardPhoto: lockedStandard || eraSmallPhoto,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
-                             bayer: bayerWanted)
+                             bayer: bayerWanted, control: settings.controlAssignment)
     }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
@@ -218,6 +218,18 @@ final class CameraModel {
     var bayerWanted: Bool { proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
     /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
     var bayerOn: Bool { bayerWanted && cam.pro.bayerAvailable }
+    /// 外部ストレージ（F29）
+    let external = ExternalStorage()
+    /// 外部ストレージに録れる構成か：プロのビデオで、MovieFileOutput で録るとき（LUT・写りを当てる録画は本体）
+    var externalRecordable: Bool {
+        proActive && settings.mode == .video && external.device != nil && !dualRunning
+            && !((lutActive && !lutMonitorOnly) || lookActive || cinematicOn)
+    }
+    /// 次の録画を外部ストレージに録る
+    var recordsExternal: Bool { externalRecordable && settings.recordExternal }
+    /// 録画中の外部ストレージの場所（終わったら書き込みの許可を返す）
+    private var externalRecording: URL?
+
     /// ブラケット（F27）で撮る
     var bracketOn: Bool { proActive && settings.mode == .photo && settings.bracket && cam.pro.bracketMax >= CaptureEngine.bracketStops.count }
     var meterMode: Bool { proActive && cam.pro.manual.duration != nil && cam.pro.manual.iso != nil }
@@ -1151,6 +1163,18 @@ final class CameraModel {
             }
         }
         refreshMicStatus()
+        if recordsExternal {
+            // 外部ストレージ（F29）：保存先を作ってから録り始める。作れなければ録らずに理由を出す（本体に黙って録らない）
+            do {
+                let url = try await external.nextMovieURL()
+                externalRecording = url
+                engine.setExternalDestination(url)
+            } catch {
+                recordBusy = false
+                show(notice: error.localizedDescription)
+                return
+            }
+        }
         let start = dualRunning ? dual.startRecording : engine.startRecording
         start({ [weak self] in
             guard let self else { return }
@@ -1170,6 +1194,19 @@ final class CameraModel {
         recordStart = nil
         recordBusy = false
         if settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        if let ext = externalRecording {
+            // 外部ストレージ（F29）：写真アプリには入れない。どこに保存したかを伝える
+            externalRecording = nil
+            defer { ext.stopAccessingSecurityScopedResource() }
+            switch result {
+            case .recorded(let url, let note):
+                if let note { recordingAlert = note }
+                show(notice: "\(external.name)に保存しました（\(url.lastPathComponent)）", seconds: 6)
+            case .failure(let text):
+                show(notice: text)
+            }
+            return
+        }
         switch result {
         case .recorded(let url, let note):
             if let thumb = await Self.videoThumbnail(url) { thumbnail = thumb }

@@ -209,6 +209,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var in48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
+    /// カメラコントロール（F30）に割り当てたつまみと、その範囲
+    private var activeControl: AVCaptureControl?
+    private var controlAssignment: ControlAssignment = .none
+    private var controlRange: ClosedRange<Float>?
+    private var controlValues: [Float]?
+    private var controlsDelegateSet = false
+    /// 次の録画を外部ストレージ（F29）に録る場所（MovieFileOutput の録画だけ）
+    private var externalURL: URL?
     /// RAW（合成なし）で撮るときの形式（F26。撮らないときは nil）
     private var bayerType: OSType?
     /// レンズごとに Bayer の RAW の形式があるか（標準の大きさのフォーマットで調べた結果）
@@ -998,6 +1006,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         configureZoomRange()
         resetFocus()
         carryManual(c, device: device)
+        configureControls(c, device: device)
         observeSubjectArea()
         observePressure()
         makeRotationCoordinator()
@@ -1555,6 +1564,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         queue.async {
             // LUT を表示だけに当てているとき（F28）は、LUT の出力があっても MovieFileOutput で Log のまま録る
             if self.state.mode == .video, !self.isRecording, !self.lutMonitor, self.session.outputs.contains(self.lut.videoOutput) {
+                if self.externalURL != nil {
+                    // 画面は外部への記録を出さないはずの構成。黙って本体に録らない
+                    self.externalURL = nil
+                    Task { @MainActor in finished(.failure("LUT・写りを当てた録画は、外部ストレージに録れません")) }
+                    return
+                }
                 self.startLUTRecording(started: started, finished: finished)
                 return
             }
@@ -1566,7 +1581,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+            // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
+            let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+            self.externalURL = nil
             // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
             let rec = MovieRecorder(started: {
                 self.queue.async {
@@ -1646,6 +1663,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 録画中の静止画（F19）：写りを当てて記録しているコマを、画面のまま HEIF にする。メインスレッドで受け取る
     func snapshotRecording(_ done: @escaping @MainActor (Data?) -> Void) {
         lut.snapshot { data in Task { @MainActor in done(data) } }
+    }
+
+    /// 次の録画の保存先を外部ストレージにする（F29）。startRecording の直前に呼ぶ。LUT・写りを当てる録画（AVAssetWriter）には使わない
+    func setExternalDestination(_ url: URL?) {
+        queue.async { self.externalURL = url }
     }
 
     /// 録音の音声のレベル（F28）。録画の出力の音声のつなぎから読む。音を入れないときは nil。メインスレッドで受け取る
@@ -1935,24 +1957,122 @@ extension CaptureEngine {
 
     /// 手動の値を変える（F22〜F24）。範囲に収めてから当てる。WB は倍率が範囲の外なら変えずに理由を出す
     func setManual(_ change: @escaping @Sendable (inout ManualValues) -> Void) {
-        queue.async {
-            guard let d = self.device, self.state.pro.on else { return }
-            let before = self.manual
-            var next = self.manual
-            change(&next)
-            let r = self.state.pro.ranges
-            if let s = next.duration { next.duration = min(max(s, r.minDuration), r.maxDuration) }
-            if let i = next.iso { next.iso = min(max(i, r.minISO), r.maxISO) }
-            next.tint = min(max(next.tint, -150), 150)
-            self.manual = next
-            if next.kelvin != nil, self.wbGains(d) == nil {
-                self.manual.kelvin = before.kelvin
-                self.manual.tint = before.tint
-                self.announce("この色温度と色かぶりの組み合わせは、このカメラでは使えません")
-            }
-            self.applyManual(d, was: before)
-            self.publish()
+        queue.async { self.changeManual(change, fromControl: false) }
+    }
+
+    /// 手動の値を変える（キューの上で）。カメラコントロールから変えたときは、そのつまみの値を合わせ直さない
+    fileprivate func changeManual(_ change: (inout ManualValues) -> Void, fromControl: Bool) {
+        guard let d = device, state.pro.on else { return }
+        let before = manual
+        var next = manual
+        change(&next)
+        let r = state.pro.ranges
+        if let s = next.duration { next.duration = min(max(s, r.minDuration), r.maxDuration) }
+        if let i = next.iso { next.iso = min(max(i, r.minISO), r.maxISO) }
+        next.tint = min(max(next.tint, -150), 150)
+        manual = next
+        if next.kelvin != nil, wbGains(d) == nil {
+            manual.kelvin = before.kelvin
+            manual.tint = before.tint
+            announce("この色温度と色かぶりの組み合わせは、このカメラでは使えません")
         }
+        applyManual(d, was: before)
+        if !fromControl { syncControl(d) }
+        publish()
+    }
+
+    // MARK: カメラコントロール（F30）
+
+    /// プロのあいだ、カメラコントロールに値を割り当てる（対応機種だけ。キューの上で、組み直しのあとに呼ぶ）
+    fileprivate func configureControls(_ c: CaptureConfig, device d: AVCaptureDevice) {
+        state.pro.controlsSupported = session.supportsControls
+        guard session.supportsControls else { return }
+        if !controlsDelegateSet {
+            // Apple の説明：delegate を渡さないとコントロールが働かない
+            session.setControlsDelegate(self, queue: queue)
+            controlsDelegateSet = true
+        }
+        session.beginConfiguration()
+        for old in session.controls { session.removeControl(old) }
+        activeControl = nil
+        controlRange = nil
+        controlValues = nil
+        controlAssignment = c.control
+        if c.pro && state.pro.on && !cinematicOn, let control = makeControl(c.control, d) {
+            if session.canAddControl(control) {
+                session.addControl(control)
+                activeControl = control
+            } else {
+                announce("カメラコントロールに\(c.control.name)を割り当てられませんでした")
+            }
+        }
+        session.commitConfiguration()
+        syncControl(d)
+    }
+
+    private func makeControl(_ a: ControlAssignment, _ d: AVCaptureDevice) -> AVCaptureControl? {
+        let r = state.pro.ranges
+        switch a {
+        case .none:
+            return nil
+        case .bias:
+            return AVCaptureSystemExposureBiasSlider(device: d)
+        case .iso:
+            guard r.exposure, r.maxISO > r.minISO else { return nil }
+            controlRange = r.minISO...r.maxISO
+            let s = AVCaptureSlider("ISO", symbolName: "camera.aperture", in: r.minISO...r.maxISO)
+            s.setActionQueue(queue) { [weak self] v in self?.changeManual({ $0.iso = v }, fromControl: true) }
+            return s
+        case .shutter:
+            // 1/4 秒より速い段だけ（値は秒の逆数。「1/60」の形で出す）
+            let denominators = ProStops.within(ProStops.shutter, min: r.minDuration, max: r.maxDuration)
+                .filter { $0 <= 0.25 }.map { Float((1 / $0).rounded()) }.sorted()
+            guard r.exposure, denominators.count > 1 else { return nil }
+            controlRange = (denominators.first ?? 1)...(denominators.last ?? 1)
+            controlValues = denominators
+            let s = AVCaptureSlider("シャッター速度", symbolName: "timer", values: denominators)
+            s.localizedValueFormat = "1/%@"
+            s.setActionQueue(queue) { [weak self] v in
+                guard v > 0 else { return }
+                self?.changeManual({ $0.duration = 1 / Double(v) }, fromControl: true)
+            }
+            return s
+        case .focus:
+            guard r.focus else { return nil }
+            controlRange = 0...1
+            let s = AVCaptureSlider("ピント", symbolName: "scope", in: 0...1, step: 0.01)
+            s.setActionQueue(queue) { [weak self] v in self?.changeManual({ $0.lensPosition = v }, fromControl: true) }
+            return s
+        case .kelvin:
+            guard r.whiteBalance, r.maxKelvin > r.minKelvin else { return nil }
+            controlRange = r.minKelvin...r.maxKelvin
+            let s = AVCaptureSlider("色温度", symbolName: "thermometer.medium", in: r.minKelvin...r.maxKelvin, step: 100)
+            s.localizedValueFormat = "%@K"
+            s.setActionQueue(queue) { [weak self] v in self?.changeManual({ $0.kelvin = v }, fromControl: true) }
+            return s
+        }
+    }
+
+    /// 画面で変えた値をカメラコントロールのつまみに映す（範囲の中だけ。外を渡すと例外）
+    fileprivate func syncControl(_ d: AVCaptureDevice) {
+        guard let s = activeControl as? AVCaptureSlider, let range = controlRange else { return }
+        var v: Float
+        switch controlAssignment {
+        case .iso: v = manual.iso ?? d.iso
+        case .shutter:
+            let sec = manual.duration ?? CMTimeGetSeconds(d.exposureDuration)
+            guard sec > 0 else { return }
+            v = Float(1 / sec)
+        case .focus: v = manual.lensPosition ?? d.lensPosition
+        case .kelvin:
+            guard let k = manual.kelvin else { return }
+            v = k
+        case .none, .bias: return
+        }
+        guard v.isFinite else { return }
+        v = min(max(v, range.lowerBound), range.upperBound)
+        if let list = controlValues, let near = list.min(by: { abs($0 - v) < abs($1 - v) }) { v = near }
+        s.value = v
     }
 
     /// WB を「いまの色で固定」（F24）。いまの倍率を色温度と色かぶりに直して手動の値にする
@@ -2037,6 +2157,27 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         } else {
             completion(.failure(errorText ?? error?.localizedDescription ?? "撮影できませんでした"))
         }
+    }
+}
+
+// カメラコントロール（F30）。Apple の説明では、delegate を渡さないとコントロールが働かない。
+// 全画面の表示のあいだ、画面の操作の帯を閉じる（つまみと重ねない）
+extension CaptureEngine: AVCaptureSessionControlsDelegate {
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
+
+    func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {
+        state.pro.controlsFullscreen = true
+        publish()
+    }
+
+    func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {
+        state.pro.controlsFullscreen = false
+        publish()
+    }
+
+    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {
+        state.pro.controlsFullscreen = false
+        publish()
     }
 }
 

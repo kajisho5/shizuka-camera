@@ -107,6 +107,8 @@ struct ProState: Equatable {
     var assistFailed = false
     /// カメラコントロールに値を割り当てられる機種・構成か（F30）
     var controlsSupported = false
+    /// カメラコントロールのつまみが全画面で出ている
+    var controlsFullscreen = false
 }
 
 /// カメラコントロール（側面のボタン）をなぞって変える値（F30）
@@ -123,11 +125,11 @@ enum ControlAssignment: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .none: return "割り当てない"
-        case .bias: return "明るさ（露出補正）"
+        case .bias: return "明るさの補正"
         case .iso: return "ISO"
         case .shutter: return "シャッター速度"
         case .focus: return "ピント"
-        case .kelvin: return "色温度"
+        case .kelvin: return "WB（色温度）"
         }
     }
 }

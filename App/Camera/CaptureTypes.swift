@@ -179,6 +179,8 @@ struct CaptureConfig: Equatable {
     var lutMonitor = false
     /// RAW（合成なし。F26）：Bayer の RAW を DNG で撮る。機種の標準の大きさ
     var bayer = false
+    /// カメラコントロールに割り当てる値（F30。プロのあいだだけ）
+    var control: ControlAssignment = .bias
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

@@ -58,6 +58,8 @@ final class AppSettings {
         static let lutLogMode = "pro.lutLogMode"
         static let proBayer = "pro.bayer"
         static let bracket = "pro.bracket"
+        static let recordExternal = "pro.recordExternal"
+        static let controlAssignment = "pro.controlAssignment"
     }
 
     private let defaults: UserDefaults
@@ -176,6 +178,10 @@ final class AppSettings {
     var proBayer: Bool { didSet { defaults.set(proBayer, forKey: Key.proBayer) } }
     /// 撮り方のブラケット（F27。プロの写真だけで効く）
     var bracket: Bool { didSet { defaults.set(bracket, forKey: Key.bracket) } }
+    /// ビデオの記録先を外部ストレージにする（F29。つないでいるときだけ効く）
+    var recordExternal: Bool { didSet { defaults.set(recordExternal, forKey: Key.recordExternal) } }
+    /// カメラコントロールをなぞって変える値（F30。プロのあいだ、対応機種だけ）。既定は明るさの補正
+    var controlAssignment: ControlAssignment { didSet { defaults.set(controlAssignment.rawValue, forKey: Key.controlAssignment) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -197,7 +203,8 @@ final class AppSettings {
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
             Key.peaking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
             Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
-            Key.proBayer: false, Key.bracket: false,
+            Key.proBayer: false, Key.bracket: false, Key.recordExternal: false,
+            Key.controlAssignment: ControlAssignment.bias.rawValue,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -250,6 +257,8 @@ final class AppSettings {
         lutLogMode = LUTLogMode(rawValue: defaults.string(forKey: Key.lutLogMode) ?? "") ?? .monitor
         proBayer = defaults.bool(forKey: Key.proBayer)
         bracket = defaults.bool(forKey: Key.bracket)
+        recordExternal = defaults.bool(forKey: Key.recordExternal)
+        controlAssignment = ControlAssignment(rawValue: defaults.string(forKey: Key.controlAssignment) ?? "") ?? .bias
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
