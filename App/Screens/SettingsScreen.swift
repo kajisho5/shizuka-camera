@@ -20,6 +20,8 @@ struct SettingsScreen: View {
     var controlsSupported = false
     /// レンズの歪み補正に対応するカメラがあるか（F37。無ければ行を出さない）
     var distortionSupported = false
+    /// いまのカメラでレンズの汚れを検出できるか（F38。できなければ行を出さない）
+    var smudgeSupported = false
     /// 録画中か（設定を最初に戻すボタンを押せなくする）
     var recording = false
     /// 設定を最初に戻す（CameraModel.resetSettings。F37）。ロック中の拡張では nil（行を出さない）
@@ -83,7 +85,7 @@ struct SettingsScreen: View {
                     Text("LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
                         .foregroundStyle(Theme.secondaryText)
                 }
-                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported)
+                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported)
                 Section {
                     Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
                         ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
@@ -229,6 +231,14 @@ enum SiteLinks {
 private struct ShootingRulesSection: View {
     @Bindable var settings: AppSettings
     let distortionSupported: Bool
+    let smudgeSupported: Bool
+
+    private var footer: String {
+        var t = "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
+        if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
+        if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
+        return t
+    }
 
     var body: some View {
         Section {
@@ -241,12 +251,13 @@ private struct ShootingRulesSection: View {
             if distortionSupported {
                 Toggle("レンズの歪み補正", isOn: $settings.distortionCorrection)
             }
+            if smudgeSupported {
+                Toggle("レンズの汚れを知らせる", isOn: $settings.smudgeNotice)
+            }
         } header: {
             Text("撮影の決まり")
         } footer: {
-            Text(distortionSupported
-                 ? "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。"
-                 : "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。")
+            Text(footer)
                 .foregroundStyle(Theme.secondaryText)
         }
     }

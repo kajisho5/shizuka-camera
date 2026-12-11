@@ -65,4 +65,6 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var distortionCorrection: Bool?
     var lockWBOnRecord: Bool?
     var dropAction: String?
+    /// レンズの汚れを知らせる（F38）
+    var smudgeNotice: Bool?
 }

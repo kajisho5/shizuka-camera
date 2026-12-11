@@ -1137,3 +1137,24 @@ AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、qui
 - P38 電池：数値の帯に「電池 nn%」が出て、変わっていくか。帯を消すと出ないか。
 - P39 設定を最初に戻す：いろいろ変えてから戻すと、既定に戻り、カメラも背面・1 倍・写真で動き直すか。読み込んだ LUT・プリセット・スレートが残っているか。ロック中に撮った分がアプリを開いたときに入るか。
   初回案内が出直さないか。録画中は押せないか。ライト・プロ・前後同時がオンのときに押しても落ちないか。
+
+## F38 レンズの汚れ・F39 AirPods でシャッター（2026-12-11。実装した・確かめた。実機での確認待ち）
+
+作り：
+
+- F38：CaptureEngine.applySmudgeDetection。フォーマットを決めたのと同じ組み直しの中（commitConfiguration の前）で、
+  activeFormat.isCameraLensSmudgeDetectionSupported を確かめてから setCameraLensSmudgeDetectionEnabled(_:detectionInterval:)（1 分）を呼ぶ
+  （対応しない形式で呼ぶと例外で落ちる。有効にすると組み直しが長くかかるので、単独では呼ばない。Apple の説明）。
+  プリセットで決まる形式は確定のあとで分かるので、そのあとで合っていなければ 1 回だけ組み直しの中で当て直す。形式を替えると検出はオフに戻るので、組み直すたびに確かめる。
+  結果は cameraLensSmudgeDetectionStatus を KVO で見て（observeSmudge）、smudged で 1 回だけ知らせ、smudgeNotDetected で知らせ直せる状態に戻す。
+  設定は AppSettings.smudgeNotice → CaptureConfig.smudgeDetection。行を出すかは CameraState.smudgeDetectionAvailable（いまの形式で使えるか）。
+- F39：コードは変えていない。onCameraCaptureEvent（SwiftUI）は AVCaptureEventInteraction と同じ合図を受け、iOS 26 からは AirPods の軸の押し込みもここに届く。
+  ほかのボタンと分けずに hardwareShutter に回る。アプリに「音量ボタンで撮る」の切り替えは無く、止めるのはシート・ビューアを開いているときだけなので、AirPods の合図を間違って止める所はない。
+  AVCaptureEventInteraction.defaultCaptureSoundDisabled は設定していない（既定 false）ので、AirPods の合図ではシステムが AirPods に撮影の音を鳴らす。event.shouldPlaySound は既定の音が切られているときだけ true なので、アプリで鳴らす必要はない。
+
+確かめること（iPhone で）：
+
+- P40 汚れの知らせ：レンズを指で触って汚してから 1〜2 分カメラを開いておくと、知らせが 1 回だけ出るか。拭くと次の調べで消え、また汚すとまた出るか。
+  オフにすると出ないか。行が出ない機種・カメラはどれか。オンにしても写真・録画の開始と停止で音が鳴らないか。切り替えたときにプレビューが長く止まらないか。
+- P41 AirPods：AirPods を着けて軸を押すと、写真が撮れるか・ビデオの録画が始まり止まるか。そのとき端末のスピーカーから音が鳴らないか（周りの人に聞こえないか）。
+  AirPods の中で撮影の音が聞こえるか。設定のシートを開いているときは撮れないか。ロック中の拡張でも撮れるか。

@@ -139,7 +139,8 @@ final class CameraModel {
                              stabilization: proVideo ? settings.stabilization : nil,
                              flicker: proVideo ? settings.flicker : .off,
                              audio: proVideo ? settings.audioRecord : nil,
-                             mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
+                             mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
+                             smudgeDetection: settings.smudgeNotice)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）

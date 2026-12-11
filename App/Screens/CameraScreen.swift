@@ -148,6 +148,8 @@ struct CameraScreen: View {
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
         .onChange(of: settings.distortionCorrection) { _, _ in model.applyConfig() }
+        // レンズの汚れの検出（F38）
+        .onChange(of: settings.smudgeNotice) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
         .onChange(of: settings.mode) { _, _ in closeStrips() }
@@ -225,6 +227,7 @@ struct CameraScreen: View {
                        setPro: settingsSetPro,
                        controlsSupported: model.cam.pro.controlsSupported,
                        distortionSupported: model.cam.distortionCorrectionAvailable,
+                       smudgeSupported: model.cam.smudgeDetectionAvailable,
                        recording: model.cam.recording,
                        resetSettings: settingsReset)
     }

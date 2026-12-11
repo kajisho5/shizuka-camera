@@ -98,6 +98,7 @@ final class AppSettings {
         static let dropAction = "settings.dropAction"
         static let mirrorFront = "settings.mirrorFront"
         static let distortionCorrection = "settings.distortionCorrection"
+        static let smudgeNotice = "settings.smudgeNotice"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -114,7 +115,7 @@ final class AppSettings {
             guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
-            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection,
+            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection, smudgeNotice,
         ]
     }
 
@@ -334,6 +335,8 @@ final class AppSettings {
     var mirrorFront: Bool { didSet { defaults.set(mirrorFront, forKey: Key.mirrorFront) } }
     /// レンズの歪み補正（対応するカメラだけ）。既定はオン（カメラの既定と同じ）
     var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
+    /// レンズの汚れを知らせる（F38。対応するカメラだけ）。既定はオン
+    var smudgeNotice: Bool { didSet { defaults.set(smudgeNotice, forKey: Key.smudgeNotice) } }
 
     /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
@@ -366,7 +369,7 @@ final class AppSettings {
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
-            Key.distortionCorrection: true,
+            Key.distortionCorrection: true, Key.smudgeNotice: true,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
@@ -468,6 +471,7 @@ final class AppSettings {
         dropAction = DropAction(rawValue: defaults.string(forKey: Key.dropAction) ?? "") ?? .notify
         mirrorFront = defaults.bool(forKey: Key.mirrorFront)
         distortionCorrection = defaults.bool(forKey: Key.distortionCorrection)
+        smudgeNotice = defaults.bool(forKey: Key.smudgeNotice)
     }
 
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
@@ -505,7 +509,7 @@ final class AppSettings {
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
         dual = d.dual; dualCorner = d.dualCorner
         lockWBOnRecord = d.lockWBOnRecord; dropAction = d.dropAction; mirrorFront = d.mirrorFront
-        distortionCorrection = d.distortionCorrection
+        distortionCorrection = d.distortionCorrection; smudgeNotice = d.smudgeNotice
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
@@ -551,7 +555,7 @@ final class AppSettings {
                        guideLine: guideLine.rawValue, guideFrame: guideFrame.rawValue,
                        triangleTurn: triangleTurn, spiralTurn: spiralTurn,
                        mirrorFront: mirrorFront, distortionCorrection: distortionCorrection,
-                       lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue)
+                       lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue, smudgeNotice: smudgeNotice)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -600,6 +604,7 @@ final class AppSettings {
         distortionCorrection = c.distortionCorrection ?? true
         lockWBOnRecord = c.lockWBOnRecord ?? false
         dropAction = c.dropAction.flatMap(DropAction.init(rawValue:)) ?? .notify
+        smudgeNotice = c.smudgeNotice ?? true
         torch = false
         onboarded = true
     }

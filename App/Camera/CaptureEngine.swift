@@ -67,6 +67,8 @@ struct CameraState: Equatable {
     var ultraWideIn48 = false
     /// レンズの歪み補正に対応するカメラがある（F37。設定に行を出す）
     var distortionCorrectionAvailable = false
+    /// いまのフォーマットでレンズの汚れの検出を使える（F38。設定に行を出す）
+    var smudgeDetectionAvailable = false
     /// 24MP で使える望遠の倍率（無ければ nil）。記録形式のシートの説明に使う
     var telephotoZoom: Double?
     /// いまの構成で Apple ProRAW を使えるか（F13）
@@ -569,6 +571,63 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         d.unlockForConfiguration()
     }
 
+    /// レンズの汚れの検出の間隔（F38。1 分ごとに 1 回）
+    static let smudgeInterval = CMTime(value: 60, timescale: 1)
+    /// 汚れを知らせたか（きれいになったと分かるまで、もう一度は知らせない。キューの上で触る）
+    private var smudgeNotified = false
+    private var smudgeObservation: NSKeyValueObservation?
+    private weak var smudgeObserved: AVCaptureDevice?
+
+    /// いまのフォーマットで、汚れの検出を切り替える必要があるか
+    private func smudgeNeedsChange(_ d: AVCaptureDevice, want: Bool) -> Bool {
+        // 対応しないフォーマットでは呼べない（呼ぶと例外で落ちる。Apple の説明）。対応しなくなったら検出は勝手にオフになる
+        guard d.activeFormat.isCameraLensSmudgeDetectionSupported else { return false }
+        if d.isCameraLensSmudgeDetectionEnabled != want { return true }
+        return want && CMTimeCompare(d.cameraLensSmudgeDetectionInterval, Self.smudgeInterval) != 0
+    }
+
+    /// レンズの汚れの検出を切り替える（F38。キューの上で、組み直しの中で呼ぶ）。
+    /// 対応はフォーマットごとに変わるので、組み直すたびに確かめてから当てる
+    private func applySmudgeDetection(_ d: AVCaptureDevice, want: Bool) {
+        state.smudgeDetectionAvailable = d.activeFormat.isCameraLensSmudgeDetectionSupported
+        guard smudgeNeedsChange(d, want: want) else { return }
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            announce("レンズの汚れの検出を切り替えられませんでした（\(error.localizedDescription)）")
+            return
+        }
+        d.setCameraLensSmudgeDetectionEnabled(want, detectionInterval: want ? Self.smudgeInterval : .invalid)
+        d.unlockForConfiguration()
+    }
+
+    /// 汚れの検出の結果を見る（F38）。汚れたと出たら 1 回だけ知らせる。きれいと出たら、次に汚れたときにまた知らせる
+    private func observeSmudge(_ d: AVCaptureDevice) {
+        guard smudgeObserved !== d else { return }
+        smudgeObserved = d
+        smudgeNotified = false
+        smudgeObservation = d.observe(\.cameraLensSmudgeDetectionStatus, options: [.initial, .new]) { [weak self] dev, _ in
+            let status = dev.cameraLensSmudgeDetectionStatus
+            guard let self else { return }
+            self.queue.async {
+                guard self.smudgeObserved === dev else { return }
+                switch status {
+                case .smudged:
+                    guard !self.smudgeNotified, dev.isCameraLensSmudgeDetectionEnabled else { return }
+                    self.smudgeNotified = true
+                    self.announce("レンズが汚れているようです。拭くときれいに撮れます。")
+                    self.publish()
+                case .smudgeNotDetected:
+                    self.smudgeNotified = false
+                case .unknown, .disabled:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
     /// 歪み補正に対応するカメラがあるか（設定に行を出すか。F37）
     private func distortionCorrectionAvailable() -> Bool {
         [virtualBack(), mainBack(), ultraBack(), frontCamera()].contains { $0?.isGeometricDistortionCorrectionSupported == true }
@@ -849,6 +908,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 portrait48 = false
                 photoRes = nil
             }
+            // レンズの汚れの検出（F38）は、フォーマットを決めたのと同じ組み直しの中で（有効にすると組み直しが長くかかるため）
+            applySmudgeDetection(device, want: c.smudgeDetection)
             session.commitConfiguration()
             if photoDims == nil {
                 // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの。
@@ -907,6 +968,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
                 state.videoOptions = options.map { var t = $0; t.kind = .timelapse; return t }
             }
+            applySmudgeDetection(device, want: c.smudgeDetection)
             session.commitConfiguration()
             if let options = normalOptions {
                 // 記録できる形式は、フォーマットを確定したあとで読む
@@ -1011,6 +1073,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 movieOutput.isSpatialVideoCaptureEnabled = wantSpatial
             }
         }
+
+        // レンズの汚れの検出（F38）：プリセットで決まるフォーマットは確定のあとで分かるので、そこで合っていなければもう一度だけ当てる
+        if smudgeNeedsChange(device, want: c.smudgeDetection) {
+            session.beginConfiguration()
+            applySmudgeDetection(device, want: c.smudgeDetection)
+            session.commitConfiguration()
+        }
+        state.smudgeDetectionAvailable = device.activeFormat.isCameraLensSmudgeDetectionSupported
+        observeSmudge(device)
 
         // 音の記録の設定（F35）
         audioRecord = c.mode == .video && c.pro && state.video?.kind == .normal ? c.audio : nil
