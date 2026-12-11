@@ -39,7 +39,7 @@ final class LevelMonitor {
     }
 
     deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         manager.stopDeviceMotionUpdates()
     }
 
