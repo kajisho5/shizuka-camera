@@ -132,29 +132,58 @@ enum ControlAssignment: String, CaseIterable, Identifiable {
     }
 }
 
-/// ピントの縁取りの色（F25。設定で選ぶ）
+/// ピントの縁取りの色（F25。設定で選ぶ。白・黄・赤・青、既定は黄。design-spec §9）
 enum PeakingColor: String, CaseIterable, Identifiable {
-    case white, red, green, yellow
+    case white, yellow, red, blue
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .white: return "白"
-        case .red: return "赤"
-        case .green: return "緑"
         case .yellow: return "黄"
+        case .red: return "赤"
+        case .blue: return "青"
         }
     }
 
-    var rgb: (Float, Float, Float) {
+    /// 見本の黄は #FFD60A
+    var rgb: (Double, Double, Double) {
         switch self {
         case .white: return (1, 1, 1)
-        case .red: return (1, 0.23, 0.19)
-        case .green: return (0.2, 0.9, 0.35)
-        case .yellow: return (1, 0.85, 0.1)
+        case .yellow: return (1, 0xD6 / 255.0, 0x0A / 255.0)
+        case .red: return (1, 0x45 / 255.0, 0x3A / 255.0)
+        case .blue: return (0x0A / 255.0, 0x84 / 255.0, 1)
         }
     }
+}
+
+/// ビデオの明るさの表示（F25。設定で選ぶ。既定は波形）
+enum VideoMeter: String, CaseIterable, Identifiable {
+    case waveform, histogram
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .waveform: return "波形"
+        case .histogram: return "明るさの分布"
+        }
+    }
+}
+
+/// 確認の表示の選び方（F25。CaptureEngine の解析に渡す）
+struct AssistOptions: Equatable, Sendable {
+    var peaking = false
+    var zebra = false
+    /// 明るさの分布か波形（どちらか）
+    var meter = false
+    var waveform = false
+    var color: PeakingColor = .yellow
+    /// 白とびの縞を出す明るさ（0〜1）
+    var zebraLevel: Double = 0.95
+
+    var any: Bool { peaking || zebra || meter }
 }
 
 /// 手動の値の目盛り（1/3 段ずつ。数字は 1 段ごと。design-spec §9）

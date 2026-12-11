@@ -41,6 +41,13 @@ struct CameraScreen: View {
                     ZStack {
                         preview
                             .scaleEffect(magnify ? 3 : 1)
+                        if model.proActive, let img = model.assistFrame?.overlay {
+                            // ピントの縁取りと白とびの縞（F25）。プレビューと同じ切り取り・同じ拡大で重ねる。記録には写らない
+                            AssistOverlay(image: img)
+                                .frame(width: width, height: previewHeight)
+                                .clipped()
+                                .scaleEffect(magnify ? 3 : 1)
+                        }
                         overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
                     }
                     .frame(width: width, height: previewHeight)
@@ -131,6 +138,11 @@ struct CameraScreen: View {
             if let n = model.cam.pro.note { model.show(notice: n) }
         }
         .onChange(of: model.proActive) { _, on in if !on { proPanel = nil; magnify = false } }
+        .onChange(of: settings.peakingColor) { _, _ in model.pushAssist() }
+        .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
+        .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
+        // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
+        .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
         .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             switch result {
             case .success(let url):
@@ -476,7 +488,7 @@ struct CameraScreen: View {
                         // プロ（F21。案 A）：数値の帯を常に出し、左端にプロの切り替え
                         ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
                                    fps: isVideo ? model.cam.video?.fps : nil,
-                                   showsToggle: model.showsProToggle, showsView: false,
+                                   showsToggle: model.showsProToggle, showsView: true,
                                    compact: size.width < 420, open: proPanel,
                                    toggle: { model.setPro(false) },
                                    select: { p in
@@ -485,6 +497,15 @@ struct CameraScreen: View {
                                        magnify = false
                                        proPanel = proPanel == p ? nil : p
                                    })
+                        if settings.brightnessMeter, let f = model.assistFrame,
+                           isVideo && settings.videoMeter == .waveform ? f.waveform != nil : !f.histogram.isEmpty {
+                            // 明るさの分布・波形（F25）：プレビューの左上、数値の帯の下
+                            HStack {
+                                BrightnessMeterView(frame: f, waveform: isVideo && settings.videoMeter == .waveform)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                        }
                     } else {
                         if model.showsProToggle {
                             // おまかせ：プレビューの左上に「プロ」
@@ -527,7 +548,10 @@ struct CameraScreen: View {
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
                     }
-                    if let panel = proPanel, model.proActive, model.cam.running {
+                    if proPanel == .view, model.proActive, model.cam.running {
+                        ProViewStrip(settings: settings, video: isVideo, assistNote: assistNote,
+                                     changed: { model.assistChanged() })
+                    } else if let panel = proPanel, model.proActive, model.cam.running {
                         ProStrip(panel: panel, pro: model.cam.pro, reading: model.exposure,
                                  fps: isVideo ? model.cam.video?.fps : nil,
                                  bias: model.cam.exposureBias, minBias: model.cam.minBias, maxBias: model.cam.maxBias,
@@ -637,6 +661,13 @@ struct CameraScreen: View {
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
     /// プロのあいだは常に出す（設定の「数値を表示」はおまかせのときだけ効く。docs/06 §7.3）
     private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
+
+    /// 確認の表示を出せないときの理由（表示の帯の注意の行）
+    private var assistNote: String? {
+        if model.cam.pro.assistFailed { return "この記録形式では、確認の表示を出せません" }
+        if model.assistOptions.any && !model.cam.pro.assistAttached && model.cam.recording { return "録画を止めると出ます" }
+        return "どれもプレビューに重ねるだけで、写真とビデオには写りません"
+    }
 
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
     private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }

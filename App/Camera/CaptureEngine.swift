@@ -205,6 +205,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var in48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
+    /// 確認の表示（F25）のコマを受け取る出力と解析
+    let assist = AssistAnalyzer()
     /// プロの手動の値（F22〜F24。キューの上で持つ）。アプリを閉じると覚えない
     private var manual = ManualValues()
     /// 手動の値を最後に当てた構成（モードとカメラ）。替わったら §8.2 の決まりで自動に戻す
@@ -672,6 +674,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else {
             detachAudio()
         }
+        // 確認の表示（F25）：プレビュー用のコマを別の出力で受け取る（記録には写さない）。つなげない構成では出さず、画面で理由を出す
+        var assistOn = false
+        if c.assist && c.pro && (c.mode == .photo || c.mode == .video) && !wantCinematic {
+            if !session.outputs.contains(assist.output), session.canAddOutput(assist.output) {
+                session.addOutput(assist.output)
+            }
+            if session.outputs.contains(assist.output), let conn = assist.output.connection(with: .video) {
+                assist.output.automaticallyConfiguresOutputBufferDimensions = false
+                assist.output.deliversPreviewSizedOutputBuffers = true
+                // 縦持ちの向きで受け取る。回せないときは解析のときに回す
+                let upright = conn.isVideoRotationAngleSupported(90)
+                if upright { conn.videoRotationAngle = 90 }
+                // プレビューと同じ左右（前面は鏡のように）
+                if conn.isVideoMirroringSupported {
+                    conn.automaticallyAdjustsVideoMirroring = false
+                    conn.isVideoMirrored = device?.position == .front
+                }
+                assist.setRotate(!upright)
+                assistOn = true
+            }
+        } else if session.outputs.contains(assist.output) {
+            session.removeOutput(assist.output)
+        }
+        assist.setRunning(assistOn)
+        state.pro.assistAttached = assistOn
+        state.pro.assistFailed = c.assist && c.pro && !assistOn
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
         session.automaticallyConfiguresCaptureDeviceForWideColor = c.mode == .photo
         let usesPreset = (c.mode == .photo && photoRes == nil && !portrait48) || c.mode == .document
@@ -1680,11 +1708,12 @@ extension CaptureEngine {
         manualDevice = device.uniqueID
         var dropped: [String] = []
         let r = state.pro.ranges
-        if let d = manual.duration, !(r.exposure && d >= r.minDuration * 0.999 && d <= r.maxDuration * 1.001) {
-            manual.duration = nil; dropped.append("シャッター速度")
+        // 明るさは範囲に収める。手動の明るさを使えない構成なら自動に戻す（docs/06 §8.2）
+        if let d = manual.duration {
+            if r.exposure, r.maxDuration >= r.minDuration { manual.duration = min(max(d, r.minDuration), r.maxDuration) } else { manual.duration = nil; dropped.append("シャッター速度") }
         }
-        if let i = manual.iso, !(r.exposure && i >= r.minISO && i <= r.maxISO) {
-            manual.iso = nil; dropped.append("ISO")
+        if let i = manual.iso {
+            if r.exposure, r.maxISO >= r.minISO { manual.iso = min(max(i, r.minISO), r.maxISO) } else { manual.iso = nil; dropped.append("ISO") }
         }
         if manual.lensPosition != nil, !r.focus { manual.lensPosition = nil; dropped.append("ピント") }
         if manual.kelvin != nil, !(r.whiteBalance && wbGains(device) != nil) {

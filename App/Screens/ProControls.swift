@@ -665,3 +665,178 @@ struct ProStrip: View {
         return (x < 0 ? "−" : "＋") + String(format: "%.1f", abs(x))
     }
 }
+
+// MARK: - 表示の帯（F25 の確認の表示と、F32 の構図の線と枠。見本 iphone-large-S-01-pro-a-view）
+
+struct ProViewStrip: View {
+    @Bindable var settings: AppSettings
+    let video: Bool
+    /// 確認の表示をこの構成でつなげなかったときの理由
+    let assistNote: String?
+    let changed: () -> Void
+
+    var body: some View {
+        ProStripCard(title: "確認の表示", value: nil, note: assistNote) {
+            EmptyView()
+        } content: {
+            HStack(spacing: 8) {
+                toggleChip("ピントの縁取り", on: settings.peaking) { settings.peaking.toggle() }
+                toggleChip("白とびの縞", on: settings.zebra) { settings.zebra.toggle() }
+                toggleChip(video && settings.videoMeter == .waveform ? "波形" : "明るさの分布", on: settings.brightnessMeter) {
+                    settings.brightnessMeter.toggle()
+                }
+            }
+            Text("構図の線")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.dim)
+                .padding(.top, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    iconChip(GuideIcon(kind: .frame(.off)), name: "なし", on: !settings.grid) { settings.grid = false }
+                    ForEach(GuideLine.allCases) { line in
+                        let on = settings.grid && settings.guideLine == line
+                        iconChip(GuideIcon(kind: .line(line, turn: on ? settings.guideTurn : 0)), name: line.name, on: on,
+                                 spoken: line.turnCount > 1 && on ? line.turnName(settings.guideTurn) : nil) {
+                            if on && line.turnCount > 1 {
+                                // 向きのある線は、もう一度押すと向きが替わる
+                                settings.guideTurn = (settings.guideTurn + 1) % line.turnCount
+                            } else {
+                                settings.guideLine = line
+                                settings.grid = true
+                            }
+                        }
+                    }
+                }
+            }
+            Text("枠")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.dim)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(GuideFrame.shapes + GuideFrame.social) { frame in
+                        iconChip(GuideIcon(kind: .frame(frame)), name: frame == .off ? "なし" : frame.name,
+                                 on: settings.guideFrame == frame) { settings.guideFrame = frame }
+                    }
+                }
+            }
+        }
+        .onChange(of: settings.peaking) { _, _ in changed() }
+        .onChange(of: settings.zebra) { _, _ in changed() }
+        .onChange(of: settings.brightnessMeter) { _, _ in changed() }
+    }
+
+    private func toggleChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(on ? Color.black : Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(on ? Theme.ink : Theme.surf))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(on ? "オン" : "オフ")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func iconChip(_ icon: GuideIcon, name: String, on: Bool, spoken: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                icon
+                    .padding(3)
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.ink, lineWidth: on ? 2 : 0))
+                Text(name)
+                    .font(.caption2.weight(on ? .bold : .regular))
+                    .foregroundStyle(on ? Theme.ink : Theme.dim)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(spoken ?? "")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// MARK: - 確認の表示を描く（F25）
+
+/// ピントの縁取りと白とびの縞（解析の画を、プレビューと同じ切り取りで重ねる）
+struct AssistOverlay: View {
+    let image: CGImage
+
+    var body: some View {
+        Image(decorative: image, scale: 1)
+            .resizable()
+            .interpolation(.none)
+            .aspectRatio(contentMode: .fill)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 明るさの分布（96×48）か波形（124×72）。プレビューの左上、数値の帯の下（design-spec §9）
+struct BrightnessMeterView: View {
+    let frame: AssistFrame
+    let waveform: Bool
+
+    var body: some View {
+        Group {
+            if waveform, let w = frame.waveform {
+                ZStack(alignment: .top) {
+                    Image(decorative: w, scale: 1)
+                        .resizable()
+                        .blendMode(.screen)
+                    // いちばん上の点線が白とび
+                    Path { p in
+                        p.move(to: CGPoint(x: 0, y: 0.5))
+                        p.addLine(to: CGPoint(x: 116, y: 0.5))
+                    }
+                    .stroke(Theme.ink.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+                .padding(4)
+                .frame(width: 124, height: 72)
+                .accessibilityLabel("波形")
+            } else {
+                Canvas { ctx, size in
+                    let bins = frame.histogram
+                    guard !bins.isEmpty else { return }
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: size.height))
+                    for (i, v) in bins.enumerated() {
+                        let x = size.width * CGFloat(i) / CGFloat(bins.count - 1)
+                        p.addLine(to: CGPoint(x: x, y: size.height * (1 - CGFloat(v))))
+                    }
+                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    p.closeSubpath()
+                    ctx.fill(p, with: .color(Theme.ink.opacity(0.75)))
+                }
+                .padding(6)
+                .frame(width: 96, height: 48)
+                .accessibilityLabel("明るさの分布")
+                .accessibilityValue(Self.spoken(frame.histogram))
+            }
+        }
+        .camGlass(RoundedRectangle(cornerRadius: 12))
+        .allowsHitTesting(false)
+    }
+
+    /// 読み上げ：暗い側・明るい側の端に寄っているか
+    static func spoken(_ bins: [Float]) -> String {
+        guard bins.count >= 64 else { return "" }
+        let total = bins.reduce(0, +)
+        guard total > 0 else { return "" }
+        let dark = bins.prefix(4).reduce(0, +) / total
+        let bright = bins.suffix(4).reduce(0, +) / total
+        var parts: [String] = []
+        if bright > 0.05 { parts.append("白くとんだ所があります") }
+        if dark > 0.05 { parts.append("黒くつぶれた所があります") }
+        return parts.isEmpty ? "端に寄っていません" : parts.joined(separator: "、")
+    }
+}

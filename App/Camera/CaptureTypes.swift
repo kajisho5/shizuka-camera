@@ -173,6 +173,8 @@ struct CaptureConfig: Equatable {
     var proLens: CameraLens = .wide
     /// プロの写真を、レンズが対応すれば 48MP で撮る（対応しなければ機種の標準の大きさ）
     var pro48 = true
+    /// 確認の表示（F25）のどれかを出す（プレビュー用のコマを受け取る出力をつなぐ）
+    var assist = false
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

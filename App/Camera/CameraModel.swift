@@ -121,7 +121,8 @@ final class CameraModel {
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
                              standardPhoto: lockedStandard || eraSmallPhoto,
-                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48)
+                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
+                             assist: proActive && assistOptions.any)
     }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
@@ -173,6 +174,28 @@ final class CameraModel {
         applyConfig(zoom: stop.zoom)
         // レンズを替えるとピントは自動に戻る（docs/06 §8.2）。2 秒で消える（design-spec §9）
         show(notice: "\(stop.lens.name)（\(stop.zoom.zoomLabel) 倍）に替えました。ピントは自動です", seconds: 2)
+    }
+
+    // MARK: - 確認の表示（F25）。プレビューに重ねるだけで記録には写らない
+
+    /// いま描いている確認の表示（AssistAnalyzer から）
+    private(set) var assistFrame: AssistFrame?
+
+    var assistOptions: AssistOptions {
+        AssistOptions(peaking: settings.peaking, zebra: settings.zebra, meter: settings.brightnessMeter,
+                      waveform: settings.mode == .video && settings.videoMeter == .waveform,
+                      color: settings.peakingColor, zebraLevel: Double(settings.zebraLevel) / 100)
+    }
+
+    /// 選んだ確認の表示を解析に渡す。出力をつなぐか外すかが変わるときは組み直す（録画中は組み直さない）
+    func pushAssist() {
+        engine.assist.set(options: proActive ? assistOptions : AssistOptions())
+    }
+
+    func assistChanged() {
+        pushAssist()
+        let want = proActive && assistOptions.any
+        if want != cam.pro.assistAttached && !cam.recording { applyConfig() }
     }
 
     // MARK: - 手動の値（F22〜F24）。アプリでは覚えない（毎回自動から。docs/06 §8.1）
@@ -560,6 +583,9 @@ final class CameraModel {
             guard let self, !self.dualRunning else { return }
             self.apply(s)
         }
+        engine.assist.onFrame = { [weak self] f in
+            self?.assistFrame = f
+        }
         engine.onCaptureAngle = { [weak self] angle in
             self?.captureAngle = angle
         }
@@ -744,6 +770,7 @@ final class CameraModel {
         guard permission == .allowed, !cam.recording else { return }
         pushLUT()
         pushLook()
+        pushAssist()
         if wantsDual || dualRunning {
             syncBackend()
             if dualRunning { return }

@@ -49,6 +49,12 @@ final class AppSettings {
         static let pro = "camera.pro"
         static let proLens = "camera.proLens"
         static let proPhoto48 = "camera.proPhoto48"
+        static let peaking = "pro.peaking"
+        static let zebra = "pro.zebra"
+        static let brightnessMeter = "pro.meter"
+        static let peakingColor = "pro.peakingColor"
+        static let zebraLevel = "pro.zebraLevel"
+        static let videoMeter = "pro.videoMeter"
     }
 
     private let defaults: UserDefaults
@@ -152,6 +158,15 @@ final class AppSettings {
     var proLens: CameraLens { didSet { defaults.set(proLens.rawValue, forKey: Key.proLens) } }
     /// プロの写真を、レンズが対応すれば 48MP で撮る（オフは機種の標準の大きさ）。既定はオン
     var proPhoto48: Bool { didSet { defaults.set(proPhoto48, forKey: Key.proPhoto48) } }
+    /// 確認の表示（F25）のオン・オフ。覚える（docs/06 §8.1）。既定は全部オフ
+    var peaking: Bool { didSet { defaults.set(peaking, forKey: Key.peaking) } }
+    var zebra: Bool { didSet { defaults.set(zebra, forKey: Key.zebra) } }
+    /// 明るさの分布（ビデオでは「ビデオの明るさの表示」で選んだもの）
+    var brightnessMeter: Bool { didSet { defaults.set(brightnessMeter, forKey: Key.brightnessMeter) } }
+    /// プロの表示（S-07）：ピントの縁取りの色・白とびの縞を出す明るさ（%）・ビデオの明るさの表示
+    var peakingColor: PeakingColor { didSet { defaults.set(peakingColor.rawValue, forKey: Key.peakingColor) } }
+    var zebraLevel: Int { didSet { defaults.set(zebraLevel, forKey: Key.zebraLevel) } }
+    var videoMeter: VideoMeter { didSet { defaults.set(videoMeter.rawValue, forKey: Key.videoMeter) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -171,6 +186,8 @@ final class AppSettings {
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
+            Key.peaking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
+            Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -213,6 +230,13 @@ final class AppSettings {
         pro = defaults.bool(forKey: Key.pro)
         proLens = CameraLens(rawValue: defaults.string(forKey: Key.proLens) ?? "") ?? .wide
         proPhoto48 = defaults.bool(forKey: Key.proPhoto48)
+        peaking = defaults.bool(forKey: Key.peaking)
+        zebra = defaults.bool(forKey: Key.zebra)
+        brightnessMeter = defaults.bool(forKey: Key.brightnessMeter)
+        peakingColor = PeakingColor(rawValue: defaults.string(forKey: Key.peakingColor) ?? "") ?? .yellow
+        let z = defaults.integer(forKey: Key.zebraLevel)
+        zebraLevel = ProStops.zebraLevels.contains(z) ? z : 95
+        videoMeter = VideoMeter(rawValue: defaults.string(forKey: Key.videoMeter) ?? "") ?? .waveform
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
