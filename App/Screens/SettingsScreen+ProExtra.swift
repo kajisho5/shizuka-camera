@@ -9,6 +9,28 @@ struct ProExtraSettingsSections: View {
         VideoRecordSection(settings: settings)
         GuideLookSection(settings: settings)
         AssistSettingsSection(settings: settings)
+        AssignSection(settings: settings)
+    }
+}
+
+/// 割り当てるボタン（F36。プロのとき、プレビューの右端）
+private struct AssignSection: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Section {
+            ForEach(0..<3, id: \.self) { i in
+                Picker("ボタン \(i + 1)", selection: Binding(get: { settings.assignButtons[i] }, set: { settings.assignButtons[i] = $0 })) {
+                    ForEach(AssignAction.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+        } header: {
+            Text("割り当てるボタン（プロ）")
+        } footer: {
+            Text("プロのとき、プレビューの右端に出す近道です。「なし」にしたボタンは出しません。")
+                .foregroundStyle(Theme.secondaryText)
+        }
     }
 }
 

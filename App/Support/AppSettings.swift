@@ -90,6 +90,10 @@ final class AppSettings {
         static let proxy = "pro.proxy"
         static let slateInFile = "pro.slateInFile"
         static let slate = "pro.slate"
+        static let desqueeze = "pro.desqueeze"
+        static let assignButtons = "pro.assignButtons"
+        static let presets = "pro.presets"
+        static let presetSelected = "pro.presetSelected"
     }
 
     private let defaults: UserDefaults
@@ -208,6 +212,24 @@ final class AppSettings {
     var slateInFile: Bool { didSet { defaults.set(slateInFile, forKey: Key.slateInFile) } }
     /// 次に録るテイクのスレート
     var slate: Slate { didSet { defaults.set(try? JSONEncoder().encode(slate), forKey: Key.slate) } }
+    // F36（特殊なもの）
+    /// レンズの伸ばし（0 はなし）
+    var desqueeze: Double { didSet { defaults.set(desqueeze, forKey: Key.desqueeze) } }
+    /// 割り当てるボタン 1〜3
+    var assignButtons: [AssignAction] { didSet { defaults.set(assignButtons.map(\.rawValue), forKey: Key.assignButtons) } }
+    /// プリセットの一覧と、最後に選んだもの
+    var presets: [ProPreset] { didSet { savePresets() } }
+    var presetSelected: UUID? { didSet { defaults.set(presetSelected?.uuidString, forKey: Key.presetSelected) } }
+
+    private func savePresets() {
+        do {
+            defaults.set(try JSONEncoder().encode(presets), forKey: Key.presets)
+        } catch {
+            // 書けなかったときは前の一覧が残る（ここで落とさない）。理由は端末のログにだけ出す
+            print("プリセットを保存できませんでした: \(error)")
+        }
+    }
+
     /// 音の記録の設定（CaptureConfig に渡す）
     var audioRecord: AudioRecordSettings {
         AudioRecordSettings(format: audioFormat, channels: audioChannels.rawValue, sampleRate: audioRate)
@@ -310,6 +332,8 @@ final class AppSettings {
             Key.audioRate: 48000.0, Key.audioMeter: AudioMeterKind.vu.rawValue, Key.audioReference: -18,
             Key.timecode: TimecodeMode.run.rawValue, Key.timecodeRun: 0.0, Key.fileNaming: FileNaming.date.rawValue,
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
+            Key.desqueeze: 0.0,
+            Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -371,6 +395,12 @@ final class AppSettings {
         proxy = defaults.bool(forKey: Key.proxy)
         slateInFile = defaults.bool(forKey: Key.slateInFile)
         slate = defaults.data(forKey: Key.slate).flatMap { try? JSONDecoder().decode(Slate.self, from: $0) } ?? Slate()
+        let dq = defaults.double(forKey: Key.desqueeze)
+        desqueeze = Desqueeze.factors.contains(dq) ? dq : 0
+        let ab = (defaults.stringArray(forKey: Key.assignButtons) ?? []).compactMap(AssignAction.init(rawValue:))
+        assignButtons = ab.count == 3 ? ab : [.falseColor, .zebra, .orientationLock]
+        presets = defaults.data(forKey: Key.presets).flatMap { try? JSONDecoder().decode([ProPreset].self, from: $0) } ?? []
+        presetSelected = defaults.string(forKey: Key.presetSelected).flatMap(UUID.init(uuidString:))
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         lut = defaults.string(forKey: Key.lut)

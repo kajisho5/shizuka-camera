@@ -11,6 +11,7 @@ extension FormatSheet {
             ProFrameRateSection(sheet: self)
             ProCodecSection(model: model, settings: settings, current: current)
             ProColorSection(sheet: self)
+            DesqueezeSection(settings: settings)
             ProBitrateSection(model: model, settings: settings)
             ProStabilizationSection(model: model, settings: settings)
             ProFlickerSection(model: model, settings: settings)
@@ -24,6 +25,14 @@ extension FormatSheet {
                 }
             }
             destinationSection
+        }
+        .toolbar {
+            // プリセット（F36。S-03-preset）
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink("プリセット") {
+                    PresetListScreen(model: model, settings: settings)
+                }
+            }
         }
     }
 
@@ -340,6 +349,26 @@ private struct TimelapseIntervalSection: View {
             Text("1 コマを撮る間隔")
         } footer: {
             Text(note)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+}
+
+/// レンズの伸ばし（F36。アナモルフィック）。プレビューだけを伸ばす
+private struct DesqueezeSection: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Section {
+            Picker("レンズの伸ばし", selection: $settings.desqueeze) {
+                ForEach(Desqueeze.factors, id: \.self) { Text(Desqueeze.name($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        } header: {
+            Text("レンズの伸ばし")
+        } footer: {
+            Text("横に縮めて写すレンズ（アナモルフィック）を付けたとき、プレビューだけを横に伸ばして見せます。記録は伸ばしません（編集アプリで伸ばします）。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }

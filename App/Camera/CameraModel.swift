@@ -227,6 +227,8 @@ final class CameraModel {
     /// シャッター速度と ISO を両方自動に戻す（露出計の「自動に戻す」）
     func autoExposure() { engine.setManual { $0.duration = nil; $0.iso = nil } }
     func setLensPosition(_ p: Float?) { engine.setManual { $0.lensPosition = p } }
+    /// 絞り（F36。絞りを変えられる機種だけ）
+    func setAperture(_ a: Float?) { engine.setManual { $0.aperture = a } }
     func setWhiteBalance(kelvin: Float?, tint: Float) { engine.setManual { $0.kelvin = kelvin; $0.tint = kelvin == nil ? 0 : tint } }
     func lockWhiteBalanceToCurrent() { engine.lockWhiteBalanceToCurrent() }
     /// 明るさの補正（EV の帯。F22）

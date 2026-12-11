@@ -150,4 +150,81 @@ extension CameraModel {
             show(notice: error.localizedDescription)
         }
     }
+
+    // MARK: - F36 特殊なもの
+
+    /// 割り当てたボタンの状態（オンか）
+    func assignOn(_ a: AssignAction) -> Bool {
+        switch a {
+        case .none: return false
+        case .falseColor: return settings.falseColor
+        case .zebra: return settings.zebra
+        case .peaking: return settings.peaking
+        case .meter: return settings.brightnessMeter
+        case .orientationLock: return cam.pro.orientationLocked
+        case .grid: return settings.grid
+        }
+    }
+
+    /// 割り当てたボタンを押したとき
+    func runAssign(_ a: AssignAction) {
+        switch a {
+        case .none: return
+        case .falseColor: settings.falseColor.toggle()
+        case .zebra: settings.zebra.toggle()
+        case .peaking: settings.peaking.toggle()
+        case .meter: settings.brightnessMeter.toggle()
+        case .orientationLock:
+            setOrientationLock(!cam.pro.orientationLocked)
+            return
+        case .grid:
+            settings.grid.toggle()
+            return
+        }
+        // 確認の表示を変えたときは、解析の出力のつなぎ方を合わせる
+        assistChanged()
+    }
+
+    /// いまの設定をプリセットにする
+    func makePreset(name: String) -> ProPreset {
+        let v = settings.video
+        let m = cam.pro.manual
+        return ProPreset(name: name, resolution: v.resolution.rawValue, fps: v.fps, ntsc: v.ntsc, hdr: v.hdr, log: v.log,
+                         codec: settings.videoCodec.rawValue, proRes: settings.proResKind.rawValue,
+                         bitrate: settings.bitrate.rawValue, stabilization: settings.stabilization.rawValue,
+                         flicker: settings.flicker.rawValue, audioFormat: settings.audioFormat.rawValue,
+                         audioChannels: settings.audioChannels.rawValue, audioRate: settings.audioRate,
+                         desqueeze: settings.desqueeze, duration: m.duration, iso: m.iso, kelvin: m.kelvin, tint: m.tint,
+                         aperture: m.aperture)
+    }
+
+    /// プリセットを当てる。記録形式と音を変え、手動の値も戻す（プリセットから選んだときだけ）
+    func applyPreset(_ p: ProPreset) {
+        guard !cam.recording else { return }
+        if let r = VideoResolution(rawValue: p.resolution) {
+            var v = VideoSpec(resolution: r, fps: p.fps, hdr: p.hdr, log: p.log)
+            v.ntsc = p.ntsc
+            settings.video = v
+        }
+        if let c = VideoCodecChoice(rawValue: p.codec) { settings.videoCodec = c }
+        if let k = ProResKind(rawValue: p.proRes) { settings.proResKind = k }
+        if let b = BitrateLevel(rawValue: p.bitrate) { settings.bitrate = b }
+        if let s = StabilizationChoice(rawValue: p.stabilization) { settings.stabilization = s }
+        if let f = FlickerChoice(rawValue: p.flicker) { settings.flicker = f }
+        if let a = AudioFormatChoice(rawValue: p.audioFormat) { settings.audioFormat = a }
+        if let ch = AudioChannelsChoice(rawValue: p.audioChannels) { settings.audioChannels = ch }
+        if AudioRecordSettings.sampleRates.contains(p.audioRate) { settings.audioRate = p.audioRate }
+        if Desqueeze.factors.contains(p.desqueeze) { settings.desqueeze = p.desqueeze }
+        settings.presetSelected = p.id
+        let duration = p.duration, iso = p.iso, kelvin = p.kelvin, tint = p.tint, aperture = p.aperture
+        // 範囲の外の値は、カメラの側で範囲に収めるか自動に戻して知らせる
+        engine.setManual { m in
+            m.duration = duration
+            m.iso = iso
+            m.kelvin = kelvin
+            m.tint = kelvin == nil ? 0 : tint
+            m.aperture = aperture
+        }
+        show(notice: "プリセット「\(p.name)」にしました", seconds: 2)
+    }
 }

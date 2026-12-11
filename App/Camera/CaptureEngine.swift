@@ -19,6 +19,8 @@ struct ExposureReading: Equatable {
     var lensPosition: Float = 1
     /// 色かぶり（求められないときは nil）
     var tint: Float?
+    /// いまの絞り（F 値。F36）
+    var aperture: Float = 0
 
     /// 「1/60」「1/4000」「0.5"」の形
     var shutterText: String {
@@ -1946,7 +1948,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let r = ExposureReading(iso: d.iso, duration: d.exposureDuration.seconds,
                                     kelvin: tt.temperature.isFinite ? tt.temperature : nil,
                                     bias: d.exposureTargetBias, offset: d.exposureTargetOffset,
-                                    lensPosition: d.lensPosition, tint: tt.tint.isFinite ? tt.tint : nil)
+                                    lensPosition: d.lensPosition, tint: tt.tint.isFinite ? tt.tint : nil,
+                                    aperture: d.lensAperture)
             Task { @MainActor in done(r) }
         }
     }
@@ -2107,6 +2110,9 @@ extension CaptureEngine {
             if r.exposure, r.maxISO >= r.minISO { manual.iso = min(max(i, r.minISO), r.maxISO) } else { manual.iso = nil; dropped.append("ISO") }
         }
         if manual.lensPosition != nil, !r.focus { manual.lensPosition = nil; dropped.append("ピント") }
+        if let a = manual.aperture {
+            if r.apertureStops.isEmpty { manual.aperture = nil; dropped.append("絞り") } else { manual.aperture = min(max(a, r.minAperture), r.maxAperture) }
+        }
         if manual.kelvin != nil, !(r.whiteBalance && wbGains(device) != nil) {
             manual.kelvin = nil; manual.tint = 0; dropped.append("ホワイトバランス")
         }
@@ -2130,6 +2136,21 @@ extension CaptureEngine {
         if video, frame.isFinite, frame > 0 { maxD = min(maxD, frame) }
         r.maxDuration = maxD
         r.focus = d.isLockingFocusWithCustomLensPositionSupported
+        // 絞り（F36。iOS 27）：フォーマットの範囲に幅があるときだけ。目盛りはおすすめの段（無ければ 1/3 段ずつ）
+        if r.exposure, f.maxLensAperture > f.minLensAperture + 0.01 {
+            r.minAperture = f.minLensAperture
+            r.maxAperture = f.maxLensAperture
+            var stops = f.recommendedLensApertureStops.filter { $0 >= f.minLensAperture - 0.001 && $0 <= f.maxLensAperture + 0.001 }
+            if stops.isEmpty {
+                var a = f.minLensAperture
+                while a < f.maxLensAperture - 0.01 {
+                    stops.append(a)
+                    a *= powf(2, 1.0 / 6)
+                }
+                stops.append(f.maxLensAperture)
+            }
+            r.apertureStops = stops
+        }
         // WB：各色の倍率が 1.0〜maxWhiteBalanceGain に入る色温度（色かぶり 0）だけを目盛りに出す（Apple の説明）
         if d.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
             let ok = stride(from: Float(2600), through: 8000, by: 200).filter { k in
@@ -2175,7 +2196,10 @@ extension CaptureEngine {
         // 対応しない組み合わせを渡すと例外で落ちる（Apple の説明）ので、先に supportsExposureModeCustom で確かめる
         if (manual.exposureManual || flickerD != nil) && r.exposure {
             let f = d.activeFormat
-            let aperture = AVCaptureDevice.currentLensAperture
+            // 絞りを変えられるとき（F36）は、手動でなければ自動に任せる
+            let variable = !r.apertureStops.isEmpty
+            let aperture = manual.aperture.map { min(max($0, r.minAperture), r.maxAperture) }
+                ?? (variable ? AVCaptureDevice.autoLensAperture : AVCaptureDevice.currentLensAperture)
             func clampTime(_ t: CMTime) -> CMTime {
                 // 端はフォーマットの値そのもの（範囲の外を渡すと例外）
                 if CMTimeCompare(t, f.minExposureDuration) < 0 { return f.minExposureDuration }
@@ -2203,6 +2227,7 @@ extension CaptureEngine {
                     // 両方の数値でも対応しない：呼ばずに自動に戻す
                     manual.duration = nil
                     manual.iso = nil
+                    manual.aperture = nil
                     announce("このカメラでは、この明るさの組み合わせを使えないので、自動に戻しました")
                     time = AVCaptureDevice.autoExposureDuration
                     iso = AVCaptureDevice.autoISO
@@ -2219,7 +2244,9 @@ extension CaptureEngine {
                     flickerNoteKey = key
                 }
             }
-            if manual.exposureManual || flickerD != nil {
+            if (manual.exposureManual || flickerD != nil), variable {
+                d.setExposureModeCustom(lensAperture: aperture, duration: time, iso: iso, completionHandler: nil)
+            } else if manual.exposureManual || flickerD != nil {
                 d.setExposureModeCustom(duration: time, iso: iso, completionHandler: nil)
             } else if d.isExposureModeSupported(.continuousAutoExposure) {
                 d.exposureMode = .continuousAutoExposure

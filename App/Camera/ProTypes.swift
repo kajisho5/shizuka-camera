@@ -57,9 +57,11 @@ struct ManualValues: Equatable {
     /// 色温度（K）と色かぶり
     var kelvin: Float?
     var tint: Float = 0
+    /// 絞り（F 値。F36。絞りを変えられる機種だけ）
+    var aperture: Float?
 
-    /// 明るさのどちらかを手動にしている（写真の優先度を「速度」にする。docs/06 §4.2）
-    var exposureManual: Bool { duration != nil || iso != nil }
+    /// 明るさのどれかを手動にしている（写真の優先度を「速度」にする。docs/06 §4.2）
+    var exposureManual: Bool { duration != nil || iso != nil || aperture != nil }
 }
 
 /// 手動のときに選べる範囲（いまのレンズとフォーマットの値）
@@ -77,6 +79,10 @@ struct ManualRanges: Equatable {
     var focus = false
     /// 値を決めた WB の固定に対応する（色温度の範囲を求められたときだけ true）
     var whiteBalance = false
+    /// 選べる絞り（F 値。F36）。絞りを変えられないレンズ・フォーマットでは空
+    var apertureStops: [Float] = []
+    var minAperture: Float = 0
+    var maxAperture: Float = 0
 }
 
 /// プロの状態（CaptureEngine から画面へ）

@@ -43,12 +43,14 @@ struct CameraScreen: View {
                     Color.clear.frame(height: Self.topBarHeight)
                     ZStack {
                         preview
+                            .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                             .scaleEffect(magnify ? 3 : 1)
                         if model.proActive, let img = model.assistFrame?.falseColor {
                             // 偽色（F34）。プレビューを覆う（記録には写らない）
                             AssistOverlay(image: img)
                                 .frame(width: width, height: previewHeight)
                                 .clipped()
+                                .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                                 .scaleEffect(magnify ? 3 : 1)
                         }
                         if model.proActive, let img = model.assistFrame?.overlay {
@@ -56,6 +58,7 @@ struct CameraScreen: View {
                             AssistOverlay(image: img)
                                 .frame(width: width, height: previewHeight)
                                 .clipped()
+                                .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                                 .scaleEffect(magnify ? 3 : 1)
                         }
                         overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
@@ -266,6 +269,15 @@ struct CameraScreen: View {
     private var openGate: Bool { isVideo && model.cam.video?.resolution == .openGate }
     /// タイムラプス（F33）
     private var isTimelapse: Bool { isVideo && settings.videoKind == .timelapse }
+    /// レンズの伸ばし（F36）を当てているときの倍率
+    private var desqueezeFactor: Double? {
+        model.proVideo && !model.dualRunning && settings.desqueeze > 0 ? settings.desqueeze : nil
+    }
+    /// 伸ばして見せる：記録の横（景色の横）を f 倍にする代わりに、景色の縦を 1/f にして全体を収める（余りは黒）
+    private var desqueezeScale: CGSize {
+        guard let f = desqueezeFactor else { return CGSize(width: 1, height: 1) }
+        return model.capturesLandscape ? CGSize(width: 1 / f, height: 1) : CGSize(width: 1, height: 1 / f)
+    }
 
     // MARK: - 上の行
 
@@ -530,6 +542,19 @@ struct CameraScreen: View {
                                  color: settings.guideColor.color, opacity: Double(settings.guideOpacity) / 100,
                                  safe: CGFloat(settings.safeArea) / 100)
                 }
+                if openGate && !magnify {
+                    // 全面 4:3（F36）：9:16 と 16:9 の切り出しの目安
+                    OpenGateGuides(landscape: model.capturesLandscape)
+                }
+                if model.proActive && model.cam.running && proPanel == nil && !isDocument && !magnify && !model.dualRunning {
+                    // 割り当てたボタン（F36）：プレビューの右端に縦に 3 つ
+                    HStack {
+                        Spacer()
+                        AssignButtonsColumn(actions: settings.assignButtons, isOn: { model.assignOn($0) },
+                                            run: { model.runAssign($0) })
+                            .padding(.trailing, 12)
+                    }
+                }
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
                 }
@@ -553,7 +578,8 @@ struct CameraScreen: View {
                         ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
                                    fps: isVideo ? model.cam.video?.fps : nil,
                                    showsToggle: model.showsProToggle, showsView: true,
-                                   compact: size.width < 420, open: proPanel,
+                                   compact: size.width < 420,
+                                   apertureAvailable: !model.cam.pro.ranges.apertureStops.isEmpty, open: proPanel,
                                    toggle: { model.setPro(false) },
                                    select: { p in
                                        lutOpen = false
@@ -596,6 +622,13 @@ struct CameraScreen: View {
                     }
                     if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil {
                         FalseColorLegend()
+                    }
+                    if let f = desqueezeFactor {
+                        HStack {
+                            DesqueezeChip(factor: f)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
                     }
                     if model.proActive && model.cam.pro.orientationLocked {
                         HStack {
@@ -659,6 +692,7 @@ struct CameraScreen: View {
                                  setShutter: { model.setShutter($0) }, setISO: { model.setISO($0) },
                                  autoExposure: { model.autoExposure() }, setBias: { model.setBias($0) },
                                  setFocus: { model.setLensPosition($0) },
+                                 setAperture: { model.setAperture($0) },
                                  setWB: { model.setWhiteBalance(kelvin: $0, tint: $1) },
                                  lockWB: { model.lockWhiteBalanceToCurrent() },
                                  focusEditing: { magnify = $0 },

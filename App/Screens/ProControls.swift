@@ -70,7 +70,7 @@ struct ProValueCell: View {
 
 /// プロの操作の帯・表示の帯（同時に 1 つ。LUT・写りの帯とも同時に開かない。design-spec §9）
 enum ProPanel: String, Identifiable {
-    case iso, shutter, wb, ev, focus, view
+    case iso, shutter, aperture, wb, ev, focus, view
     var id: String { rawValue }
 }
 
@@ -85,6 +85,8 @@ struct ProTopBand: View {
     var showsView = true
     /// 幅 420pt 未満：「表示」を記号だけにする（design-spec §9）
     var compact = false
+    /// 絞りを変えられる（F36。数値の帯の SS と WB のあいだに「絞り」）
+    var apertureAvailable = false
     let open: ProPanel?
     let toggle: () -> Void
     /// 値を押したとき。nil なら押せない
@@ -101,6 +103,10 @@ struct ProTopBand: View {
             // ビデオでは SS を角度で出す（F28）
             ProValueCell(title: fps == nil ? "SS" : "角度", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
                          spoken: shutterSpoken, action: select.map { s in { s(.shutter) } })
+            if apertureAvailable {
+                ProValueCell(title: "絞り", value: apertureText, manual: manual.aperture != nil, open: open == .aperture,
+                             spoken: apertureText, action: select.map { s in { s(.aperture) } })
+            }
             ProValueCell(title: "WB", value: kelvinText, manual: manual.kelvin != nil, open: open == .wb,
                          spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } })
             // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
@@ -163,6 +169,12 @@ struct ProTopBand: View {
     static func shutterAngle(duration: Double, fps: Int?) -> Int? {
         guard let fps, duration.isFinite, duration > 0 else { return nil }
         return Int((360 * Double(fps) * duration).rounded())
+    }
+
+    /// 「F1.8」
+    private var apertureText: String {
+        guard let a = manual.aperture ?? reading?.aperture, a.isFinite, a > 0 else { return "—" }
+        return String(format: "F%.1f", a)
     }
 
     private var kelvinText: String {
@@ -428,6 +440,8 @@ struct ProStrip: View {
     let autoExposure: () -> Void
     let setBias: (Float) -> Void
     let setFocus: (Float?) -> Void
+    /// 絞り（F36）
+    var setAperture: (Float?) -> Void = { _ in }
     let setWB: (Float?, Float) -> Void
     let lockWB: () -> Void
     /// ピントの目盛りに触れているあいだ（プレビューを拡大する）
@@ -445,6 +459,7 @@ struct ProStrip: View {
         case .wb: wbStrip
         case .ev: evStrip
         case .focus: focusStrip
+        case .aperture: apertureStrip
         case .view: EmptyView()
         }
     }
@@ -604,6 +619,26 @@ struct ProStrip: View {
             }
             .accessibilityHidden(true)
             ruler()
+        }
+    }
+
+    // 絞り（F36）
+    private var apertureStrip: some View {
+        let stops = ranges.apertureStops
+        let current = manual.aperture ?? reading?.aperture ?? stops.first ?? 0
+        let i = ProRuler.nearest(current, in: stops)
+        return ProStripCard(title: "絞り", value: current > 0 && current.isFinite ? String(format: "F%.1f", current) : "—",
+                            note: "絞ると背景のぼけが減り、暗くなります") {
+            ProStripButton(title: "自動", on: manual.aperture == nil) { setAperture(nil) }
+                .accessibilityLabel("絞りを自動にする")
+        } content: {
+            if !stops.isEmpty {
+                ProRuler(name: "絞り", count: stops.count, index: i,
+                         label: { abs(stops[$0] - stops[$0].rounded()) < 0.05 || $0 == 0 ? String(format: "%.1f", stops[$0]) : nil },
+                         major: { abs(stops[$0] - stops[$0].rounded()) < 0.05 || $0 == 0 },
+                         spoken: String(format: "F %.1f", stops[i]),
+                         change: { setAperture(stops[$0]) })
+            }
         }
     }
 

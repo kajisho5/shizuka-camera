@@ -324,3 +324,76 @@ struct RackFocusRow: View {
         .accessibilityAction(named: "今のピントを覚える") { store(i) }
     }
 }
+
+// MARK: - F36 特殊なもの
+
+/// 割り当てたボタン（プレビューの右端に縦に 3 つの文字のカプセル。オンは白地に黒）
+struct AssignButtonsColumn: View {
+    let actions: [AssignAction]
+    let isOn: (AssignAction) -> Bool
+    let run: (AssignAction) -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ForEach(Array(actions.enumerated()), id: \.offset) { i, a in
+                if a != .none {
+                    let on = isOn(a)
+                    Button {
+                        run(a)
+                    } label: {
+                        Text(a.name)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(on ? Color.black : Theme.ink)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 30)
+                            .camGlass(Capsule(), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("ボタン \(i + 1)、\(a.name)")
+                    .accessibilityValue(on ? "オン" : "オフ")
+                }
+            }
+        }
+    }
+}
+
+/// 伸ばして表示の印（プレビューの左上）
+struct DesqueezeChip: View {
+    let factor: Double
+
+    var body: some View {
+        Text("伸ばして表示 \(Desqueeze.name(factor))（記録は伸ばしません）")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 30)
+            .camGlass(Capsule())
+    }
+}
+
+/// 全面 4:3（F36）：9:16 と 16:9 の切り出しの目安を点線で
+struct OpenGateGuides: View {
+    let landscape: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let r = CGRect(origin: .zero, size: size)
+            let scene = landscape ? CGRect(x: r.midX - r.height / 2, y: r.midY - r.width / 2, width: r.height, height: r.width) : r
+            let turn = landscape
+                ? CGAffineTransform(translationX: r.midX, y: r.midY).rotated(by: .pi / 2).translatedBy(x: -r.midX, y: -r.midY)
+                : .identity
+            for frame in [GuideFrame.landscape16x9, .portrait9x16] {
+                for f in frame.rects(in: scene) {
+                    ctx.stroke(Path(f).applying(turn), with: .color(.white.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
