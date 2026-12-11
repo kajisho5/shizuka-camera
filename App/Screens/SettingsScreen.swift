@@ -14,6 +14,10 @@ struct SettingsScreen: View {
     let deleteLUT: @MainActor (String) throws -> Void
     /// プロの試験（docs/06 §13 の 1。確認用ビルドだけ。提出の前に消す）。ロック中の拡張では nil（行を出さない）
     var proTest: ProTestHooks?
+    /// 撮り方（おまかせ／プロ。F21）を変える（CameraModel.setPro）。ロック中の拡張では nil（行を出さない）
+    var setPro: (@MainActor (Bool) -> Void)?
+    /// カメラコントロールに値を割り当てられる機種か（F30）
+    var controlsSupported = false
     @Environment(\.dismiss) private var dismiss
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
     @State private var locationRefused = false
@@ -36,7 +40,15 @@ struct SettingsScreen: View {
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
-                Section("撮影") {
+                Section {
+                    if let setPro {
+                        // 撮り方（F21）。カメラ画面の左上の「プロ」と同じ
+                        Picker("撮り方", selection: Binding(get: { settings.pro }, set: { setPro($0) })) {
+                            Text("おまかせ").tag(false)
+                            Text("プロ").tag(true)
+                        }
+                        .pickerStyle(.menu)
+                    }
                     Toggle("数値を表示", isOn: $settings.numbers)
                     // LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
                     NavigationLink {
@@ -57,6 +69,38 @@ struct SettingsScreen: View {
                         LabeledContent("構図の線", value: settings.grid ? settings.guideLine.name : "オフ")
                     }
                     Toggle("水準器", isOn: $settings.level)
+                } header: {
+                    Text("撮影")
+                } footer: {
+                    Text("LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Section {
+                    Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
+                        ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("白とびの縞を出す明るさ", selection: $settings.zebraLevel) {
+                        ForEach(ProStops.zebraLevels, id: \.self) { Text("\($0)%").tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("ビデオの明るさの表示", selection: $settings.videoMeter) {
+                        ForEach(VideoMeter.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    if controlsSupported {
+                        Picker("カメラコントロール", selection: $settings.controlAssignment) {
+                            ForEach(ControlAssignment.allCases) { Text($0.name).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                } header: {
+                    Text("プロの表示")
+                } footer: {
+                    Text(controlsSupported
+                         ? "どれもプレビューに重ねるだけで、写真とビデオには写りません。カメラコントロールは、なぞって値を変えます（プロのとき）。"
+                         : "どれもプレビューに重ねるだけで、写真とビデオには写りません。")
+                        .foregroundStyle(Theme.secondaryText)
                 }
                 Section {
                     Toggle("振動", isOn: $settings.haptic)

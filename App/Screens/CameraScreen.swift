@@ -89,7 +89,9 @@ struct CameraScreen: View {
         .sheet(isPresented: $showSettings) {
             SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
                            openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
-                           proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest))
+                           proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
+                           setPro: model.host.locked ? nil : { model.setPro($0, fromSettings: true) },
+                           controlsSupported: model.cam.pro.controlsSupported)
         }
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)

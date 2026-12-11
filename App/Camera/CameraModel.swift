@@ -146,13 +146,14 @@ final class CameraModel {
     var showsProToggle: Bool { proAllowedMode && !cam.recording && permission == .allowed && cam.running }
 
     /// おまかせ ↔ プロ。プロに入るときは、いまの倍率に近いレンズにする。値は自動から（手動の値は持ち越さない）
-    func setPro(_ on: Bool) {
-        guard showsProToggle, settings.pro != on else { return }
+    /// fromSettings：設定（S-07）の「撮り方」から。録画中でなければ、切り替えを出していないモードでも選んだことを覚える
+    func setPro(_ on: Bool, fromSettings: Bool = false) {
+        guard fromSettings ? !cam.recording : showsProToggle, settings.pro != on else { return }
         cancelCountdown()
         if burstTask != nil { burstEnd() }
         focusPoint = nil
         settings.pro = on
-        if on, !cam.front, let near = Self.nearestLens(to: cam.displayZoom, in: cam.lensStops) {
+        if on, proAllowedMode, !cam.front, let near = Self.nearestLens(to: cam.displayZoom, in: cam.lensStops) {
             settings.proLens = near.lens
             applyConfig(zoom: near.zoom)
         } else {
