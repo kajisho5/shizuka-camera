@@ -158,6 +158,29 @@ enum PeakingColor: String, CaseIterable, Identifiable {
     }
 }
 
+/// 音声のレベル（F28。1 チャンネル分、dB）
+struct AudioLevel: Equatable {
+    var average: Float
+    var peak: Float
+}
+
+/// Log で録るときの LUT の当て方（F28。design-spec §9。既定は表示だけ）
+enum LUTLogMode: String, CaseIterable, Identifiable {
+    /// 表示だけ：記録は Log のまま、プレビューだけ LUT の色
+    case monitor
+    /// 記録にも当てる：SDR（HEVC）で録る（いままでの決まり）
+    case record
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .monitor: return "表示だけ"
+        case .record: return "記録にも当てる"
+        }
+    }
+}
+
 /// ビデオの明るさの表示（F25。設定で選ぶ。既定は波形）
 enum VideoMeter: String, CaseIterable, Identifiable {
     case waveform, histogram

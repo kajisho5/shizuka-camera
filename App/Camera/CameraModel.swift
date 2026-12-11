@@ -122,7 +122,7 @@ final class CameraModel {
                              portrait48: portraitOn && settings.portrait48,
                              standardPhoto: lockedStandard || eraSmallPhoto,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
-                             assist: proActive && assistOptions.any)
+                             assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly)
     }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
@@ -177,6 +177,9 @@ final class CameraModel {
     }
 
     // MARK: - 確認の表示（F25）。プレビューに重ねるだけで記録には写らない
+
+    /// 音声のレベル（F28。プロのビデオで、音を入れるときだけ）
+    private(set) var audioLevels: [AudioLevel]?
 
     /// いま描いている確認の表示（AssistAnalyzer から）
     private(set) var assistFrame: AssistFrame?
@@ -406,6 +409,15 @@ final class CameraModel {
     /// いま LUT を当てているか
     var lutActive: Bool { lutAllowed && lutInfo != nil }
 
+    /// Log で録りながら、プレビューだけ LUT の色で見る（F28。プロのふつうのビデオで、記録形式が Log のとき）
+    var lutMonitorOnly: Bool {
+        lutActive && settings.mode == .video && settings.videoKind == .normal && settings.video.log
+            && settings.lutLogMode == .monitor && !wantsDual
+    }
+
+    /// 記録形式が Log で、LUT の当て方を選べるか（LUT の帯に「LUT の当て方」を出す）
+    var lutLogChoice: Bool { lutAllowed && settings.mode == .video && settings.videoKind == .normal && settings.video.log && !wantsDual }
+
     var lutStrength: Double { settings.lut.map(settings.lutStrength) ?? 1 }
 
     /// カメラに LUT の中身と強さを渡す（当てないときは nil）
@@ -519,7 +531,8 @@ final class CameraModel {
             v.kind = .normal
             // LUT を当てる記録は SDR の HEVC だけ（F15）。設定の形式は変えずに覚えておき、LUT をやめたら戻る
             // 写り（F19）も同じ（HDR を選んでいても SDR で録る）
-            if lutActive || lookActive {
+            // Log で LUT を「表示だけ」に当てるときは、記録は Log のまま（F28）
+            if (lutActive && !lutMonitorOnly) || lookActive {
                 v.hdr = false
                 v.log = false
                 if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
@@ -1177,6 +1190,12 @@ final class CameraModel {
                 guard let self else { return }
                 if self.permission == .allowed && !self.dualRunning {
                     self.engine.readExposure { [weak self] r in self?.exposure = r }
+                    // 音声のレベル（F28）：プロのビデオだけ
+                    if self.proActive && self.settings.mode == .video {
+                        self.engine.readAudioLevels { [weak self] l in self?.audioLevels = l }
+                    } else if self.audioLevels != nil {
+                        self.audioLevels = nil
+                    }
                 } else {
                     self.exposure = nil
                 }

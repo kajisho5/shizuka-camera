@@ -141,6 +141,7 @@ struct CameraScreen: View {
         .onChange(of: settings.peakingColor) { _, _ in model.pushAssist() }
         .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
         .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
+        .onChange(of: settings.lutLogMode) { _, _ in model.applyConfig() }
         // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
         .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
         .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
@@ -317,7 +318,8 @@ struct CameraScreen: View {
     /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
     private var formatText: String {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
-        return isVideo && (model.lutActive || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
+        return isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
     }
 
     @ViewBuilder
@@ -400,7 +402,7 @@ struct CameraScreen: View {
             .overlay {
                 // LUT を当てたプレビュー（F15）。同じ大きさ・同じ切り取りで上に重ね、操作は下のプレビューが受ける
                 // 写り（F19）も同じ画面に出す（LUT を選んでいなくても、写りを選んでいれば重ねる）
-                if (model.lutActive || model.lookActive) && !model.dualRunning {
+                if (model.lutActive || model.lookActive) && !model.dualRunning && !model.cam.lutMonitorFailed {
                     FramePreview(presenter: model.engine.lut.presenter)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -519,6 +521,17 @@ struct CameraScreen: View {
                             NumbersTopBand(reading: e, video: isVideo ? model.cam.video : nil)
                         }
                     }
+                    if isVideo && model.cam.lutMonitor {
+                        // Log を LUT の色で見ている（F28）。録画中も残す
+                        HStack {
+                            chip(Text("表示は LUT・記録は Log"))
+                                .accessibilityLabel("表示は LUT、記録は Log")
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                    } else if isVideo && model.cam.lutMonitorFailed {
+                        WarnBand(text: "この記録形式では、LUT を表示だけに当てられません。記録は Log のままです")
+                    }
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
@@ -567,7 +580,8 @@ struct CameraScreen: View {
                                  strength: model.lutStrength,
                                  choose: { model.chooseLUT($0) },
                                  setStrength: { model.setLUTStrength($0) },
-                                 importFile: model.host.locked ? nil : { importingLUT = true })
+                                 importFile: model.host.locked ? nil : { importingLUT = true },
+                                 logMode: model.lutLogChoice ? $settings.lutLogMode : nil)
                     }
                     if lookOpen && showsLook {
                         LookStrip(lensSide: $settings.lookLensSide, look: model.lookSelection,
@@ -598,7 +612,8 @@ struct CameraScreen: View {
                             // 倍率のカプセルと 12pt 以上空ける。入りきらない名前は末尾を省く（design-spec §2）
                             let pillWidth = Double(max(model.cam.zoomPresets.count, 1)) * 50 + 12
                             let maxWidth = max(72, (size.width - pillWidth) / 2 - 16 - 12)
-                            LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth) {
+                            LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth,
+                                      monitorOnly: model.cam.lutMonitor) {
                                 lutOpen.toggle()
                                 if lutOpen { lookOpen = false; proPanel = nil }
                             }
@@ -618,7 +633,8 @@ struct CameraScreen: View {
                     .padding(.bottom, dateLift(size: size))
                     if showsNumbers {
                         NumbersBottomBand(remaining: model.remainingText,
-                                          angle: settings.level && !level.flat ? level.angle : nil)
+                                          angle: settings.level && !level.flat ? level.angle : nil,
+                                          audio: isVideo && model.proActive ? model.audioLevels : nil)
                     }
                 }
                 .padding(.top, 12)
@@ -1189,6 +1205,8 @@ private struct NumbersBottomBand: View {
     let remaining: String?
     /// 水準器がオフ、または画面が上か下を向いているときは nil
     let angle: Double?
+    /// 音声のレベル（F28。プロのビデオだけ）
+    var audio: [AudioLevel]?
 
     var body: some View {
         HStack {
@@ -1196,6 +1214,10 @@ private struct NumbersBottomBand: View {
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
+            if let audio {
+                AudioMeter(levels: audio)
+                Spacer(minLength: 8)
+            }
             if let angle {
                 Text(String(format: "水平 %.1f°", abs(angle)))
                     .font(.footnote.monospacedDigit())

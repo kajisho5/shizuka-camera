@@ -103,6 +103,10 @@ struct CameraState: Equatable {
     var lensStops: [LensStop] = []
     /// プロ（F21〜F30）
     var pro = ProState()
+    /// Log で録りながら、プレビューだけ LUT の色で見ている（F28）
+    var lutMonitor = false
+    /// 表示だけの LUT をこの構成ではつなげなかった
+    var lutMonitorFailed = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -205,6 +209,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var in48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
+    /// Log を LUT の色で見ているあいだ（記録は MovieFileOutput）
+    private var lutMonitor = false
     /// 確認の表示（F25）のコマを受け取る出力と解析
     let assist = AssistAnalyzer()
     /// プロの手動の値（F22〜F24。キューの上で持つ）。アプリを閉じると覚えない
@@ -613,7 +619,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // 写り（F19）も同じ経路（コマを受け取って加工したプレビューを重ねる）を使う
         // シネマティックビデオ（F19 の段階 4）も、ぼかしたコマを受け取ってこの経路で記録する
         let wantsLUT = (c.lut || c.look || wantCinematic) && c.mode != .document
-        if c.mode == .video && !wantsLUT {
+        // Log を LUT の色で見るあいだ（F28）は、記録は MovieFileOutput（Log のまま）、LUT の出力はプレビューだけ
+        let monitorOnly = wantsLUT && c.lutMonitor && c.mode == .video && !wantCinematic
+        if c.mode == .video && (!wantsLUT || monitorOnly) {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
             }
@@ -658,7 +666,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         if !liveDepth { lut.setLive(on: false) }
         state.bokehPreview = liveDepth ? .none : (c.previewDepth && portrait ? liveBokehStopped ?? .none : .none)
-        if wantsLUT && c.mode == .video {
+        if wantsLUT && c.mode == .video && !monitorOnly {
             if !session.outputs.contains(lut.audioOutput), session.canAddOutput(lut.audioOutput) {
                 session.addOutput(lut.audioOutput)
             }
@@ -698,6 +706,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(assist.output)
         }
         assist.setRunning(assistOn)
+        lutMonitor = monitorOnly && session.outputs.contains(movieOutput)
+        // 表示だけの LUT をつなげなかった（記録は Log のまま、プレビューは LUT なし）。画面で理由を出す
+        state.lutMonitorFailed = monitorOnly && !(session.outputs.contains(movieOutput) && session.outputs.contains(lut.videoOutput))
+        state.lutMonitor = monitorOnly && !state.lutMonitorFailed
         state.pro.assistAttached = assistOn
         state.pro.assistFailed = c.assist && c.pro && !assistOn
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
@@ -1514,7 +1526,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// started は録り始めた時、finished はファイルを閉じた時（どちらもメインスレッド）。
     func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
         queue.async {
-            if self.state.mode == .video, !self.isRecording, self.session.outputs.contains(self.lut.videoOutput) {
+            // LUT を表示だけに当てているとき（F28）は、LUT の出力があっても MovieFileOutput で Log のまま録る
+            if self.state.mode == .video, !self.isRecording, !self.lutMonitor, self.session.outputs.contains(self.lut.videoOutput) {
                 self.startLUTRecording(started: started, finished: finished)
                 return
             }
@@ -1606,6 +1619,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 録画中の静止画（F19）：写りを当てて記録しているコマを、画面のまま HEIF にする。メインスレッドで受け取る
     func snapshotRecording(_ done: @escaping @MainActor (Data?) -> Void) {
         lut.snapshot { data in Task { @MainActor in done(data) } }
+    }
+
+    /// 録音の音声のレベル（F28）。録画の出力の音声のつなぎから読む。音を入れないときは nil。メインスレッドで受け取る
+    func readAudioLevels(_ done: @escaping @MainActor ([AudioLevel]?) -> Void) {
+        queue.async {
+            var conn: AVCaptureConnection?
+            if self.session.outputs.contains(self.movieOutput) { conn = self.movieOutput.connection(with: .audio) }
+            if conn == nil, self.session.outputs.contains(self.lut.audioOutput) { conn = self.lut.audioOutput.connection(with: .audio) }
+            let levels = conn.map { $0.audioChannels.map { AudioLevel(average: $0.averagePowerLevel, peak: $0.peakHoldLevel) } }
+            let out = levels?.isEmpty == false ? levels : nil
+            Task { @MainActor in done(out) }
+        }
     }
 
     /// 録画中のファイルの大きさと長さ（空き容量の見積もりに使う）。メインスレッドで受け取る。

@@ -6,6 +6,8 @@ struct LUTButton: View {
     let name: String?
     let open: Bool
     let maxWidth: CGFloat
+    /// Log を LUT の色で見るだけ（F28）：左に目の印
+    var monitorOnly = false
     let toggle: () -> Void
 
     var body: some View {
@@ -21,7 +23,7 @@ struct LUTButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("LUT")
-        .accessibilityValue((name ?? "なし") + (open ? "、開いています" : ""))
+        .accessibilityValue((name ?? "なし") + (monitorOnly ? "、表示だけ" : "") + (open ? "、開いています" : ""))
         .accessibilityHint(open ? "もう一度ダブルタップで閉じます" : "LUT を選ぶ帯を開きます")
         .accessibilityShowsLargeContentViewer {
             Text(name.map { "LUT \($0)" } ?? "LUT なし")
@@ -30,6 +32,9 @@ struct LUTButton: View {
 
     private func chip(showName: Bool) -> some View {
         HStack(spacing: 4) {
+            if monitorOnly && name != nil {
+                Image(systemName: "eye")
+            }
             Text("LUT").fontWeight(.bold)
             if let name {
                 if showName {
@@ -60,6 +65,8 @@ struct LUTStrip: View {
     let setStrength: (Double) -> Void
     /// 読み込み（ロック中は使わないので nil）
     let importFile: (() -> Void)?
+    /// 記録形式が Log のとき、LUT の当て方（表示だけ／記録にも当てる。F28）
+    var logMode: Binding<LUTLogMode>? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -90,6 +97,21 @@ struct LUTStrip: View {
                     }
                 }
                 .padding(.horizontal, 12)
+            }
+            if let logMode {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LUT の当て方")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.dim)
+                    Picker("LUT の当て方", selection: logMode) {
+                        ForEach(LUTLogMode.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text(logMode.wrappedValue == .monitor ? "記録は Log のまま。色は編集で決めます" : "SDR（HEVC）で録ります")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.horizontal, 16)
             }
             if selected != nil {
                 HStack(spacing: 10) {

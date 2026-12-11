@@ -840,3 +840,38 @@ struct BrightnessMeterView: View {
         return parts.isEmpty ? "端に寄っていません" : parts.joined(separator: "、")
     }
 }
+
+// MARK: - 音声のレベル（F28。プレビューの下の情報の行、残りと水平のあいだ）
+
+/// 左右 2 本の棒（−60〜0 dB）。−12 dB と −6 dB に目印。0 dB に届いたら棒の右端を黄にする。読み上げはしない（design-spec §9）
+struct AudioMeter: View {
+    let levels: [AudioLevel]
+
+    var body: some View {
+        // モノラルは同じ値を 2 本に出す
+        let pair = levels.count >= 2 ? Array(levels.prefix(2)) : [levels[0], levels[0]]
+        Canvas { ctx, size in
+            let barH: CGFloat = 3
+            for (i, l) in pair.enumerated() {
+                let y = CGFloat(i) * (barH + 3) + 2
+                ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: barH)), with: .color(Theme.faint))
+                let w = size.width * Self.fraction(l.average)
+                ctx.fill(Path(CGRect(x: 0, y: y, width: w, height: barH)), with: .color(Theme.ink))
+                if l.peak >= -0.1 {
+                    ctx.fill(Path(CGRect(x: size.width - 4, y: y, width: 4, height: barH)), with: .color(Color(red: 1, green: 0xD6 / 255, blue: 0x0A / 255)))
+                }
+            }
+            for db: Float in [-12, -6] {
+                let x = size.width * Self.fraction(db)
+                ctx.fill(Path(CGRect(x: x, y: 0, width: 1, height: 13)), with: .color(Theme.dim))
+            }
+        }
+        .frame(width: 72, height: 13)
+        .accessibilityHidden(true)
+    }
+
+    static func fraction(_ db: Float) -> CGFloat {
+        guard db.isFinite else { return 0 }
+        return CGFloat(min(max((db + 60) / 60, 0), 1))
+    }
+}

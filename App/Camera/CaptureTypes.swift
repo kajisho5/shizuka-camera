@@ -175,6 +175,8 @@ struct CaptureConfig: Equatable {
     var pro48 = true
     /// 確認の表示（F25）のどれかを出す（プレビュー用のコマを受け取る出力をつなぐ）
     var assist = false
+    /// Log で録りながら、プレビューだけ LUT の色で見る（F28。記録は MovieFileOutput で Log のまま）
+    var lutMonitor = false
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）
