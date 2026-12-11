@@ -298,6 +298,7 @@ final class CameraModel {
 
     private func apply(_ s: CameraState) {
         cam = s
+        if let g = switchFrom, s.configGeneration != g { endSwitch() }
         // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）
         if s.running, s.mode == .video,
            (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
@@ -377,6 +378,7 @@ final class CameraModel {
             syncBackend()
         } else if m == .document {
             pushLUT()
+            beginSwitch(flip: false)
             engine.apply(config: config, zoom: 1)
         } else {
             applyConfig()
@@ -391,6 +393,7 @@ final class CameraModel {
             syncBackend()
             if dualRunning { return }
         }
+        beginSwitch(flip: false)
         engine.apply(config: config, zoom: cam.displayZoom)
     }
 
@@ -882,6 +885,10 @@ final class CameraModel {
     // MARK: - 倍率（F5）
 
     func selectZoom(_ value: Double) {
+        // 48MP の 0.5 倍は別のカメラ（超広角）に付け替えるので、ほかの切り替えと同じ見せ方にする（F3）
+        if cam.photoResolution == .mp48 && settings.mode == .photo && !cam.recording && (value < 0.95) != (cam.displayZoom < 0.95) {
+            beginSwitch(flip: false)
+        }
         engine.setZoom(display: value, ramp: true)
     }
 
@@ -908,11 +915,42 @@ final class CameraModel {
     }
 
     func switchCamera() {
-        guard !cam.recording else { return }
+        guard !cam.recording, !dualRunning else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false
+        beginSwitch(flip: true)
         engine.switchCamera()
+    }
+
+    // MARK: - 切り替えの見せ方
+
+    /// カメラを組み直しているあいだ、プレビューに直前の画をぼかして出す（いきなり止まって飛ぶように見せない）
+    private(set) var switching = false
+    /// 前後の切り替え（裏返す動きを付ける）
+    private(set) var switchFlip = false
+    @ObservationIgnored private var switchFrom: Int?
+    @ObservationIgnored private var switchTimeout: Task<Void, Never>?
+
+    private func beginSwitch(flip: Bool) {
+        guard permission == .allowed, cam.running, !dualRunning else { return }
+        switchFlip = flip
+        switching = true
+        switchFrom = cam.configGeneration
+        switchTimeout?.cancel()
+        // 組み直しに失敗して合図が来なくても、ぼかしたままにしない
+        switchTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.endSwitch()
+        }
+    }
+
+    private func endSwitch() {
+        switchFrom = nil
+        switchTimeout?.cancel()
+        switchTimeout = nil
+        switching = false
     }
 
     func openSystemSettings() {

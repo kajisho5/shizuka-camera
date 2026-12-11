@@ -66,6 +66,8 @@ struct CameraState: Equatable {
     var spatialAvailable = false
     /// 前後同時撮影（F16）で動いている
     var dual = false
+    /// 組み直した回数。画面は、切り替えの間のぼかしを外す合図に使う
+    var configGeneration = 0
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -299,6 +301,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 構成をまとめて組み直す。キューの上で呼ぶ。
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
+        // 呼び出し側は組み直しのあとで publish するので、画面には組み直しが終わってから届く
+        state.configGeneration &+= 1
         let photoOptions = computePhotoOptions()
         state.photoOptions = photoOptions
         computeVideoKinds()

@@ -337,7 +337,10 @@ struct CameraScreen: View {
                 onTap: { model.tap(at: $0, devicePoint: $1) },
                 onLongPress: { model.longPress(at: $0, devicePoint: $1) },
                 onVerticalDrag: { model.verticalDrag($0, ended: $1) },
-                onPinch: { model.pinch($0, ended: $1) }
+                onPinch: { model.pinch($0, ended: $1) },
+                switching: model.switching,
+                flip: model.switchFlip,
+                reduceMotion: reduceMotion
             )
             .background(Theme.surf)
             .overlay {

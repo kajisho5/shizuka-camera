@@ -14,6 +14,11 @@ struct PreviewView: UIViewRepresentable {
     var onVerticalDrag: (CGFloat, Bool) -> Void
     /// ピンチ（始まりからの倍率）。ended で終わり。
     var onPinch: (CGFloat, Bool) -> Void
+    /// カメラを組み直している（直前の画をぼかして出す）
+    var switching = false
+    /// 前後の切り替え（裏返す動きを付ける。「視差効果を減らす」がオンなら付けない）
+    var flip = false
+    var reduceMotion = false
 
     func makeUIView(context: Context) -> PreviewUIView {
         let v = PreviewUIView()
@@ -38,6 +43,13 @@ struct PreviewView: UIViewRepresentable {
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         context.coordinator.parent = self
+        if switching != uiView.isSwitching {
+            if switching {
+                uiView.beginSwitch(flip: flip && !reduceMotion)
+            } else {
+                uiView.endSwitch()
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -93,5 +105,52 @@ final class PreviewUIView: UIView {
     var previewLayer: AVCaptureVideoPreviewLayer {
         // layerClass で必ずこの型になる
         layer as! AVCaptureVideoPreviewLayer
+    }
+
+    /// 切り替えの間に重ねる、直前の画とぼかし
+    private var cover: UIView?
+    private(set) var isSwitching = false
+
+    /// 直前の画を写し取ってぼかす。前後の切り替えでは裏返す（標準のカメラと同じ見せ方）
+    func beginSwitch(flip: Bool) {
+        isSwitching = true
+        cover?.removeFromSuperview()
+        let container = UIView(frame: bounds)
+        container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.isUserInteractionEnabled = false
+        container.backgroundColor = .black
+        // 画面に出ている画をそのまま写す（プレビューの層は描き直せないので、描き直さずに写す）
+        if let snap = snapshotView(afterScreenUpdates: false) {
+            snap.frame = container.bounds
+            snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.addSubview(snap)
+        }
+        let blur = UIVisualEffectView(effect: nil)
+        blur.frame = container.bounds
+        blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(blur)
+        addSubview(container)
+        cover = container
+        if flip {
+            UIView.transition(with: container, duration: 0.4, options: [.transitionFlipFromRight, .curveEaseInOut]) {
+                blur.effect = UIBlurEffect(style: .dark)
+            }
+        } else {
+            UIView.animate(withDuration: 0.18) {
+                blur.effect = UIBlurEffect(style: .dark)
+            }
+        }
+    }
+
+    /// 新しいカメラの画が出始めるのを少し待ってから、ぼかしを消す
+    func endSwitch() {
+        isSwitching = false
+        guard let c = cover else { return }
+        cover = nil
+        UIView.animate(withDuration: 0.25, delay: 0.15, options: [.curveEaseOut]) {
+            c.alpha = 0
+        } completion: { _ in
+            c.removeFromSuperview()
+        }
     }
 }
