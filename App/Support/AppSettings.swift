@@ -70,6 +70,14 @@ final class AppSettings {
         static let flicker = "pro.flicker"
         static let timelapseInterval = "camera.timelapseInterval"
         static let timelapseLength = "camera.timelapseLength"
+        static let falseColor = "pro.falseColor"
+        static let falseColorLegend = "pro.falseColorLegend"
+        static let meterRGB = "pro.meterRGB"
+        static let guideColor = "settings.guideColor"
+        static let guideOpacity = "settings.guideOpacity"
+        static let safeArea = "settings.safeArea"
+        static let rackPositions = "pro.rackPositions"
+        static let rackDuration = "pro.rackDuration"
     }
 
     private let defaults: UserDefaults
@@ -156,6 +164,20 @@ final class AppSettings {
     /// タイムラプスの間隔（秒）と長さ（秒。0 は止めるまで）。既定は 2 秒ごと・止めるまで
     var timelapseInterval: Double { didSet { defaults.set(timelapseInterval, forKey: Key.timelapseInterval) } }
     var timelapseLength: Double { didSet { defaults.set(timelapseLength, forKey: Key.timelapseLength) } }
+    // F34（確認の道具）
+    /// 偽色（確認の表示の 1 つ）と、その凡例を出すか（既定は出す）
+    var falseColor: Bool { didSet { defaults.set(falseColor, forKey: Key.falseColor) } }
+    var falseColorLegend: Bool { didSet { defaults.set(falseColorLegend, forKey: Key.falseColorLegend) } }
+    /// 明るさの分布を RGB で出す（既定は明るさだけ）
+    var meterRGB: Bool { didSet { defaults.set(meterRGB, forKey: Key.meterRGB) } }
+    /// 構図の線の色と濃さ（%）
+    var guideColor: GuideColor { didSet { defaults.set(guideColor.rawValue, forKey: Key.guideColor) } }
+    var guideOpacity: Int { didSet { defaults.set(guideOpacity, forKey: Key.guideOpacity) } }
+    /// セーフエリアの大きさ（%。5〜100、5 ずつ）
+    var safeArea: Int { didSet { defaults.set(safeArea, forKey: Key.safeArea) } }
+    /// ピント送りの位置 1〜3（0〜1。nil はまだ覚えていない）と、移す時間（秒）
+    var rackPositions: [Float?] { didSet { defaults.set(rackPositions.map { Double($0 ?? -1) }, forKey: Key.rackPositions) } }
+    var rackDuration: Double { didSet { defaults.set(rackDuration, forKey: Key.rackDuration) } }
     /// ビデオの種類（ふつう・スロー・空間ビデオ。F13）。モードの列で選ぶ
     var videoKind: VideoKind { didSet { defaults.set(videoKind.rawValue, forKey: Key.videoKind) } }
     /// 録音に使うマイク（F17）。MicChoice.id。既定は内蔵（自動）
@@ -248,6 +270,8 @@ final class AppSettings {
             Key.videoNTSC: false, Key.videoCodec: VideoCodecChoice.hevc.rawValue, Key.proResKind: ProResKind.hq.rawValue,
             Key.bitrate: BitrateLevel.high.rawValue, Key.stabilization: StabilizationChoice.standard.rawValue,
             Key.flicker: FlickerChoice.off.rawValue, Key.timelapseInterval: 2.0, Key.timelapseLength: 0.0,
+            Key.falseColor: false, Key.falseColorLegend: true, Key.meterRGB: false,
+            Key.guideColor: GuideColor.white.rawValue, Key.guideOpacity: 40, Key.safeArea: 90, Key.rackDuration: 1.0,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -283,6 +307,18 @@ final class AppSettings {
         timelapseInterval = Timelapse.intervals.contains(ti) ? ti : 2
         let tl = defaults.double(forKey: Key.timelapseLength)
         timelapseLength = Timelapse.lengths.contains(tl) ? tl : 0
+        falseColor = defaults.bool(forKey: Key.falseColor)
+        falseColorLegend = defaults.bool(forKey: Key.falseColorLegend)
+        meterRGB = defaults.bool(forKey: Key.meterRGB)
+        guideColor = GuideColor(rawValue: defaults.string(forKey: Key.guideColor) ?? "") ?? .white
+        let go = defaults.integer(forKey: Key.guideOpacity)
+        guideOpacity = GuideColor.opacities.contains(go) ? go : 40
+        let sa = defaults.integer(forKey: Key.safeArea)
+        safeArea = (5...100).contains(sa) && sa % 5 == 0 ? sa : 90
+        let rp = (defaults.array(forKey: Key.rackPositions) as? [Double]) ?? []
+        rackPositions = (0..<3).map { i in i < rp.count && (0...1).contains(rp[i]) ? Float(rp[i]) : nil }
+        let rd = defaults.double(forKey: Key.rackDuration)
+        rackDuration = RackFocus.durations.contains(rd) ? rd : 1
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         lut = defaults.string(forKey: Key.lut)

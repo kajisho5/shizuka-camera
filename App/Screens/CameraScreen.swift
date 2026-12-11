@@ -42,6 +42,13 @@ struct CameraScreen: View {
                     ZStack {
                         preview
                             .scaleEffect(magnify ? 3 : 1)
+                        if model.proActive, let img = model.assistFrame?.falseColor {
+                            // 偽色（F34）。プレビューを覆う（記録には写らない）
+                            AssistOverlay(image: img)
+                                .frame(width: width, height: previewHeight)
+                                .clipped()
+                                .scaleEffect(magnify ? 3 : 1)
+                        }
                         if model.proActive, let img = model.assistFrame?.overlay {
                             // ピントの縁取りと白とびの縞（F25）。プレビューと同じ切り取り・同じ拡大で重ねる。記録には写らない
                             AssistOverlay(image: img)
@@ -512,7 +519,9 @@ struct CameraScreen: View {
                     GuideOverlay(line: settings.grid ? settings.guideLine : nil, turn: settings.guideTurn,
                                  frame: cropped || settings.guideFrame.isSocial ? .off : settings.guideFrame,
                                  area: cropped ? AspectMask.rect(aspect: settings.aspect, in: size) : nil,
-                                 landscape: model.capturesLandscape)
+                                 landscape: model.capturesLandscape,
+                                 color: settings.guideColor.color, opacity: Double(settings.guideOpacity) / 100,
+                                 safe: CGFloat(settings.safeArea) / 100)
                 }
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
@@ -546,7 +555,7 @@ struct CameraScreen: View {
                                        proPanel = proPanel == p ? nil : p
                                    })
                         if settings.brightnessMeter, let f = model.assistFrame,
-                           isVideo && settings.videoMeter == .waveform ? f.waveform != nil : !f.histogram.isEmpty {
+                           isVideo && settings.videoMeter == .waveform ? f.waveform != nil : !(f.histogram.isEmpty && f.rgb.isEmpty) {
                             // 明るさの分布・波形（F25）：プレビューの左上、数値の帯の下
                             HStack {
                                 BrightnessMeterView(frame: f, waveform: isVideo && settings.videoMeter == .waveform)
@@ -577,6 +586,9 @@ struct CameraScreen: View {
                         .padding(.horizontal, 12)
                     } else if isVideo && model.cam.lutMonitorFailed {
                         WarnBand(text: "この記録形式では、LUT を表示だけに当てられません。記録は Log のままです")
+                    }
+                    if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil {
+                        FalseColorLegend()
                     }
                     if model.proActive && model.cam.pro.orientationLocked {
                         HStack {
@@ -632,7 +644,13 @@ struct CameraScreen: View {
                                  setFocus: { model.setLensPosition($0) },
                                  setWB: { model.setWhiteBalance(kelvin: $0, tint: $1) },
                                  lockWB: { model.lockWhiteBalanceToCurrent() },
-                                 focusEditing: { magnify = $0 })
+                                 focusEditing: { magnify = $0 },
+                                 rackRow: RackFocusRow(positions: settings.rackPositions,
+                                                       current: model.cam.pro.manual.lensPosition ?? model.exposure?.lensPosition,
+                                                       duration: settings.rackDuration,
+                                                       go: { model.rackFocus(slot: $0) },
+                                                       store: { model.storeRack(slot: $0) },
+                                                       setDuration: { settings.rackDuration = $0 }))
                     }
                     if lutOpen && showsLUT {
                         LUTStrip(store: LUTStore.shared, selected: model.lutInfo?.id,

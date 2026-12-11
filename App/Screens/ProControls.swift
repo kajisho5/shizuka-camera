@@ -432,6 +432,8 @@ struct ProStrip: View {
     let lockWB: () -> Void
     /// ピントの目盛りに触れているあいだ（プレビューを拡大する）
     let focusEditing: (Bool) -> Void
+    /// ピント送り（F34。ピントの帯の下の段）
+    var rackRow: RackFocusRow? = nil
 
     private var manual: ManualValues { pro.manual }
     private var ranges: ManualRanges { pro.ranges }
@@ -623,6 +625,7 @@ struct ProStrip: View {
                          minusCaption: "近く", plusCaption: "遠く",
                          change: { setFocus(positions[$0]) },
                          editing: focusEditing)
+                if let rackRow { rackRow }
             }
         }
     }
@@ -691,12 +694,14 @@ struct ProViewStrip: View {
                     settings.brightnessMeter.toggle()
                 }
             }
-            if let locked = orientationLocked {
-                // 撮る向きの固定（F33）。iPhone を傾けても、いまの向きのまま記録する
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                // 偽色（F34）
+                toggleChip("偽色", on: settings.falseColor) { settings.falseColor.toggle() }
+                if let locked = orientationLocked {
+                    // 撮る向きの固定（F33）。iPhone を傾けても、いまの向きのまま記録する
                     toggleChip("向きを固定", on: locked) { setOrientationLock(!locked) }
-                    Spacer(minLength: 0)
                 }
+                Spacer(minLength: 0)
             }
             Text("構図の線")
                 .font(.footnote.weight(.semibold))
@@ -731,10 +736,15 @@ struct ProViewStrip: View {
                     }
                 }
             }
+            if settings.guideFrame == .safe {
+                // セーフエリアの大きさ（F34）。5〜100%、5 ずつ
+                SafeAreaStepper(percent: $settings.safeArea)
+            }
         }
         .onChange(of: settings.peaking) { _, _ in changed() }
         .onChange(of: settings.zebra) { _, _ in changed() }
         .onChange(of: settings.brightnessMeter) { _, _ in changed() }
+        .onChange(of: settings.falseColor) { _, _ in changed() }
     }
 
     private func toggleChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -815,6 +825,8 @@ struct BrightnessMeterView: View {
                 .padding(4)
                 .frame(width: 124, height: 72)
                 .accessibilityLabel("波形")
+            } else if !frame.rgb.isEmpty {
+                RGBHistogramView(frame: frame)
             } else {
                 Canvas { ctx, size in
                     let bins = frame.histogram

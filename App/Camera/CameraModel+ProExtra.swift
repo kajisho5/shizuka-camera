@@ -33,4 +33,23 @@ extension CameraModel {
         guard cam.recording else { return }
         screenDimmed = true
     }
+
+    // MARK: - F34 確認の道具
+
+    /// ピント送り（F34）：覚えた位置へ、決めた時間で移す
+    func rackFocus(slot: Int) {
+        guard slot < settings.rackPositions.count, let p = settings.rackPositions[slot] else { return }
+        engine.rackFocus(to: p, duration: settings.rackDuration)
+    }
+
+    /// ピント送りの位置に、今のピントを覚える
+    func storeRack(slot: Int) {
+        guard slot < settings.rackPositions.count else { return }
+        guard let p = cam.pro.manual.lensPosition ?? exposure?.lensPosition else {
+            show(notice: "ピントの位置を読めませんでした", seconds: 2)
+            return
+        }
+        settings.rackPositions[slot] = p
+        show(notice: "位置 \(slot + 1) に \(String(format: "%.2f", p)) を覚えました", seconds: 2)
+    }
 }

@@ -225,8 +225,11 @@ struct AssistOptions: Equatable, Sendable {
     var color: PeakingColor = .yellow
     /// 白とびの縞を出す明るさ（0〜1）
     var zebraLevel: Double = 0.95
+    /// 偽色（F34）と、明るさの分布を RGB で出す（F34）
+    var falseColor = false
+    var rgb = false
 
-    var any: Bool { peaking || zebra || meter }
+    var any: Bool { peaking || zebra || meter || falseColor }
 }
 
 /// 手動の値の目盛り（1/3 段ずつ。数字は 1 段ごと。design-spec §9）

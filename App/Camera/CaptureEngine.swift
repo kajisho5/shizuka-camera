@@ -196,6 +196,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var flicker: FlickerChoice = .off
     /// 「このフレームレートでは合わせられません」を伝えた組み合わせ（同じ構成で何度も出さない）
     private var flickerNoteKey: String?
+    /// ピント送り（F34）の回。新しく送るか手で変えたら進め、前の送りを止める
+    private var rackToken = 0
     /// 明るさをカメラの自動に任せていない（手動の明るさか、ちらつき防止で合わせている）
     private var exposureHeld: Bool { manual.exposureManual || flickerApplied }
     /// 書類の四隅の検出に使うプレビューのフレーム（F7）
@@ -2218,7 +2220,47 @@ extension CaptureEngine {
 
     /// 手動の値を変える（F22〜F24）。範囲に収めてから当てる。WB は倍率が範囲の外なら変えずに理由を出す
     func setManual(_ change: @escaping @Sendable (inout ManualValues) -> Void) {
-        queue.async { self.changeManual(change, fromControl: false) }
+        queue.async {
+            // 手で変えたら、ピント送りの途中でも止める
+            self.rackToken += 1
+            self.changeManual(change, fromControl: false)
+        }
+    }
+
+    /// ピント送り（F34）：今のピントから target（0〜1）へ、duration 秒でなめらかに移す。移し終えたら手動のピントにする
+    func rackFocus(to target: Float, duration: Double) {
+        queue.async {
+            guard let d = self.device, self.state.pro.on, self.state.pro.ranges.focus else { return }
+            self.rackToken += 1
+            let from = self.manual.lensPosition ?? d.lensPosition
+            let steps = max(1, Int(duration * 30))
+            self.rackStep(token: self.rackToken, from: from, to: min(max(target, 0), 1), step: 1, steps: steps,
+                          interval: duration / Double(steps))
+        }
+    }
+
+    /// ピント送りの 1 歩（キューの上で）。両端をゆっくりにする
+    private func rackStep(token: Int, from: Float, to: Float, step: Int, steps: Int, interval: Double) {
+        guard token == rackToken, let d = device, state.pro.on else { return }
+        if step >= steps {
+            changeManual({ $0.lensPosition = to }, fromControl: false)
+            return
+        }
+        let t = Float(step) / Float(steps)
+        let p = from + (to - from) * t * t * (3 - 2 * t)
+        do {
+            try d.lockForConfiguration()
+            d.setFocusModeLocked(lensPosition: p, completionHandler: nil)
+            d.unlockForConfiguration()
+        } catch {
+            rackToken += 1
+            announce("ピントを動かせませんでした（\(error.localizedDescription)）")
+            publish()
+            return
+        }
+        queue.asyncAfter(deadline: .now() + interval) {
+            self.rackStep(token: token, from: from, to: to, step: step + 1, steps: steps, interval: interval)
+        }
     }
 
     /// 手動の値を変える（キューの上で）。カメラコントロールから変えたときは、そのつまみの値を合わせ直さない

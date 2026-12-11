@@ -102,6 +102,8 @@ struct SettingsScreen: View {
                          : "どれもプレビューに重ねるだけで、写真とビデオには写りません。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+                // プロの追加（F34〜F36）の行
+                ProExtraSettingsSections(settings: settings)
                 Section {
                     Toggle("振動", isOn: $settings.haptic)
                     Toggle("画面を一瞬暗くする", isOn: $settings.dim)

@@ -208,6 +208,8 @@ enum GuideFrame: String, CaseIterable, Identifiable {
     case landscape2x1
     case cinema
     case inner
+    /// セーフエリア（F34）。大きさ（%）は設定の safeArea
+    case safe
     case tiktok
     case shorts
     case reels
@@ -215,7 +217,7 @@ enum GuideFrame: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// 枠の一覧（「なし」を含む 8 行）
-    static let shapes: [GuideFrame] = [.off, .square, .portrait4x5, .portrait9x16, .landscape16x9, .landscape2x1, .cinema, .inner]
+    static let shapes: [GuideFrame] = [.off, .square, .portrait4x5, .portrait9x16, .landscape16x9, .landscape2x1, .cinema, .inner, .safe]
     /// SNS の目安（ビデオだけで出す）
     static let social: [GuideFrame] = [.tiktok, .shorts, .reels]
 
@@ -251,6 +253,7 @@ enum GuideFrame: String, CaseIterable, Identifiable {
         case .landscape2x1: return "横長 2:1"
         case .cinema: return "映画の横長"
         case .inner: return "内側の枠"
+        case .safe: return "セーフエリア"
         case .tiktok, .shorts, .reels: return safeZone.name
         }
     }
@@ -265,6 +268,7 @@ enum GuideFrame: String, CaseIterable, Identifiable {
         case .landscape2x1: return "2:1"
         case .cinema: return "2.39:1"
         case .inner: return "93% と 90% の二重の枠"
+        case .safe: return "点線の枠。大きさは 5〜100%（プロの表示の帯で変える）"
         case .tiktok, .shorts: return "ビデオで、文字やボタンに隠れやすい所（公式の型紙の値）"
         case .reels: return "ビデオで、文字やボタンに隠れやすい所（広く使われている目安）"
         }
@@ -284,14 +288,48 @@ enum GuideFrame: String, CaseIterable, Identifiable {
     }
 
     /// r（景色の向きの四角）の中の枠。内側の枠は 93% と 90% の 2 つ。映像と同じ形の枠は描かない（空）
-    func rects(in r: CGRect) -> [CGRect] {
+    /// セーフエリアは safe（0〜1）の大きさ
+    func rects(in r: CGRect, safe: CGFloat = 0.9) -> [CGRect] {
         guard r.width > 0, r.height > 0 else { return [] }
         if self == .inner {
             return [0.93, 0.90].map { f in r.insetBy(dx: r.width * (1 - f) / 2, dy: r.height * (1 - f) / 2) }
+        }
+        if self == .safe {
+            return [r.insetBy(dx: r.width * (1 - safe) / 2, dy: r.height * (1 - safe) / 2)]
         }
         guard let ratio else { return [] }
         if abs(ratio - r.width / r.height) < 0.01 { return [] }
         let size = r.width / r.height > ratio ? CGSize(width: r.height * ratio, height: r.height) : CGSize(width: r.width, height: r.width / ratio)
         return [CGRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2, width: size.width, height: size.height)]
     }
+}
+
+/// 構図の線と枠の色（F34。設定で選ぶ。既定は白）。色そのものが情報なので、色の例外（design-spec §10）
+enum GuideColor: String, CaseIterable, Identifiable {
+    case white, black, red, green, blue
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .white: return "白"
+        case .black: return "黒"
+        case .red: return "赤"
+        case .green: return "緑"
+        case .blue: return "青"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .white: return .white
+        case .black: return .black
+        case .red: return Color(red: 1, green: 0x45 / 255, blue: 0x3A / 255)
+        case .green: return Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+        case .blue: return Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1)
+        }
+    }
+
+    /// 線の濃さ（%）の選択肢。既定は 40（F32 の線の 38% に近い値）
+    static let opacities = [25, 40, 55, 70, 85, 100]
 }

@@ -179,3 +179,12 @@ enum Timelapse {
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
 }
+
+/// ピント送り（F34）の移す時間
+enum RackFocus {
+    static let durations: [Double] = [0.5, 1, 2, 4]
+
+    static func durationText(_ d: Double) -> String {
+        d < 1 ? "0.5 秒" : "\(Int(d)) 秒"
+    }
+}

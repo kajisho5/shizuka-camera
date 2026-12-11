@@ -15,6 +15,11 @@ struct GuideOverlay: View {
     let area: CGRect?
     /// 記録の向きが横か（CameraModel.capturesLandscape）
     let landscape: Bool
+    /// 線の色と濃さ（F34。0〜1）
+    var color: Color = .white
+    var opacity: Double = 0.38
+    /// セーフエリアの大きさ（F34。0〜1）
+    var safe: CGFloat = 0.9
 
     var body: some View {
         Canvas { ctx, size in
@@ -24,24 +29,28 @@ struct GuideOverlay: View {
             let turnToScreen = landscape ? Self.quarterTurn(about: CGPoint(x: r.midX, y: r.midY)) : .identity
 
             // 枠：外側をごく薄く暗くし（切り抜きの 55% より薄くして、切り抜かないことを見分ける）、1pt・75% の線で囲む
-            let rects = frame.rects(in: scene)
+            let rects = frame.rects(in: scene, safe: safe)
             if frame == .inner {
                 for (i, f) in rects.enumerated() {
                     let p = Path(f).applying(turnToScreen)
-                    ctx.stroke(p, with: .color(.white.opacity(0.75)),
+                    ctx.stroke(p, with: .color(color.opacity(0.75)),
                                style: StrokeStyle(lineWidth: 1, dash: i == 0 ? [] : [5, 4]))
                 }
+            } else if frame == .safe, let f = rects.first {
+                // セーフエリア（F34）：構図の線と同じ色と濃さの点線。外側は暗くしない
+                ctx.stroke(Path(f).applying(turnToScreen), with: .color(color.opacity(max(opacity, 0.5))),
+                           style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
             } else if let f = rects.first {
                 var outside = Path(CGRect(origin: .zero, size: size))
                 outside.addPath(Path(f).applying(turnToScreen))
                 ctx.fill(outside, with: .color(.black.opacity(0.32)), style: FillStyle(eoFill: true))
-                ctx.stroke(Path(f).applying(turnToScreen), with: .color(.white.opacity(0.75)), lineWidth: 1)
+                ctx.stroke(Path(f).applying(turnToScreen), with: .color(color.opacity(0.75)), lineWidth: 1)
             }
 
-            // 線：白の細い線（見本の 1pt・38%）
+            // 線：細い線（見本の 1pt・白・38%。F34 で色と濃さを選べる）
             if let line {
                 let p = line.followsHolding ? line.path(in: scene, turn: turn).applying(turnToScreen) : line.path(in: r, turn: turn)
-                ctx.stroke(p, with: .color(.white.opacity(0.38)), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+                ctx.stroke(p, with: .color(color.opacity(opacity)), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
             }
         }
         .allowsHitTesting(false)
