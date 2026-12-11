@@ -95,7 +95,7 @@ final class AppSettings {
     var lutStrengths: [String: Double] { didSet { defaults.set(lutStrengths, forKey: Key.lutStrengths) } }
 
     func lutStrength(_ id: String) -> Double { lutStrengths[id] ?? 1 }
-    /// 写り（F19）：選んでいる本体とレンズ。nil は「なし」。ロック中の拡張には渡さない（ロック画面では出さない）
+    /// 写り（F19）：選んでいる本体とレンズ。nil は「なし」。ロック中の拡張にも渡す（ポートレートとシネマティックは渡さない）
     var lookBody: BodyLook? { didSet { defaults.set(lookBody?.rawValue, forKey: Key.lookBody) } }
     var lookLens: LensLook? { didSet { defaults.set(lookLens?.rawValue, forKey: Key.lookLens) } }
     /// 本体・レンズの 1 つずつに覚える強さ（0〜1。LookSelection.key）。初めて選んだものは 1
@@ -180,7 +180,9 @@ final class AppSettings {
                        safeZone: safeZone.rawValue, docAuto: docAuto,
                        aspect: aspect.rawValue, raw: raw, burst: burst,
                        videoLog: video.log, videoKind: videoKind.rawValue, mic: mic,
-                       lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue)
+                       lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue,
+                       lookBody: lookBody?.rawValue, lookLens: lookLens?.rawValue,
+                       lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength))
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -207,6 +209,10 @@ final class AppSettings {
         mic = c.mic ?? MicChoice.auto.id
         lut = c.lut
         if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }
+        lookBody = c.lookBody.flatMap(BodyLook.init(rawValue:))
+        lookLens = c.lookLens.flatMap(LensLook.init(rawValue:))
+        if let b = lookBody, let st = c.lookBodyStrength { lookStrengths[LookSelection.key(b)] = st }
+        if let l = lookLens, let st = c.lookLensStrength { lookStrengths[LookSelection.key(l)] = st }
         dual = c.dual ?? false
         dualCorner = c.dualCorner.flatMap(PiPCorner.init(rawValue:)) ?? .topLeft
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off

@@ -52,7 +52,7 @@ struct FormatSheet: View {
                     row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
                         settings.portrait48 = true
                     }
-                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait {
+                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedLook {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
@@ -134,6 +134,9 @@ struct FormatSheet: View {
                 return "ポートレートは奥行きを一緒に取ります。48MP は 1 枚の保存に時間がかかります。ProRAW と連写は使えません。\n変えた形式は、次に撮る写真から使います。"
             }
             return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
+        }
+        if model.lockedLook {
+            return "ロック画面から開いたときは、写りを当てる写真を \(megapixels)MP で記録します。24MP・48MP で写りを当てるには、ロックを外してアプリを開いてください。"
         }
         if cam.front {
             return "前面カメラは \(megapixels)MP で記録します。24MP・48MP は背面カメラで選べます。"

@@ -47,4 +47,9 @@ struct CaptureContext: Codable, Sendable, Equatable {
     /// 前後同時撮影（F16）
     var dual: Bool?
     var dualCorner: String?
+    /// 写り（F19）：選んでいる本体・レンズと、それぞれの強さ。内蔵の写りなので、ロック中の拡張でも当てられる
+    var lookBody: String?
+    var lookLens: String?
+    var lookBodyStrength: Double?
+    var lookLensStrength: Double?
 }

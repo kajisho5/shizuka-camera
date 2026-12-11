@@ -102,7 +102,8 @@ final class CameraModel {
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
-                             portrait48: portraitOn && settings.portrait48)
+                             portrait48: portraitOn && settings.portrait48,
+                             standardPhoto: lockedLook)
     }
 
     // MARK: - 写り（F19）
@@ -110,10 +111,15 @@ final class CameraModel {
     /// ポートレートを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
     var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked }
 
-    /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・前後同時撮影。
-    /// スロー・空間ビデオ・書類・ロック中の拡張・計算のもと（カーネル）を読めない機種では出さない（docs/02 F19 の表）
+    /// ロック中の拡張で、写りを当てて写真を撮る。拡張が使えるメモリの上限は Apple の文書に数値が無いので、
+    /// 48MP・24MP の加工は避けて機種の標準の大きさ（12MP）で撮る（docs/03「F19 写り」）
+    var lockedLook: Bool { host.locked && settings.mode == .photo && lookActive }
+
+    /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
+    /// シネマティックビデオ・前後同時撮影。ロック中の拡張でも出す（ポートレートとシネマティックは拡張に無い）。
+    /// スロー・空間ビデオ・書類・計算のもと（カーネル）を読めない機種では出さない（docs/02 F19 の表）
     var lookAllowed: Bool {
-        guard !host.locked, LookKernels.shared != nil else { return false }
+        guard LookKernels.shared != nil else { return false }
         switch settings.mode {
         case .photo:
             return portraitOn || !settings.raw

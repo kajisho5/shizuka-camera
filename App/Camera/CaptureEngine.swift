@@ -447,6 +447,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 target = portraitTarget
             } else if c.front {
                 target = frontCamera()
+            } else if c.standardPhoto {
+                // 機種の標準の大きさ（12MP）で撮る。24MP・48MP は使わない
+                target = virtualBack()
             } else {
                 // 選んだ解像度が使えない機種では、使えるほうにする（どちらも無ければ機種の標準）
                 photoRes = photoOptions.contains(c.photoResolution) ? c.photoResolution : photoOptions.last
