@@ -97,6 +97,8 @@ final class CameraModel {
     private(set) var exposure: ExposureReading?
     /// 下の帯の「残り」の文（例「残り 約 2,400 枚」「残り 約 1 時間 39 分」）
     private(set) var remainingText: String?
+    /// 下の帯の電池の残り（F37。例「電池 85%」）。帯を出していない・読めないときは nil
+    private(set) var batteryText: String?
     private var hudTask: Task<Void, Never>?
     /// 直近に保存した写真の大きさと、そのときの記録形式（残り枚数の見積もりに使う。形式が変わったら使わない）
     private var lastPhotoBytes: (bytes: Int, key: String)?
@@ -136,7 +138,8 @@ final class CameraModel {
                              bitrate: proVideo ? settings.bitrate : nil,
                              stabilization: proVideo ? settings.stabilization : nil,
                              flicker: proVideo ? settings.flicker : .off,
-                             audio: proVideo ? settings.audioRecord : nil)
+                             audio: proVideo ? settings.audioRecord : nil,
+                             mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -505,6 +508,7 @@ final class CameraModel {
             dualRunning = true
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
+            dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
             pushLUT()
             pushLook()
             let mic = currentMic
@@ -665,6 +669,9 @@ final class CameraModel {
         dual.onState = { [weak self] s in
             guard let self, self.dualRunning else { return }
             self.cam = s
+        }
+        dual.onNotice = { [weak self] text in
+            self?.show(notice: text)
         }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
@@ -848,6 +855,7 @@ final class CameraModel {
         pushLUT()
         pushLook()
         pushAssist()
+        dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
         if wantsDual || dualRunning {
             syncBackend()
             if dualRunning { return }
@@ -1222,6 +1230,12 @@ final class CameraModel {
         }
         // スレートとタイムコード（F35）をファイルに入れる（プロのふつうのビデオ）
         if proVideo && !dualRunning { engine.setNextMetadata(recordMetadata()) }
+        // 録画の決まり（F37）：録画を始めたら色を固定する・コマが落ちたときの動き
+        if dualRunning {
+            dual.setRecordOptions(lockWB: settings.lockWBOnRecord, dropAction: settings.dropAction)
+        } else {
+            engine.setRecordOptions(lockWB: settings.lockWBOnRecord, dropAction: settings.dropAction)
+        }
         let start = dualRunning ? dual.startRecording : engine.startRecording
         start({ [weak self] in
             guard let self else { return }
@@ -1300,9 +1314,12 @@ final class CameraModel {
     func setNumbers(_ on: Bool) {
         hudTask?.cancel()
         hudTask = nil
+        // 電池の残り（F37）は帯を出しているあいだだけ見る
+        UIDevice.current.isBatteryMonitoringEnabled = on
         guard on else {
             exposure = nil
             remainingText = nil
+            batteryText = nil
             return
         }
         hudTask = Task { [weak self] in
@@ -1320,7 +1337,10 @@ final class CameraModel {
                 } else {
                     self.exposure = nil
                 }
-                if tick % 4 == 0 { self.updateRemaining() }
+                if tick % 4 == 0 {
+                    self.updateRemaining()
+                    self.updateBattery()
+                }
                 tick += 1
                 // プロのあいだは露出計（F22）を追えるように速く読む
                 try? await Task.sleep(for: .milliseconds(self.proActive ? 250 : 500))
@@ -1369,6 +1389,12 @@ final class CameraModel {
         case .document:
             remainingText = nil
         }
+    }
+
+    /// 電池の残り（F37）。読めない（-1）ときは出さない
+    private func updateBattery() {
+        let level = UIDevice.current.batteryLevel
+        batteryText = level >= 0 ? "電池 \(Int((level * 100).rounded()))%" : nil
     }
 
     /// 録画中、ファイルの増え方から録れる残りの時間を見積もり、少なければ注意を出す
@@ -1535,6 +1561,25 @@ final class CameraModel {
     var activePreset: Double {
         let z = (cam.displayZoom * 10).rounded() / 10
         return cam.zoomPresets.last { $0 <= z + 0.05 } ?? cam.zoomPresets.first ?? 1
+    }
+
+    // MARK: - 設定を最初に戻す（F37）
+
+    /// 設定を既定に戻して、カメラに当て直す。録画中はしない（設定の画面でもボタンを押せなくしている）。
+    /// 残すもの（プリセット・スレート・通しのタイムコード・初回案内、LUT のファイル、ロック中に撮った分）は AppSettings.resetToDefaults の説明
+    func resetSettings() {
+        guard !cam.recording else { return }
+        cancelCountdown()
+        if burstTask != nil { burstEnd() }
+        focusPoint = nil
+        // ライトは消してから（設定だけ「オフ」にすると、点いたままになる）
+        if cam.torchOn { engine.setTorch(false) }
+        let oldMic = settings.mic
+        settings.resetToDefaults()
+        // マイクを選んでいたときは、内蔵（自動）に戻す
+        if oldMic != settings.mic, let msg = MicRouter.apply(.auto) { show(notice: msg) }
+        dualSwapped = false
+        applyConfig(zoom: settings.zoom)
     }
 
     // MARK: - トグル（F6）

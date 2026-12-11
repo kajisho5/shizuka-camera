@@ -344,6 +344,12 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         }
     }
 
+    /// カメラの出力が、加工が遅れたコマを捨てたとき（alwaysDiscardsLateVideoFrames）。録画中なら記録から抜けたコマとして数える（F37）
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output === videoOutput else { return }
+        writer?.frameDropped()
+    }
+
     /// 左右を反転する（範囲は同じまま）
     private static func mirrorX(_ image: CIImage) -> CIImage {
         let e = image.extent
@@ -353,7 +359,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     // MARK: - 録画
 
     /// 録画を始める。angle は録る向き（RotationCoordinator の水平の角度）。結果は finished で返す（キューの上）
-    func startRecording(to url: URL, captureAngle: CGFloat, withAudio: Bool,
+    func startRecording(to url: URL, captureAngle: CGFloat, withAudio: Bool, dropAction: DropAction, onDrop: @escaping () -> Void,
                         started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         queue.async {
             let audio = withAudio ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
@@ -369,6 +375,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             self.recordingDate = look.date ? EraDate.text(for: Date()) : nil
             let effect = look.isEmpty ? "LUT" : cube == nil ? "写り" : "写りと LUT"
             self.writer = LUTMovieWriter(url: url, rotation: captureAngle - 90, audioSettings: audio, effect: effect,
+                                         dropAction: dropAction, onDrop: onDrop,
                                          started: started, finished: { result in
                 self.queue.async {
                     self.writer = nil
@@ -439,12 +446,19 @@ final class LUTMovieWriter {
     /// 記録の色（SDR、BT.709）
     static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
 
+    /// コマが落ちたときの動き（F37）と、録画中に知らせるとき 1 回だけ呼ぶもの（書き込みのキューの上で呼ぶ）
+    private let dropAction: DropAction
+    private let onDrop: (() -> Void)?
+
     init(url: URL, rotation: CGFloat, audioSettings: [String: Any]?, effect: String = "LUT",
+         dropAction: DropAction = .notify, onDrop: (() -> Void)? = nil,
          started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         self.url = url
         self.rotation = rotation
         self.audioSettings = audioSettings
         self.effect = effect
+        self.dropAction = dropAction
+        self.onDrop = onDrop
         self.started = started
         self.finished = finished
     }
@@ -513,7 +527,7 @@ final class LUTMovieWriter {
         }
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else {
-            dropped += 1
+            frameDropped()
             return nil
         }
         context.render(image, to: pb, bounds: CGRect(x: 0, y: 0, width: width, height: height),
@@ -524,11 +538,25 @@ final class LUTMovieWriter {
                 lastTime = time
                 return pb
             }
-            dropped += 1
+            frameDropped()
         } catch {
             fail(stoppedMessage(w.error ?? error))
         }
         return nil
+    }
+
+    /// コマが 1 つ落ちた（書き込みが詰まった、またはカメラの出力が遅れたコマを捨てた）。設定（F37）に合わせて止める・知らせる
+    func frameDropped() {
+        guard !finishing, !failed, hasStarted else { return }
+        dropped += 1
+        switch dropAction {
+        case .stop:
+            finish(note: "\(effect) を当てる処理が追いつかず、コマが落ちたので録画を止めました。そこまでを保存しました。")
+        case .notify:
+            if dropped == 1 { onDrop?() }
+        case .ignore:
+            break
+        }
     }
 
     func appendAudio(_ sb: CMSampleBuffer) {
@@ -552,10 +580,11 @@ final class LUTMovieWriter {
             finished(.failure("録画できませんでした（コマを書く前に止まりました）"))
             return
         }
-        close(w, at: last) { [url, finished, dropped, effect] ok, error in
+        close(w, at: last) { [url, finished, dropped, effect, dropAction] ok, error in
             if ok {
                 var notes = note.map { [$0] } ?? []
-                if dropped > 0 { notes.append("\(effect) を当てる処理が追いつかず、\(dropped) コマを落としました。") }
+                // 「何もしない」を選んでいるときは、落ちた数も知らせない（F37）
+                if dropped > 0, dropAction != .ignore { notes.append("\(effect) を当てる処理が追いつかず、\(dropped) コマを落としました。") }
                 finished(.recorded(url, note: notes.isEmpty ? nil : notes.joined(separator: "\n")))
             } else {
                 try? FileManager.default.removeItem(at: url)

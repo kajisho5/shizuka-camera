@@ -1100,3 +1100,40 @@ AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、qui
 - 回すもの：上の丸いボタンの記号、倍率の数字（プロのレンズ名も）、左下のサムネイル、右下の前後切り替え・入れ替え・画面を暗くする、「写り」の文字、「LUT」の文字（名前が付いているときは回さない）、タイマーの数字。
 - 回さないもの：記録形式・縦横比のカプセル、無音の表示、経過時間、数値の帯（プロも。横向きにすると帯からはみ出す）、知らせの文、モードの列、シート、プレビュー、構図の線。
 - P32 iPhone で確かめること：背面・前面それぞれで左右どちらに倒しても記号と数字が読める向きになるか（前面の向きは資料で確かめられていない）。倒すとき 0.3 秒で回るか、視差効果を減らすとすぐ切り替わるか。向きを固定すると固定した向きのままか。ボタンの押せる範囲が変わらないか。
+
+## F37 撮影の決まり・電池の残り・設定を最初に戻す（2026-12-11。実装した。実機での確認待ち）
+
+作り：
+
+- 設定：AppSettings の lockWBOnRecord・dropAction（DropAction、CaptureTypes.swift）・mirrorFront・distortionCorrection。ロック中の拡張へも CaptureContext で渡す。
+  画面は SettingsScreen の ShootingRulesSection と、いちばん下の「設定を最初に戻す」。
+- 色の固定：CaptureEngine.startRecording の最初（キューの上）で lockWhiteBalanceForRecording。プロは「いまの色で固定」と同じく、倍率を 1〜maxWhiteBalanceGain に収めてから
+  色温度・色かぶりに直し（temperatureAndTint）、wbGains で範囲を確かめてから setWhiteBalanceModeLocked。おまかせは倍率を渡さない whiteBalanceMode = .locked（いまの値のまま固定）。
+  録画が終わったら（始められなかったときも）releaseWhiteBalanceAfterRecording で、固定した値のままなら自動に戻す。DualCamera も .locked で同じ。
+- コマ落ち：LUTMovieWriter.frameDropped。書き込みの受け口が詰まったコマに加えて、LUTPipeline・DualCamera（後ろのカメラ）の didDrop も数える。
+  「止める」は finish(note:)（そこまで保存して、録画のアラートで理由）。「知らせて続ける」は 1 回目だけ CaptureEngine.dropNote を画面の知らせに出す。
+  MovieFileOutput（ふつうのビデオ）とタイムラプスはコマ落ちを知らせる仕組みがないので対象外。
+- 鏡：CaptureEngine.applyMirroring で、写真・MovieFileOutput・LUT と写りのコマ・タイムラプスの出力のつながりの automaticallyAdjustsVideoMirroring を切り、
+  前のカメラのときだけ設定の値にする。LUT のプレビューは今までどおり、受け取るコマの左右から FramePresenter の反転を決める（画面はいつも鏡）。確認の表示の出力は鏡のまま。
+  DualCamera は前のカメラのつながりを設定の値にする（プレビュー＝記録の合成なので小窓も同じ左右）。
+- 歪み補正：AVCaptureDevice.isGeometricDistortionCorrectionSupported／isGeometricDistortionCorrectionEnabled（iOS 13 から。Apple の資料で名前を確かめた）。
+  組み直しの中で lockForConfiguration して切り替える。行を出すかは CameraState.distortionCorrectionAvailable（背面の仮想・メイン・超広角・前面のどれかが対応）。
+- 電池：CameraModel.setNumbers で UIDevice.isBatteryMonitoringEnabled を帯と一緒にオン・オフし、2 秒ごとに batteryLevel を読む（-1 は出さない）。
+- 設定を最初に戻す：AppSettings.resetToDefaults が Key.all のうち Key.kept（初回案内・プリセット・選んだプリセット・スレート・通しのタイムコード）以外を消して、
+  登録した既定を読み直して 1 つずつ当てる。LUT のファイル（LUTStore）とロック中に撮った分の控え（PhotoLibrary の pending）は別の場所なので触らない。
+  CameraModel.resetSettings がライトを消し、マイクを内蔵に戻し、applyConfig で組み直す。
+
+確かめること（iPhone で）：
+
+- P33 シャッター音：「撮影の決まり」の 4 つをどれに変えても、写真・録画の開始と停止・録画中の静止画で音が鳴らないか（背面・前面、LUT・写りあり・なし）。
+- P34 色の固定：オンで、録画を始めてから照明の色を変えても（白い電球と昼の光など）録画中の色が変わらないか。止めたら自動に戻るか。
+  プロで録画中に WB の帯に固定した色温度が出るか。録画中に色温度を手で変えたら、止めてもその色のままか。オフのときは録画中も自動で変わるか。前後同時でも固定されるか。落ちないか（ビルド 46 の読み取りで落ちた件と同じ所を通る）。
+- P35 前のカメラの左右：既定（オン）で撮った写真とビデオが、前のビルドと同じ左右か（いままでの左右はコードからは決まっていなかった）。
+  オン・オフそれぞれで、写真・ビデオ・録画中の静止画・LUT を当てた写真とビデオ・写りを当てた写真とビデオ・日付を写し込んだ写真とビデオ（日付が読める向きで右下か）・タイムラプス・ポートレートを撮り、
+  保存したものの左右が設定どおりか。プレビューはどちらでも鏡のままか。ポートレートのボケの位置が顔に合うか。ロック中の拡張でも同じか。前後同時の小窓の左右。
+- P36 コマが落ちたとき：重い写り（1080p 30 で年代の写りなど）で録って、「止める」でそこまで保存されてアラートが出るか、「知らせて続ける」で録画中に 1 回だけ知らせが出て録り続けるか、「何もしない」で何も出ないか。
+  軽い LUT だけの録画で、didDrop を数えるようにしたことで落ちたと出すことが増えていないか。
+- P37 歪み補正：超広角（0.5 倍）でオフにすると端のゆがみが増え、写る範囲が少し広がるか。行が出ない機種があるか。
+- P38 電池：数値の帯に「電池 nn%」が出て、変わっていくか。帯を消すと出ないか。
+- P39 設定を最初に戻す：いろいろ変えてから戻すと、既定に戻り、カメラも背面・1 倍・写真で動き直すか。読み込んだ LUT・プリセット・スレートが残っているか。ロック中に撮った分がアプリを開いたときに入るか。
+  初回案内が出直さないか。録画中は押せないか。ライト・プロ・前後同時がオンのときに押しても落ちないか。

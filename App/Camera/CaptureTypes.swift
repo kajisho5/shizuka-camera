@@ -239,6 +239,30 @@ struct CaptureConfig: Equatable {
     var flicker: FlickerChoice = .off
     /// 音の記録の設定（F35。プロのふつうのビデオで MovieFileOutput に渡す）。nil はカメラの標準
     var audio: AudioRecordSettings?
+    /// 前のカメラの写真とビデオを鏡のまま（プレビューと同じ左右で）保存する（F37）
+    var mirrorFront = true
+    /// レンズの歪み補正（F37。対応するカメラだけで効く）
+    var distortionCorrection = true
+}
+
+/// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）
+enum DropAction: String, CaseIterable, Identifiable, Sendable {
+    /// 録画を止めて、そこまでを保存する
+    case stop
+    /// 録画中に 1 回だけ知らせて続ける。録り終えたら落ちた数も知らせる（いままでと同じ知らせ方に、録画中の 1 回を足したもの）
+    case notify
+    /// 知らせずに続ける
+    case ignore
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .stop: return "止める"
+        case .notify: return "知らせて続ける"
+        case .ignore: return "何もしない"
+        }
+    }
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

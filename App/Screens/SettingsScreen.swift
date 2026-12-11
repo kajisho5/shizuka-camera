@@ -18,9 +18,17 @@ struct SettingsScreen: View {
     var setPro: (@MainActor (Bool) -> Void)?
     /// カメラコントロールに値を割り当てられる機種か（F30）
     var controlsSupported = false
+    /// レンズの歪み補正に対応するカメラがあるか（F37。無ければ行を出さない）
+    var distortionSupported = false
+    /// 録画中か（設定を最初に戻すボタンを押せなくする）
+    var recording = false
+    /// 設定を最初に戻す（CameraModel.resetSettings。F37）。ロック中の拡張では nil（行を出さない）
+    var resetSettings: (@MainActor () -> Void)?
     @Environment(\.dismiss) private var dismiss
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
     @State private var locationRefused = false
+    /// 「設定を最初に戻す」の確かめ（F37）
+    @State private var confirmReset = false
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -75,6 +83,7 @@ struct SettingsScreen: View {
                     Text("LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported)
                 Section {
                     Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
                         ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
@@ -150,6 +159,21 @@ struct SettingsScreen: View {
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
+                if resetSettings != nil {
+                    Section {
+                        Button("設定を最初に戻す", role: .destructive) { confirmReset = true }
+                            .disabled(recording)
+                    } footer: {
+                        Text(recording ? "録画中は戻せません。" : "撮り方・記録形式・表示などの設定を、入れたときの状態に戻します。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+            }
+            .confirmationDialog("設定を最初に戻しますか？", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("最初に戻す", role: .destructive) { resetSettings?() }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text("読み込んだ LUT、プリセット、スレートと通しのタイムコード、ロック中に撮った写真とビデオは消えません。")
             }
             .onChange(of: settings.location, initial: true) { _, on in checkLocation(turnedOn: on) }
             .onChange(of: location.status) { _, _ in checkLocation(turnedOn: settings.location) }
@@ -199,4 +223,31 @@ struct NoticeScreen: View {
 enum SiteLinks {
     static let support = URL(string: "https://shizuka-camera.seventh-well.com/")!
     static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
+}
+
+/// 撮影の決まり（F37）：録画の色の固定・コマ落ちの動き・前のカメラの左右・レンズの歪み補正
+private struct ShootingRulesSection: View {
+    @Bindable var settings: AppSettings
+    let distortionSupported: Bool
+
+    var body: some View {
+        Section {
+            Toggle("録画を始めたら色を固定", isOn: $settings.lockWBOnRecord)
+            Picker("コマが落ちたとき", selection: $settings.dropAction) {
+                ForEach(DropAction.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Toggle("前のカメラを鏡のまま保存", isOn: $settings.mirrorFront)
+            if distortionSupported {
+                Toggle("レンズの歪み補正", isOn: $settings.distortionCorrection)
+            }
+        } header: {
+            Text("撮影の決まり")
+        } footer: {
+            Text(distortionSupported
+                 ? "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。"
+                 : "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。")
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
 }

@@ -65,6 +65,8 @@ struct CameraState: Equatable {
     var photoHeight: Int32 = 0
     /// 48MP のあいだ 0.5 倍（超広角）を選べるか
     var ultraWideIn48 = false
+    /// レンズの歪み補正に対応するカメラがある（F37。設定に行を出す）
+    var distortionCorrectionAvailable = false
     /// 24MP で使える望遠の倍率（無ければ nil）。記録形式のシートの説明に使う
     var telephotoZoom: Double?
     /// いまの構成で Apple ProRAW を使えるか（F13）
@@ -288,6 +290,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 熱で録画を止めたときの知らせ（F19。写りを当てた録画）
     static let heatStopNote = "端末が熱くなったため、録画を止めて、そこまでを保存しました。"
+    /// 1 コマずつ加工する録画でコマが落ち始めたときの知らせ（F37「知らせて続ける」。録画中に 1 回）
+    static let dropNote = "処理が追いつかず、コマが落ちています。録画は続けます"
+
+    // 録画の決まり（F37。キューの上で触る）
+    /// 録画を始めたら色を固定する
+    private var lockWBOnRecord = false
+    /// 1 コマずつ加工する録画（LUT・写り・シネマティック）でコマが落ちたときの動き
+    private var dropAction: DropAction = .notify
+    /// 録画を始めたときに固定した色（止めたら、変えられていなければ自動に戻す）
+    private enum RecordWBLock {
+        /// プロ：手動の色温度と色かぶりにした（画面にも手動の値として出る）
+        case manual(kelvin: Float, tint: Float)
+        /// おまかせ：カメラのいまの色のまま固定した
+        case device(AVCaptureDevice)
+    }
+    private var recordWBLock: RecordWBLock?
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
@@ -528,6 +546,34 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return Self.format(of: u, photo: PhotoResolution.mp48.dimensions) != nil
     }
 
+    /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
+    private func applyMirroring(front mirrored: Bool) {
+        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output]
+        for o in outputs where session.outputs.contains(o) {
+            guard let conn = o.connection(with: .video), conn.isVideoMirroringSupported else { continue }
+            conn.automaticallyAdjustsVideoMirroring = false
+            if conn.isVideoMirrored != mirrored { conn.isVideoMirrored = mirrored }
+        }
+    }
+
+    /// レンズの歪み補正を切り替える（F37。キューの上で）。対応しないカメラでは何もしない
+    private func applyDistortionCorrection(_ d: AVCaptureDevice, on: Bool) {
+        guard d.isGeometricDistortionCorrectionSupported, d.isGeometricDistortionCorrectionEnabled != on else { return }
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            announce("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+            return
+        }
+        d.isGeometricDistortionCorrectionEnabled = on
+        d.unlockForConfiguration()
+    }
+
+    /// 歪み補正に対応するカメラがあるか（設定に行を出すか。F37）
+    private func distortionCorrectionAvailable() -> Bool {
+        [virtualBack(), mainBack(), ultraBack(), frontCamera()].contains { $0?.isGeometricDistortionCorrectionSupported == true }
+    }
+
     /// 構成をまとめて組み直す。キューの上で呼ぶ。
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
         // 呼び出し側は組み直しのあとで publish するので、画面には組み直しが終わってから届く
@@ -535,6 +581,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.cinematicFailed = false
         let photoOptions = computePhotoOptions()
         state.photoOptions = photoOptions
+        state.distortionCorrectionAvailable = distortionCorrectionAvailable()
         computeVideoKinds()
         state.mode = c.mode
         if state.lensStops.isEmpty { state.lensStops = computeLensStops() }
@@ -691,6 +738,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(lut.videoOutput) {
             session.removeOutput(lut.videoOutput)
         }
+        // 前のカメラの左右（F37）：写真・ビデオ・LUT と写りのコマ・タイムラプスを、設定に合わせてそろえる。
+        // 自動（automaticallyAdjustsVideoMirroring）に任せず、毎回はっきり決める。プレビュー（と確認の表示）はいつも鏡のまま
+        applyMirroring(front: device?.position == .front && c.mirrorFront)
+        // レンズの歪み補正（F37）。対応するカメラだけ
+        if let device { applyDistortionCorrection(device, on: c.distortionCorrection) }
         // ポートレートのプレビューのボケ（F19）：レンズを選んでいるあいだだけ、粗い奥行きの出力をつなぐ。
         // つなげない機種・重くてやめたあとは、つながない（プレビューにはボケを出さず、画面の文でそう伝える）
         var liveDepth = false
@@ -1723,8 +1775,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 録画を始める。録画の開始・終了は音が鳴らない（Phase 0 の T4a）。
     /// started は録り始めた時、finished はファイルを閉じた時（どちらもメインスレッド）。
-    func startRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
+    func startRecording(started: @escaping @MainActor () -> Void, finished original: @escaping @MainActor (RecordingResult) -> Void) {
         queue.async {
+            // 録画を始めたら色を固定する（F37）。固定したときは、録画が終わったら（始められなかったときも）戻す
+            let locked = self.state.mode == .video && !self.isRecording && self.lockWhiteBalanceForRecording()
+            let finished: @MainActor (RecordingResult) -> Void = locked ? { result in
+                self.queue.async { self.releaseWhiteBalanceAfterRecording() }
+                original(result)
+            } : original
             // タイムラプス（F33）
             if self.state.mode == .video, !self.isRecording, self.state.video?.kind == .timelapse {
                 self.startTimelapse(started: started, finished: finished)
@@ -1798,7 +1856,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard self.lutRecording, self.lutRecordingID == id else { return }
             self.lut.stopIfNotStarted()
         }
-        lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, started: {
+        lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, dropAction: dropAction, onDrop: {
+            self.queue.async {
+                self.announce(Self.dropNote)
+                self.publish()
+            }
+        }, started: {
             self.queue.async {
                 self.state.recording = true
                 self.publish()
@@ -1819,6 +1882,80 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+        }
+    }
+
+    /// 録画の決まり（F37）：色の固定とコマ落ちの動き。録画を始める前に呼ぶ（次の録画から効く）
+    func setRecordOptions(lockWB: Bool, dropAction: DropAction) {
+        queue.async {
+            self.lockWBOnRecord = lockWB
+            self.dropAction = dropAction
+        }
+    }
+
+    /// 録画を始めるときに、自動の色をいまの色で固定する（キューの上で）。固定したら true。
+    /// プロでは「いまの色で固定」（lockWhiteBalanceToCurrent）と同じく、倍率を 1〜maxWhiteBalanceGain に収めてから
+    /// 色温度と色かぶりに直し（temperatureAndTint）、範囲に入る倍率だけで固定する。おまかせ（と範囲に入らないとき）は、
+    /// 倍率を渡さずにいまの値のまま固定する方式（locked）にする（倍率が範囲の外で例外になることがない）
+    private func lockWhiteBalanceForRecording() -> Bool {
+        recordWBLock = nil
+        guard lockWBOnRecord, let d = device else { return false }
+        if state.pro.on {
+            // 手動の色を選んでいるときは、その色のまま（固定しない）
+            guard manual.kelvin == nil else { return false }
+            if state.pro.ranges.whiteBalance, let tt = Self.temperatureAndTint(d), tt.temperature.isFinite, tt.tint.isFinite {
+                let before = manual
+                manual.kelvin = (tt.temperature / 10).rounded() * 10
+                manual.tint = tt.tint.rounded()
+                if wbGains(d) != nil {
+                    applyManual(d, was: before)
+                    publish()
+                    // 当てられなかったとき（applyManual が理由を出して自動に戻した）は固定していない
+                    guard let k = manual.kelvin else { return false }
+                    recordWBLock = .manual(kelvin: k, tint: manual.tint)
+                    return true
+                }
+                manual = before
+            }
+        }
+        guard d.whiteBalanceMode == .continuousAutoWhiteBalance, d.isWhiteBalanceModeSupported(.locked) else { return false }
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            announce("色を固定できませんでした（\(error.localizedDescription)）")
+            publish()
+            return false
+        }
+        d.whiteBalanceMode = .locked
+        d.unlockForConfiguration()
+        recordWBLock = .device(d)
+        return true
+    }
+
+    /// 録画で固定した色を自動に戻す（キューの上で）。録画中に手で色を変えていたら、その色のまま
+    private func releaseWhiteBalanceAfterRecording() {
+        guard let lock = recordWBLock else { return }
+        recordWBLock = nil
+        switch lock {
+        case .manual(let kelvin, let tint):
+            guard let d = device, manual.kelvin == kelvin, manual.tint == tint else { return }
+            let before = manual
+            manual.kelvin = nil
+            manual.tint = 0
+            applyManual(d, was: before)
+            publish()
+        case .device(let d):
+            guard d === device, manual.kelvin == nil, d.whiteBalanceMode == .locked,
+                  d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) else { return }
+            do {
+                try d.lockForConfiguration()
+            } catch {
+                announce("色を自動に戻せませんでした（\(error.localizedDescription)）")
+                publish()
+                return
+            }
+            d.whiteBalanceMode = .continuousAutoWhiteBalance
+            d.unlockForConfiguration()
         }
     }
 

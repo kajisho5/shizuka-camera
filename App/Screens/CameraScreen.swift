@@ -145,6 +145,9 @@ struct CameraScreen: View {
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
+        // 前のカメラの左右とレンズの歪み補正（F37）
+        .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
+        .onChange(of: settings.distortionCorrection) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
         .onChange(of: settings.mode) { _, _ in closeStrips() }
@@ -220,7 +223,17 @@ struct CameraScreen: View {
                        openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
                        proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
                        setPro: settingsSetPro,
-                       controlsSupported: model.cam.pro.controlsSupported)
+                       controlsSupported: model.cam.pro.controlsSupported,
+                       distortionSupported: model.cam.distortionCorrectionAvailable,
+                       recording: model.cam.recording,
+                       resetSettings: settingsReset)
+    }
+
+    /// 設定の「設定を最初に戻す」（F37。ロック中の拡張では出さない。拡張の設定はアプリから渡されるため）
+    private var settingsReset: (@MainActor () -> Void)? {
+        if model.host.locked { return nil }
+        let m = model
+        return { m.resetSettings() }
     }
 
     /// 設定の「撮り方」（ロック中の拡張では出さない）
@@ -768,7 +781,7 @@ struct CameraScreen: View {
                     // 日付を写し込むあいだ（F20）は、プレビューの右下の日付を隠さないように下の行を上げる
                     .padding(.bottom, dateLift(size: size))
                     if showsNumbers {
-                        NumbersBottomBand(remaining: model.remainingText,
+                        NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
                                           angle: settings.level && !level.flat ? level.angle : nil,
                                           audio: isVideo && model.proActive ? model.audioLevels : nil,
                                           ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
@@ -1353,6 +1366,8 @@ private struct NumbersTopBand: View {
 /// 数値の帯の下段：残り（枚数・時間の目安）と水平の角度
 private struct NumbersBottomBand: View {
     let remaining: String?
+    /// 電池の残り（F37）。読めないときは nil
+    var battery: String?
     /// 水準器がオフ、または画面が上か下を向いているときは nil
     let angle: Double?
     /// 音声のレベル（F28。プロのビデオだけ）
@@ -1366,6 +1381,11 @@ private struct NumbersBottomBand: View {
             Text(remaining ?? "残り —")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
+            if let battery {
+                Text(battery)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.dim)
+            }
             Spacer(minLength: 8)
             if let audio {
                 AudioMeter(levels: audio, ppm: ppm, reference: reference)

@@ -94,6 +94,28 @@ final class AppSettings {
         static let assignButtons = "pro.assignButtons"
         static let presets = "pro.presets"
         static let presetSelected = "pro.presetSelected"
+        static let lockWBOnRecord = "settings.lockWBOnRecord"
+        static let dropAction = "settings.dropAction"
+        static let mirrorFront = "settings.mirrorFront"
+        static let distortionCorrection = "settings.distortionCorrection"
+
+        /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
+        static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
+        /// AppSettings が UserDefaults に書くすべての値（autoGuide・safeZone も含む）
+        static let all: [String] = [
+            onboarded, grid, level, haptic, dim, timer, torch, front, zoom, mode, photoResolution,
+            videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
+            docAuto, aspect, raw, burst, videoLog, videoKind, mic, lut, lutStrengths, dual, dualCorner,
+            lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
+            numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
+            peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
+            controlAssignment, videoNTSC, videoCodec, proResKind, bitrate, stabilization, flicker,
+            timelapseInterval, timelapseLength, falseColor, falseColorLegend, meterRGB, guideColor,
+            guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
+            audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
+            slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
+            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection,
+        ]
     }
 
     private let defaults: UserDefaults
@@ -303,6 +325,16 @@ final class AppSettings {
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
+    // 撮影の決まり（F37）
+    /// 録画を始めたら色（ホワイトバランス）を固定する。自動のときだけ効く。既定はオフ
+    var lockWBOnRecord: Bool { didSet { defaults.set(lockWBOnRecord, forKey: Key.lockWBOnRecord) } }
+    /// LUT・写り・前後同時の録画でコマが落ちたときの動き。既定は知らせて続ける（いままでと同じ。止めずに、録り終えたら落ちた数を知らせる）
+    var dropAction: DropAction { didSet { defaults.set(dropAction.rawValue, forKey: Key.dropAction) } }
+    /// 前のカメラの写真とビデオを、プレビューと同じ鏡のまま保存する。既定はオン（前後同時撮影がいままで鏡のまま記録していたのと同じ）
+    var mirrorFront: Bool { didSet { defaults.set(mirrorFront, forKey: Key.mirrorFront) } }
+    /// レンズの歪み補正（対応するカメラだけ）。既定はオン（カメラの既定と同じ）
+    var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
+
     /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
     /// 小窓の置き場所。既定は左上（design-spec §2）
@@ -333,6 +365,8 @@ final class AppSettings {
             Key.timecode: TimecodeMode.run.rawValue, Key.timecodeRun: 0.0, Key.fileNaming: FileNaming.date.rawValue,
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
+            Key.lockWBOnRecord: false, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
+            Key.distortionCorrection: true,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
@@ -430,6 +464,48 @@ final class AppSettings {
         bracket = defaults.bool(forKey: Key.bracket)
         recordExternal = defaults.bool(forKey: Key.recordExternal)
         controlAssignment = ControlAssignment(rawValue: defaults.string(forKey: Key.controlAssignment) ?? "") ?? .bias
+        lockWBOnRecord = defaults.bool(forKey: Key.lockWBOnRecord)
+        dropAction = DropAction(rawValue: defaults.string(forKey: Key.dropAction) ?? "") ?? .notify
+        mirrorFront = defaults.bool(forKey: Key.mirrorFront)
+        distortionCorrection = defaults.bool(forKey: Key.distortionCorrection)
+    }
+
+    /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
+    /// LUT のファイルとロック中に撮った分は UserDefaults の外（ファイルと PhotoLibrary の控え）なので触らない。
+    /// カメラに当て直すのは呼ぶ側（CameraModel.resetSettings）
+    func resetToDefaults() {
+        for key in Key.all where !Key.kept.contains(key) {
+            defaults.removeObject(forKey: key)
+        }
+        // 消したあとの値（登録した既定）を読み直して、1 つずつ当てる（画面が変わりを受け取れるように）
+        let d = AppSettings(defaults: defaults)
+        // 先にプロを戻す（プロを出るときに構図の線を戻す仕組みの控えは消してあるので、線と枠は下で既定にする）
+        pro = d.pro
+        grid = d.grid; guideLine = d.guideLine; guideFrame = d.guideFrame
+        triangleTurn = d.triangleTurn; spiralTurn = d.spiralTurn
+        level = d.level; numbers = d.numbers; location = d.location; haptic = d.haptic; dim = d.dim
+        timer = d.timer; torch = d.torch; front = d.front; zoom = d.zoom; mode = d.mode
+        photoResolution = d.photoResolution; docAuto = d.docAuto; aspect = d.aspect; raw = d.raw; burst = d.burst
+        video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
+        stabilization = d.stabilization; flicker = d.flicker
+        timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength
+        falseColor = d.falseColor; falseColorLegend = d.falseColorLegend; meterRGB = d.meterRGB
+        guideColor = d.guideColor; guideOpacity = d.guideOpacity; safeArea = d.safeArea
+        rackPositions = d.rackPositions; rackDuration = d.rackDuration
+        audioFormat = d.audioFormat; audioChannels = d.audioChannels; audioRate = d.audioRate
+        audioMeter = d.audioMeter; audioReference = d.audioReference; timecode = d.timecode
+        fileNaming = d.fileNaming; videoDestination = d.videoDestination; proxy = d.proxy; slateInFile = d.slateInFile
+        desqueeze = d.desqueeze; assignButtons = d.assignButtons
+        videoKind = d.videoKind; mic = d.mic; lut = d.lut; lutStrengths = d.lutStrengths
+        lookBody = d.lookBody; lookLens = d.lookLens; lookStrengths = d.lookStrengths; lookLensSide = d.lookLensSide
+        eraDate = d.eraDate; portrait = d.portrait; portrait48 = d.portrait48; cinematic4K = d.cinematic4K
+        proLens = d.proLens; proPhoto48 = d.proPhoto48; peaking = d.peaking; zebra = d.zebra
+        brightnessMeter = d.brightnessMeter; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
+        videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
+        recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
+        dual = d.dual; dualCorner = d.dualCorner
+        lockWBOnRecord = d.lockWBOnRecord; dropAction = d.dropAction; mirrorFront = d.mirrorFront
+        distortionCorrection = d.distortionCorrection
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
@@ -473,7 +549,9 @@ final class AppSettings {
                        lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength),
                        eraDate: eraDate,
                        guideLine: guideLine.rawValue, guideFrame: guideFrame.rawValue,
-                       triangleTurn: triangleTurn, spiralTurn: spiralTurn)
+                       triangleTurn: triangleTurn, spiralTurn: spiralTurn,
+                       mirrorFront: mirrorFront, distortionCorrection: distortionCorrection,
+                       lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -517,6 +595,11 @@ final class AppSettings {
         aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3
         raw = c.raw ?? false
         burst = c.burst ?? false
+        // 撮影の決まり（F37）。F37 より前のアプリが渡した設定には無いので、そのときは既定
+        mirrorFront = c.mirrorFront ?? true
+        distortionCorrection = c.distortionCorrection ?? true
+        lockWBOnRecord = c.lockWBOnRecord ?? false
+        dropAction = c.dropAction.flatMap(DropAction.init(rawValue:)) ?? .notify
         torch = false
         onboarded = true
     }

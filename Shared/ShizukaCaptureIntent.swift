@@ -60,4 +60,9 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var guideFrame: String?
     var triangleTurn: Int?
     var spiralTurn: Int?
+    /// 撮影の決まり（F37）：前のカメラを鏡のまま保存・レンズの歪み補正・録画を始めたら色を固定・コマが落ちたときの動き（DropAction）
+    var mirrorFront: Bool?
+    var distortionCorrection: Bool?
+    var lockWBOnRecord: Bool?
+    var dropAction: String?
 }

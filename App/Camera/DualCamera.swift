@@ -50,6 +50,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     let presenter = FramePresenter()
     /// 状態が変わったとき（メインスレッド）
     var onState: (@MainActor (CameraState) -> Void)?
+    /// 画面に 1 行の知らせを出したいとき（メインスレッド。F37 のコマ落ち・色の固定など）
+    var onNotice: (@MainActor (String) -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "shizuka.dual.session")
     private let queue = DispatchQueue(label: "shizuka.dual.frames", qos: .userInitiated)
@@ -73,6 +75,18 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// 端末が熱いあいだ、写りの重い効果（輪郭）を外す
     private var light = false
     private var pressureObservation: NSKeyValueObservation?
+    // F37（sessionQueue の上で触る）
+    /// つないだ 2 つのカメラと、前のカメラのつながり
+    private var devices: [AVCaptureDevice] = []
+    private var frontConnection: AVCaptureConnection?
+    /// 前のカメラを鏡のまま記録する・レンズの歪み補正
+    private var mirrorFront = true
+    private var distortionCorrection = true
+    /// 録画を始めたら色を固定する。固定したカメラ（止めたら自動に戻す）
+    private var lockWBOnRecord = false
+    private var wbLockedByRecording: [AVCaptureDevice] = []
+    /// コマが落ちたときの動き（lock で守る）
+    private var dropAction: DropAction = .notify
 
     // コマ（queue の上で触る）
     private var latestBack: CIImage?
@@ -126,6 +140,78 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         bodyStrength = strength
         self.date = date
         lock.unlock()
+    }
+
+    /// 前のカメラの左右と歪み補正（F37）。つないだあとなら、すぐ当て直す。
+    /// 同時撮影のプレビューは記録する合成の画そのものなので、小窓の左右も記録と同じになる
+    func setCaptureOptions(mirrorFront: Bool, distortionCorrection: Bool) {
+        sessionQueue.async {
+            self.mirrorFront = mirrorFront
+            self.distortionCorrection = distortionCorrection
+            if self.configured { self.applyCaptureOptions() }
+        }
+    }
+
+    /// 録画の決まり（F37）：色の固定とコマ落ちの動き。録画を始める前に呼ぶ
+    func setRecordOptions(lockWB: Bool, dropAction: DropAction) {
+        lock.lock()
+        self.dropAction = dropAction
+        lock.unlock()
+        sessionQueue.async { self.lockWBOnRecord = lockWB }
+    }
+
+    /// sessionQueue の上で
+    private func applyCaptureOptions() {
+        if let c = frontConnection, c.isVideoMirroringSupported, c.isVideoMirrored != mirrorFront {
+            session.beginConfiguration()
+            c.automaticallyAdjustsVideoMirroring = false
+            c.isVideoMirrored = mirrorFront
+            session.commitConfiguration()
+        }
+        for d in devices where d.isGeometricDistortionCorrectionSupported && d.isGeometricDistortionCorrectionEnabled != distortionCorrection {
+            do {
+                try d.lockForConfiguration()
+                d.isGeometricDistortionCorrectionEnabled = distortionCorrection
+                d.unlockForConfiguration()
+            } catch {
+                notice("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+            }
+        }
+    }
+
+    /// 録画を始めるときに、自動の色をいまの色で固定する（sessionQueue の上で）。
+    /// 倍率の値は渡さず、いまの値のまま固定する方式（locked）なので、倍率が範囲の外で例外になることはない
+    private func lockWhiteBalanceForRecording() {
+        wbLockedByRecording = []
+        guard lockWBOnRecord else { return }
+        for d in devices where d.whiteBalanceMode == .continuousAutoWhiteBalance && d.isWhiteBalanceModeSupported(.locked) {
+            do {
+                try d.lockForConfiguration()
+                d.whiteBalanceMode = .locked
+                d.unlockForConfiguration()
+                wbLockedByRecording.append(d)
+            } catch {
+                notice("色を固定できませんでした（\(error.localizedDescription)）")
+            }
+        }
+    }
+
+    /// 録画で固定した色を自動に戻す（sessionQueue の上で）。固定したものだけ戻す
+    private func releaseWhiteBalanceAfterRecording() {
+        for d in wbLockedByRecording where d.whiteBalanceMode == .locked && d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            do {
+                try d.lockForConfiguration()
+                d.whiteBalanceMode = .continuousAutoWhiteBalance
+                d.unlockForConfiguration()
+            } catch {
+                notice("色を自動に戻せませんでした（\(error.localizedDescription)）")
+            }
+        }
+        wbLockedByRecording = []
+    }
+
+    private func notice(_ text: String) {
+        Task { @MainActor [onNotice] in onNotice?(text) }
     }
 
     private func publish() {
@@ -187,8 +273,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             for c in addedConnections { session.removeConnection(c) }
             for o in addedOutputs { session.removeOutput(o) }
             for i in addedInputs { session.removeInput(i) }
+            devices = []
+            frontConnection = nil
             return why
         }
+        devices = []
+        frontConnection = nil
         for (dev, out, mirror) in [(back, backOut, false), (front, frontOut, true)] {
             guard let fmt = Self.format(dev) else { return fail("同時撮影に使える形式が見つかりません") }
             do {
@@ -217,16 +307,27 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             session.addConnection(conn)
             addedConnections.append(conn)
             if !mirror { observePressure(dev) }
-            // 縦向きで受け取る。前面は鏡に映したように（画面のプレビューと同じ）
+            // 縦向きで受け取る。前面は設定（F37「鏡のまま保存」。既定は鏡に映したように）に合わせる
             if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
             if conn.isVideoMirroringSupported {
                 conn.automaticallyAdjustsVideoMirroring = false
-                conn.isVideoMirrored = mirror
+                conn.isVideoMirrored = mirror && mirrorFront
             }
+            if mirror { frontConnection = conn }
+            devices.append(dev)
         }
         // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）
         if session.hardwareCost > 1 {
             return fail("この機種では、この画質で前と後ろを同時に録れません")
+        }
+        for d in devices where d.isGeometricDistortionCorrectionSupported && d.isGeometricDistortionCorrectionEnabled != distortionCorrection {
+            do {
+                try d.lockForConfiguration()
+                d.isGeometricDistortionCorrectionEnabled = distortionCorrection
+                d.unlockForConfiguration()
+            } catch {
+                notice("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+            }
         }
         return nil
     }
@@ -366,6 +467,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         presenter.present(out)
     }
 
+    /// カメラの出力が、合成が遅れたコマを捨てたとき。後ろのカメラ（記録の時計）のコマなら、記録から抜けたコマとして数える（F37）
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output === backOut else { return }
+        writer?.frameDropped()
+    }
+
     /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す
     static func compose(big: CIImage, small: CIImage, corner: PiPCorner) -> CIImage {
         let ext = big.extent
@@ -404,12 +511,14 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         sessionQueue.async {
             let withAudio = self.micInput != nil
+            // 録画を始めたら色を固定する（F37。自動のときだけ）
+            self.lockWhiteBalanceForRecording()
             self.queue.async {
                 guard !self.recording else { return }
                 self.recording = true
                 let audio = withAudio ? self.audioOut.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
                 self.lock.lock()
-                let (hasLook, hasLUT, date) = (self.body != nil, self.cube != nil, self.date)
+                let (hasLook, hasLUT, date, dropAction) = (self.body != nil, self.cube != nil, self.date, self.dropAction)
                 self.recordingLight = self.light
                 self.lock.unlock()
                 // 年代の写り（F20）：動きの規則と日付を録画ごとに決める
@@ -420,7 +529,9 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.recordingDate = date ? EraDate.text(for: Date()) : nil
                 let effect = !hasLook ? "LUT" : hasLUT ? "写りと LUT" : "写り"
                 // 縦向きのコマをそのまま記録する（回さない）
-                self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, started: {
+                self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, dropAction: dropAction, onDrop: {
+                    self.notice(CaptureEngine.dropNote)
+                }, started: {
                     self.sessionQueue.async {
                         self.state.recording = true
                         self.publish()
@@ -435,6 +546,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                     }
                     self.sessionQueue.async {
                         self.state.recording = false
+                        self.releaseWhiteBalanceAfterRecording()
                         self.publish()
                     }
                     Task { @MainActor in finished(result) }
