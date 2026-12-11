@@ -195,8 +195,15 @@ struct CameraScreen: View {
         SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
                        openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
                        proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
-                       setPro: model.host.locked ? nil : { model.setPro($0, fromSettings: true) },
+                       setPro: settingsSetPro,
                        controlsSupported: model.cam.pro.controlsSupported)
+    }
+
+    /// 設定の「撮り方」（ロック中の拡張では出さない）
+    private var settingsSetPro: (@MainActor (Bool) -> Void)? {
+        if model.host.locked { return nil }
+        let m = model
+        return { on in m.setPro(on, fromSettings: true) }
     }
 
     /// プロの設定と状態が変わったとき
