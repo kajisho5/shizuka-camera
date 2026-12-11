@@ -104,6 +104,8 @@ struct CameraScreen: View {
         .background(Theme.ground.ignoresSafeArea())
         // カメラ画面だけ常に暗くする（シートとビューアはシステムの外観に従う）
         .environment(\.colorScheme, .dark)
+        // 横に持ったとき、小さな部品だけを持ち方に合わせて回す（RotatesWithDevice）
+        .environment(\.deviceTurn, deviceTurn)
         .statusBarHidden(true)
         // プロ（F21〜F30）の変化を受ける（本体の式が長くなりすぎないよう、見えない部品にまとめた）
         .background(proObservers)
@@ -326,6 +328,11 @@ struct CameraScreen: View {
         .padding(.horizontal, 16)
     }
 
+    /// 部品を回す角度（記録の向きから。前後同時撮影は縦のまま）
+    private var deviceTurn: Double {
+        DeviceTurn.degrees(captureAngle: model.captureAngle, dual: model.dualRunning)
+    }
+
     private func closeStrips() {
         lutOpen = false
         lookOpen = false
@@ -432,6 +439,7 @@ struct CameraScreen: View {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(on ? Color.black : Theme.ink)
+                .rotatesWithDevice()
                 .frame(width: 40, height: 40)
                 .camGlass(Circle(), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
                 .frame(width: 44, height: 44)
@@ -774,6 +782,7 @@ struct CameraScreen: View {
                         .foregroundStyle(Theme.ink)
                         .shadow(color: .black.opacity(0.4), radius: 8)
                         .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                        .rotatesWithDevice()
                         .accessibilityLabel("あと \(c) 秒")
                         .allowsHitTesting(false)
                 }
@@ -991,6 +1000,7 @@ struct CameraScreen: View {
                     Image(systemName: "rectangle.2.swap")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Theme.ink)
+                        .rotatesWithDevice()
                         .frame(width: 48, height: 48)
                         .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 }
@@ -1010,6 +1020,7 @@ struct CameraScreen: View {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Theme.ink)
+                        .rotatesWithDevice()
                         .frame(width: 48, height: 48)
                         .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 }
@@ -1103,6 +1114,8 @@ private struct ZoomPill: View {
                         }
                     }
                     .foregroundStyle(Theme.ink)
+                    // 数字（とレンズの名前）だけを回す。どちらも短いので、丸・カプセルの内側に収まる
+                    .rotatesWithDevice()
                     .frame(width: 50, height: 44)
                     .background(Group {
                         if caption != nil {
@@ -1458,6 +1471,8 @@ private struct ThumbnailButton: View {
                         .background(Color.black.opacity(0.45).clipShape(RoundedRectangle(cornerRadius: 10)))
                 }
             }
+            // 正方形なので、回しても枠は変わらない
+            .rotatesWithDevice()
         }
         .buttonStyle(.plain)
         .accessibilityLabel("写真")

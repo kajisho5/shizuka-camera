@@ -22,6 +22,8 @@ struct LookButton: View {
             Text("写り")
                 .font(.footnote.weight(.bold))
                 .foregroundStyle(on ? Color.black : Theme.ink)
+                // 文字だけを回す（2 文字なので、横向きにしてもカプセルの高さに収まる）
+                .rotatesWithDevice()
                 .frame(width: 58, height: 34)
                 .camGlass(Capsule(), fill: on ? Theme.ink : nil, interactive: true)
                 .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && !on ? 0.9 : 0), lineWidth: 1))

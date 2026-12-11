@@ -60,6 +60,7 @@ struct DimButton: View {
             Image(systemName: "moon.fill")
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Theme.ink)
+                .rotatesWithDevice()
                 .frame(width: 48, height: 48)
                 .camGlass(Circle(), fallback: Theme.surf, interactive: true)
         }

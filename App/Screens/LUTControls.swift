@@ -49,6 +49,8 @@ struct LUTButton: View {
         .fixedSize()
         .font(.footnote.weight(.semibold))
         .foregroundStyle(name != nil ? Color.black : Theme.ink)
+        // 「LUT」の 3 文字だけのときは文字を回す。名前や印が付くと横向きではカプセルからはみ出すので回さない
+        .rotatesWithDevice(name == nil)
         .padding(.horizontal, 12)
         .frame(minHeight: 32)
         .camGlass(Capsule(), fill: name != nil ? Theme.ink : nil, interactive: true)
