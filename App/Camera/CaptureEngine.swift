@@ -1943,12 +1943,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(nil) }
                 return
             }
-            let gains = d.deviceWhiteBalanceGains
-            let tt = d.temperatureAndTintValues(for: gains)
+            let tt = Self.temperatureAndTint(d)
             let r = ExposureReading(iso: d.iso, duration: d.exposureDuration.seconds,
-                                    kelvin: tt.temperature.isFinite ? tt.temperature : nil,
+                                    kelvin: tt.flatMap { $0.temperature.isFinite ? $0.temperature : nil },
                                     bias: d.exposureTargetBias, offset: d.exposureTargetOffset,
-                                    lensPosition: d.lensPosition, tint: tt.tint.isFinite ? tt.tint : nil,
+                                    lensPosition: d.lensPosition, tint: tt.flatMap { $0.tint.isFinite ? $0.tint : nil },
                                     aperture: d.lensAperture)
             Task { @MainActor in done(r) }
         }
@@ -2456,12 +2455,23 @@ extension CaptureEngine {
         s.value = v
     }
 
+    /// いまの WB の倍率を色温度と色かぶりに直す。temperatureAndTintValues(for:) は、どれかの倍率が 1.0〜maxWhiteBalanceGain の外だと
+    /// 例外を投げて落ちる（Apple の説明。ビルド 46 の実機で、プロにしたとき読み取りで落ちた）。実際の倍率は一瞬範囲の外に出ることがあるので、
+    /// Apple の手動カメラの見本（AVCamManual の normalizedGains）と同じく範囲に収めてから直す。数でない倍率のときは nil
+    static func temperatureAndTint(_ d: AVCaptureDevice) -> AVCaptureDevice.WhiteBalanceTemperatureAndTintValues? {
+        let g = d.deviceWhiteBalanceGains
+        let m = d.maxWhiteBalanceGain
+        guard m >= 1, [g.redGain, g.greenGain, g.blueGain].allSatisfy(\.isFinite) else { return nil }
+        func clamp(_ v: Float) -> Float { min(max(v, 1), m) }
+        let n = AVCaptureDevice.WhiteBalanceGains(redGain: clamp(g.redGain), greenGain: clamp(g.greenGain), blueGain: clamp(g.blueGain))
+        return d.temperatureAndTintValues(for: n)
+    }
+
     /// WB を「いまの色で固定」（F24）。いまの倍率を色温度と色かぶりに直して手動の値にする
     func lockWhiteBalanceToCurrent() {
         queue.async {
             guard let d = self.device, self.state.pro.on, self.state.pro.ranges.whiteBalance else { return }
-            let tt = d.temperatureAndTintValues(for: d.deviceWhiteBalanceGains)
-            guard tt.temperature.isFinite, tt.tint.isFinite else {
+            guard let tt = Self.temperatureAndTint(d), tt.temperature.isFinite, tt.tint.isFinite else {
                 self.announce("いまの色を読めませんでした")
                 self.publish()
                 return
