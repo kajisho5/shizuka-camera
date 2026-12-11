@@ -327,7 +327,8 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 
 ## F19 写り（写真）（2026-12-11。段階 1・2 を実装。実機での確認待ち）
 
-仕様は docs/02 F19、画面は design/design-spec.md §8。ビデオ（段階 3・4）はまだ作っていない（ビデオでは「写り」のボタンを出さない）。
+仕様は docs/02 F19、画面は design/design-spec.md §8。ビデオ（段階 3・4）・プレビューのボケ・ポートレートの 48MP・ロック画面は、
+下の「F19 写り（ビデオ・プレビューのボケ・48MP・シネマティック・ロック画面）」に書いた（この節の「まだ」「出さない」のうち、そこで変えたものには印を付けた）。
 
 ### 作り
 
@@ -349,7 +350,7 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - 写真の加工は 1 枚ずつ順に行う（LookWorker）。連写でも同時に何枚も加工しない。
 - 加工に失敗したら、当てずに（LUT・切り抜きは今までどおり当てて）保存し、「写りを当てられなかったので、そのまま保存します」と出す。
 - 計算のもと（default.metallib）を読めなかったときは「写り」のボタンを出さない。
-- ロック中のカメラ（拡張）では出さない（選んだ写りは拡張に渡していない）。
+- ロック中のカメラ（拡張）でも出す（下の節の「ロック画面」。はじめは出していなかった）。
 
 ### ポートレート（背景のボケ）
 
@@ -357,12 +358,13 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - カメラ：背面は 2 つのカメラの組（builtInDualWideCamera、無ければ builtInDualCamera）、前面は TrueDepth。
 - 撮り方は今までの写真と同じ（AVCapturePhotoOutput.capturePhoto。音を消す仕組みも同じ）。違いは、出力と撮影の設定で奥行きを有効にするだけ。
   奥行きは写真のファイルには入れず（embedsDepthDataInPhoto = false）、AVCapturePhoto.depthData を計算に使って捨てる。
-- **寸法は機種の標準（12MP）にした。** 48MP で奥行きを一緒に取れるかを確かめられていないため（Apple の説明は 12MP の形）。
+- **寸法は機種の標準（12MP）が既定。** 奥行きつきで 48MP を撮れるフォーマットがあるカメラでは 48MP も選べる（下の節の「ポートレートの 48MP」）。
   ProRAW と連写はポートレートでは使わない。QR の読み取りもしない。
 - 倍率：奥行きを取るあいだ使える倍率は決まっている（supportedVideoZoomRangesForDepthDataDelivery）。
   範囲の外にすると例外になると Apple の説明にあるので、ポートレートでは倍率をその範囲に丸め、滑らかに変える動きは使わない。
   倍率のボタンは範囲の下の端（と、範囲が続いていればその 2 倍）だけを出す。
-- **プレビューには背景のボケを出さない。** ボケ以外（本体・四隅の暗さなど）は出す。代わりに上の帯で
+- **プレビューの背景のボケ**は、あとから足した（下の節の「プレビューの背景のボケ」）。次の文は、はじめの作り（出せないときの今の形でもある）：
+  プレビューには背景のボケを出さない。ボケ以外（本体・四隅の暗さなど）は出す。代わりに上の帯で
   「撮ると背景がぼけます（画面には出ません）」「「写り」でレンズを選ぶと、背景がぼけます」「奥行きを取れません。背景のボケなしで撮ります」と伝える。
   理由：プレビュー用の粗い奥行き（AVCaptureDepthDataOutput）を足すと、出力が増えてカメラの組み立てが変わり、無音と安定を確かめ直す所が増える。
   また、粗い近似のボケは写真のボケと見え方が合わない。実機で写真のボケを確かめてから、プレビューの近似を足すかを決める。
@@ -446,3 +448,151 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 8. 「35mm 街角風」「50mm F1.4 風」を選んだとき倍率が 1.5・2 倍に動くか（48MP のあいだ 1.5 倍にできるか）。
 9. 強さ・選んだ写り・帯で見ていた側が、次の起動で戻るか。VoiceOver の読み上げ。
 10. LUT と一緒に選んだとき、縦横比を変えたときの写真。
+
+## F19 写り（ビデオ・プレビューのボケ・48MP・シネマティック・ロック画面）（2026-12-11。実装した。実機での確認待ち）
+
+写真の部分（上の節）の続き。どれも GitHub Actions の build（Xcode 27.2、iOS 27 SDK）を通しただけで、**実機では 1 つも動かしていない**（音・見え方・速さは未確認）。
+
+### 段階 3：ビデオで写り（本体の全部と、レンズのボケ以外）
+
+- 経路は LUT（F15）と同じ。カメラのコマ（AVCaptureVideoDataOutput）を LUTPipeline が受け取り、レンズ → 本体 → LUT の順に 1 回で当てて、
+  プレビュー（FramePresenter）と記録（LUTMovieWriter。AVAssetWriter、HEVC・SDR の BT.709）に同じ画を渡す。計算は写真と同じ LookRender。
+  **録画の始め方・止め方は LUT を当てた録画と同じ**（AVCaptureMovieFileOutput を使わない。新しい出力は足していない）。
+- 使える条件：ふつうのビデオで、ProRes Log でなく、4K は 30fps まで・1080p は 60fps まで（CameraModel.lookMaxFps。**仮の値**）。
+  超える形式（4K 60 など）では「写り」のボタンは出したまま、帯の見本を薄くして「4K 60 では使えません（4K 30 まで）」と出し、当てない（録画の途中で外さない）。
+  HDR を選んでいても、写りを当てるあいだは SDR で録る（記録形式のボタンに「SDR」と出る）。スロー・空間ビデオではボタンを出さない。
+- 向き：コマは縦持ちの向き（回転 90）で届く。光の筋・縦長の楕円を「見た向きの横」に合わせるため、端末の向き
+  （RotationCoordinator.videoRotationAngleForHorizonLevelCapture）を見て、見た向きに回してから当てて戻す。録画中は始めたときの向きに固定する。
+- 録画中は本体・レンズ・強さを変えられない（1 本の中で見た目が変わらないように）。
+- 録画中の静止画：写真の出力を使わず、記録しているコマ（写りを当てたあと）を HEIF にして保存する（画面のまま。同時撮影と同じ決まり）。
+- 熱（systemPressureState）：serious 以上で、待機中はプレビューの写りを軽くして注意の帯を出す。録画中は軽くしない。
+  critical／shutdown になったら、そこまでを保存して録画を止め、理由を知らせる。その状態では写りを当てた録画を始めない。
+- 落としたコマ：記録が追いつかずコマを落としたら、録画の終わりに「写りを当てる処理が追いつかず…」と数を知らせる（黙って落とさない）。
+- 前後同時撮影（F16）：合成した 1 枚に本体だけを当てる（DualCamera）。レンズの見本は薄くして「同時撮影のあいだ、レンズの写りは使えません。」と出す。
+  熱の扱いは上と同じ（背面のカメラの状態を見る）。
+- 直した不具合：重ねるプレビュー（FramePresenter）が「LUT を選んでいるときだけ」出る条件になっていて、LUT なしで写りだけ選ぶとプレビューに写りが出なかった
+  （ビルド 27 に入っている）。「LUT か写りを当てているとき」に直した。
+
+### プレビューの背景のボケ（ポートレート）
+
+- ポートレートでレンズを選んでいるあいだだけ、粗い奥行きの出力（AVCaptureDepthDataOutput）をつなぐ。
+  設定：isFilteringEnabled = true（穴を埋める）、alwaysDiscardsLateDepthData = true（遅れた奥行きは捨てる）。コマと同じキューで受け取り、いちばん新しい奥行きを 1 枚だけ持つ
+  （AVCaptureDataOutputSynchronizer は使っていない。少し前の奥行きを使ってよい作りにした）。
+- 計算は写真と同じ式・同じ形（LookBokeh.compose を共通に使う）。細かさだけを粗くした（LookBokeh.Quality.live：作業の長い辺 384 画素、層は片側 4 つ、層の比 1.6。**仮の値**）。
+  写真にある「奥行きの境目を写真の縁に寄せる」処理はプレビューでは省いている。だから境目は写真より粗い。
+  画面には「画面のボケは目安です。写真では境目が細かくなります」と出す（仕様の「画面の説明に書く」）。
+- ピント：タップした点 → 顔（0.5 秒ごとに探す）→ 中央。急に変わらないよう、前の値に少しずつ寄せる。
+- やめる条件（事実で決める）：
+  - 熱が serious 以上 → ボケを止めて「撮ると背景がぼけます（熱いので画面には出しません）」。
+  - 1 コマの処理時間の平均（はじめの 15 コマを除く 30 コマ）が 0.1 秒を超えた → 奥行きの出力を外してやめ、
+    「処理が重いので、背景のボケを画面に出すのをやめました。撮った写真には付きます」と知らせる。そのあとは帯に「（重いので画面には出しません）」。
+  - 計算に 5 回続けて失敗 → 同じく外して「背景のボケを画面に出せませんでした。撮った写真には付きます」。
+  - 奥行きの出力をつなげない機種・奥行きがまだ届かないとき → 今までの「撮ると背景がぼけます（画面には出ません）」など。
+- 撮った写真のボケは今までどおり（細かい奥行きで計算）。プレビューをやめても写真には付く。
+- **無音への影響**：カメラの出力が 1 つ増える（奥行き）。撮り方（capturePhoto）と音を消す仕組みは変えていないが、出力が増えた構成での無音は確かめていない（下の 1）。
+
+### ポートレートの 48MP
+
+- 奥行きつきで 48MP を撮れるかは、**機種・カメラごとに Apple の文書に書かれていない**（確かめた範囲）。そこでフォーマットを調べて決める：
+  ポートレートのカメラのフォーマットのうち、supportedMaxPhotoDimensions に 8064×6048 があり、supportedDepthDataFormats が空でないもの（CaptureEngine.portrait48Format）。
+  あるときだけ、記録形式のシートのポートレートに「HEIF 標準」「HEIF 48MP」の 2 行を出す（既定は標準）。無い機種・カメラでは今までどおり標準の 1 行だけ。
+- 選んだら、そのフォーマットにして 48MP の寸法を出力に設定し、そのあとで isDepthDataDeliverySupported と実際の maxPhotoDimensions を確かめる。
+  どちらかが駄目なら、そのカメラでは 48MP を選べなくして標準で組み直す（奥行きなしの 48MP をポートレートと偽らない）。
+- Phase 0 の機種では、仮想カメラ（3 つの組）に 48MP のフォーマットが無かった。2 つの組（広角＋超広角）にあるかは未確認。**無ければこの機種では行が出ない**（それが正しい動き）。
+- ボケの計算は長い辺 2016 画素で行うので、48MP でも計算の量は 12MP とほぼ同じ。増えるのは、仕上げで元の大きさに戻す所と書き出し。
+
+### 段階 4：シネマティックビデオ（背景をぼかして録る）
+
+- モードの列に「シネマティック」（空間ビデオの右）。録れるフォーマットを持つカメラがある機種だけ出す。ロック中の拡張では出さない。
+  仕様では「ビデオの背景のボケ」をふつうのビデオの中で付ける書き方だったが、カメラ・fps・倍率・ピントの決まりがふつうのビデオと違うので、別の種類（VideoKind.cinematic）にした。
+- カメラ：背面は広角＋超広角の組（builtInDualWideCamera）、前面は TrueDepth（Apple の説明どおり）。
+  フォーマット：isCinematicVideoCaptureSupported が true、videoFrameRateRangeForCinematicVideo に 30fps が入る、1920×1080 か 3840×2160、SDR の色（sRGB か P3）にできるもの。8bit を優先。
+  記録形式のシートで 1080p／4K を選ぶ（既定は 1080p）。30fps・SDR の HEVC。
+- 有効にする順：フォーマットを決める → 倍率を使える範囲（videoMin／MaxZoomFactorForCinematicVideo）に入れる → input.isCinematicVideoCaptureSupported を確かめる
+  → begin／commitConfiguration の中で isCinematicVideoCaptureEnabled = true。有効にできなかったカメラは以後選べなくし、ふつうのビデオに戻して
+  「この機種・構成ではシネマティックを使えませんでした。ふつうのビデオにします」と知らせる。
+- 構成を組み直すたびに、いったん無効にしてから有効にし直す（カメラ・フォーマットを変えると無効に戻るもの、と Apple の説明にあるため。無効にしてからでないとピントの方式を変えられない）。
+- **記録は段階 3 と同じ経路**（ぼかしたコマが video data output に届くので、写り・LUT を当てて AVAssetWriter で記録する）。写り・LUT を選んでいなくてもこの経路で録る。
+  だから保存したビデオは「ぼかした画そのもの」で、写真アプリであとからピントやボケを変えることはできない（その情報は入れていない）。シートの説明に書いた。
+- 写真の出力（AVCapturePhotoOutput）はシネマティックのあいだ外す。録画中の静止画は、記録しているコマを画面のまま撮る。奥行きの出力（AVCaptureDepthDataOutput）は
+  シネマティックと同時に使えない（例外になる、と Apple の説明）ので、つながない（ポートレートは写真のモードなので、同時にはならない）。
+- ボケの量：simulatedAperture ＝ 選んだレンズの絞り値 ÷ 強さ を、フォーマットの min〜maxSimulatedAperture に収めた値。レンズを選んでいなければ defaultSimulatedAperture。
+  minSimulatedAperture が 0 の機種では変えない（設定すると例外）。録画中は変えない（例外）。帯の説明の行に「背景のボケの量：F2.0（レンズの絞り値と強さで変わります）」と出す。
+  **ボケの形（レモン形・輪・縦長の楕円）はシネマティックでは変わらない**（カメラが付ける丸いボケ）。レンズのボケ以外（四隅の暗さ・にじみ・光の筋など）は段階 3 として上に重なる。
+- ピント（F4）：有効なあいだ focusMode・focusPointOfInterest には触らない（変えると例外）。
+  タップ＝ setCinematicVideoTrackingFocus(at:focusMode: .weak)（その場所の物を追う。目立つ物が出たら移ることがある）、
+  長押し＝ setCinematicVideoFixedFocus(at:focusMode: .strong)（その距離に固定）、固定しているあいだのタップ（解除）＝中央を .weak で追う自動に戻す。
+  明るさ（タップした所に合わせる・上下になぞる）は今までどおり。
+- 倍率：フォーマットの範囲だけ（ボタンは下の端と、範囲に入るカメラの切り替え点）。
+
+### ロック画面（拡張）での写り
+
+- **当てる。ただし写真は機種の標準の大きさ（12MP）で撮る。** ポートレートとシネマティックは拡張に出さない。
+- 理由：Apple の LockedCameraCapture の説明には、拡張が使えるメモリの上限の数値が書かれていない（書かれている制約は、通信できない・App Group を使えない・
+  終わると入れ物が消える・カメラの画面を出さないと終了、など）。数値が分からないまま 48MP（半精度の途中の画像 1 枚で約 390MB）を拡張の中で加工するのは危ないので、
+  12MP（同 約 98MB）に下げた。アプリの中（ロックを外したとき）は今までどおり 48MP。
+- 渡し方：アプリが拡張へ渡す設定（CameraCaptureIntent の appContext。4KB まで）に、本体・レンズの名前とそれぞれの強さを足した（省略できる項目）。
+  計算のもと（default.metallib）は拡張にも組み込んである（project.yml）。拡張の中で選び直すこともできる（その選択は拡張を閉じると消える）。
+- 記録形式のシートには「ロック画面から開いたときは、写りを当てる写真を 12MP で記録します。…」と出し、24MP・48MP の行は出さない。
+- ビデオは拡張でも段階 3 と同じ条件で当てる（コマは 4K まで。写真ほどメモリを使わない）。
+
+### 使った Apple の部品（公式の説明で確かめたもの。この節の分）
+
+- シネマティックビデオ：
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iscinematicvideocaptureenabled ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iscinematicvideocapturesupported ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/simulatedaperture
+- フォーマットの側：
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/iscinematicvideocapturesupported ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/videoframeraterangeforcinematicvideo ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/videominzoomfactorforcinematicvideo ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/videomaxzoomfactorforcinematicvideo ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/minsimulatedaperture ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/defaultsimulatedaperture
+- ピント：
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/setcinematicvideotrackingfocus(at:focusmode:) ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/setcinematicvideofixedfocus(at:focusmode:) ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/cinematicvideofocusmode
+- 粗い奥行き：https://developer.apple.com/documentation/avfoundation/avcapturedepthdataoutput ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedepthdataoutput/isfilteringenabled ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedepthdataoutput/alwaysdiscardslatedepthdata ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedepthdataoutput/setdelegate(_:callbackqueue:)
+- 48MP と奥行き：https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/supporteddepthdataformats ・
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/supportedmaxphotodimensions ・
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/maxphotodimensions ・
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isdepthdatadeliverysupported
+- 向き・左右：https://developer.apple.com/documentation/avfoundation/avcapturedevice/rotationcoordinator/videorotationangleforhorizonlevelcapture ・
+  https://developer.apple.com/documentation/avfoundation/avcaptureconnection/isvideomirrored
+- 熱：https://developer.apple.com/documentation/avfoundation/avcapturedevice/systempressurestate-swift.class/level-swift.property
+- ロック中の拡張：https://developer.apple.com/documentation/lockedcameracapture/creating-a-camera-experience-for-the-lock-screen
+- 参考（発表の動画。中身は読めていない。上の文書のほうで確かめた）：https://developer.apple.com/videos/play/wwdc2025/319/
+
+確かめたのは「その仕組みがあり、説明がそう書いている」ことまで。文書に書かれていなかったこと：奥行きつきの 48MP に対応する機種・カメラ、
+シネマティックのフォーマットが SDR の色を選べるか、シネマティックと写真の出力を同時に使えるか、ピントの専用の方法を呼ぶのに lockForConfiguration が要るか
+（要る前提で呼んでいる）、拡張のメモリの上限。
+
+### 実機で確かめてほしいこと（F19 のこの節）
+
+音（いちばん先に。鳴るものは出さない決まり）：
+
+1. **写りを当てたビデオの録画の開始・停止で音が鳴らないか**（ふつうのビデオ 1080p 30・4K 30、前後同時撮影）。録画中の静止画でも鳴らないか。
+2. **ポートレートでレンズを選んだ状態（粗い奥行きの出力をつないだ状態）で撮って、音が鳴らないか**（背面・前面）。切り替えたときにも鳴らないか。
+3. **ポートレートの 48MP で撮って音が鳴らないか**（行が出る機種だけ）。
+4. **シネマティックで、モードを切り替えたとき（有効にしたとき）・録画の開始・停止・録画中の静止画・タップと長押しのピントで音が鳴らないか**（背面・前面）。
+
+動き：
+
+5. ビデオで本体・レンズを選ぶと、プレビューに出て、録ったビデオが同じ見え方になるか。縦持ち・横持ちで光の筋と楕円の向きが合うか。前面で左右が合うか。
+6. 4K 30・1080p 60 でコマ落ちしないか（落ちたら録画の終わりに数が出る）。発熱。上限（4K 30・1080p 60）を上げ下げすべきか。
+7. 4K 60 で帯に「使えません」が出て当たらないか。HDR を選んでいて写りを当てると SDR で録れるか。録画中に写りを変えられないか。
+8. 同時撮影で本体だけ当たり、レンズの見本が薄くなって理由が出るか。
+9. ポートレートのプレビューに背景のボケが出るか。速さ（カクつき）。「重いのでやめました」がすぐ出てしまわないか（上限 0.1 秒が合っているか）。
+   ピントの点（タップ・顔）がずれていないか。前面で左右が合うか。奥行きの向きが合っているか（ボケる所が 90 度ずれていないか）。
+10. プレビューのボケと撮った写真のボケの違いが、説明の文（目安）で足りる程度か。
+11. 記録形式のシートのポートレートに「HEIF 48MP」が出るか（出ない機種もある）。出たら、保存される寸法・背景のボケ・保存までの時間・落ちないか。
+12. モードの列に「シネマティック」が出るか（出なければ、フォーマットの条件〔SDR の色など〕が合っていない可能性がある）。背景がぼけるか。
+    写真アプリで再生できるか。レンズ・強さを変えるとボケの量が変わるか（帯の F の値）。タップで物を追うか、長押しで固定されるか、落ちないか。
+    前面に切り替えられるか。倍率のボタン。写り・LUT を重ねたときの見え方。
+13. シネマティックからポートレート・写真・ふつうのビデオへ行き来して落ちないか（ピントの方式を変えると例外になる所。組み直しの順）。
+14. ロック画面から開いて、選んでいた写りが当たるか（写真は 12MP）。保存されるまで落ちないか。アプリを開くと写真アプリに入るか。ビデオでも当たるか。
+
