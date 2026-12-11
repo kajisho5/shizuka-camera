@@ -817,7 +817,10 @@ private struct ZoomPill: View {
     let select: (Double) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        // ボタンどうしの間を空けず、1 つを幅 50 にする（並びの幅は 50×個数＋12 のまま。LUT のボタンの幅の計算と合わせる）。
+        // 当たる範囲は文字や丸だけでなく枠いっぱい（contentShape）。これが無いと、選んでいない倍率は数字の上しか反応せず、
+        // 外れた所はプレビューのタップ（ピント合わせ）になっていた
+        HStack(spacing: 0) {
             ForEach(presets, id: \.self) { p in
                 let on = p == active
                 Button {
@@ -826,8 +829,9 @@ private struct ZoomPill: View {
                     Text(on ? "\(current.zoomLabel)×" : p.zoomLabel)
                         .font(.footnote.weight(on ? .bold : .medium).monospacedDigit())
                         .foregroundStyle(Theme.ink)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 50, height: 44)
                         .background(Circle().fill(on ? Theme.surf : Color.clear).frame(width: 36, height: 36))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("倍率 \(p.zoomLabel)")
