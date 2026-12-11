@@ -37,6 +37,8 @@ struct EraSpec: Sendable, Equatable {
     var saveLong: Int?
     /// 写真の保存：JPEG の品質（圧縮のあと）
     var jpegQuality = 1.0
+    /// 写真：レンズとセンサーの甘さ。保存の長い辺に対して、細部をこの割合の画素までに落としてから保存の大きさにする（ガラケー風 0.6）。1 で落とさない
+    var softness = 1.0
     /// ビデオ：中身を落とす長い辺（平成デジカメ風 640、ガラケー風 256）
     var videoLong: Int?
     /// ブロックの大きさ（縮めたあとの画素）：写真のプレビュー・ビデオ
@@ -70,8 +72,8 @@ struct EraSpec: Sendable, Equatable {
             return EraSpec(edge: 1.2, sharpenRadius: 1.25, vignetteStops: 0.3, colorNoise: 0.015, saveLong: 2048, jpegQuality: 0.45,
                            videoLong: 640, photoBlock: 8, videoBlock: 16, blockAmount: 0.7, blockChroma: 0.3, allowsDate: true)
         case .keitai:
-            return EraSpec(edge: 0.6, sharpenRadius: 1.0, vignetteStops: 0.5, pixelNoise: 0.06, colorNoise: 0.06, whiteShift: 0.03,
-                           saveLong: 640, jpegQuality: 0.25, videoLong: 256, photoBlock: 8, videoBlock: 8,
+            return EraSpec(edge: 0.6, sharpenRadius: 1.0, vignetteStops: 0.5, pixelNoise: 0.10, colorNoise: 0.09, whiteShift: 0.03,
+                           saveLong: 640, jpegQuality: 0.1, softness: 0.6, videoLong: 256, photoBlock: 8, videoBlock: 8,
                            blockAmount: 1.0, blockChroma: 0.7, halfRate: true)
         }
     }
@@ -213,14 +215,15 @@ enum EraRender {
         switch target {
         case .save(let size):
             guard let size else { return nil }
-            guard let out = resize(full, to: size) else { return nil }
+            guard let out = soften(full, to: size, softness: spec.softness + (1 - spec.softness) * (1 - s)) else { return nil }
             work = out
         case .photoPreview(let fullLong, _):
             guard let saveLong = spec.saveLong else { return nil }
             // 画面のコマが当時の大きさより小さければ縮めない（画面では細かさが見えないので、輪郭とブロックの大きさだけ合わせる）
             let goal = min(fullLong, Double(saveLong)) * long / fullLong
             perSmall = min(fullLong, Double(saveLong)) / Double(saveLong)
-            guard let out = goal < long - 0.5 ? scaled(full, long: goal) : full else { return nil }
+            guard let shrunk = goal < long - 0.5 ? scaled(full, long: goal) : full else { return nil }
+            guard let out = soften(shrunk, to: shrunk.extent.size, softness: spec.softness + (1 - spec.softness) * (1 - s)) else { return nil }
             work = out
         case .video:
             guard let videoLong = spec.videoLong else { return nil }
@@ -265,6 +268,14 @@ enum EraRender {
             back = up
         }
         return origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+    }
+
+    /// 細部を softness の割合の画素まで落としてから size にする（レンズとセンサーの甘さ。ガラケー風）。softness が 1 なら size に縮めるだけ
+    private static func soften(_ image: CIImage, to size: CGSize, softness: Double) -> CIImage? {
+        guard softness < 0.99 else { return resize(image, to: size) }
+        let small = CGSize(width: max((size.width * softness).rounded(), 1), height: max((size.height * softness).rounded(), 1))
+        guard let down = resize(image, to: small) else { return nil }
+        return resize(down, to: size)
     }
 
     /// 長い辺が long になるように縮める（縦横の比は保つ）

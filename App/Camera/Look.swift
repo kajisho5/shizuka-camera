@@ -194,10 +194,10 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
                 return c > 0.7 ? 0.7 + (c - 0.7) * 2 : c
             }
         case .keitai:
-            // 彩度 −30%（白の色の揺れは 1 枚ごとに変わるので EraRender で当てる）
-            (r, g, b) = Self.saturate(r, g, b, 0.70)
-            // 黒を浮かせる（+5%）、明暗の差 −10%
-            each { 0.05 + Self.contrast($0, -0.10) * 0.95 }
+            // 彩度 −45%（白の色の揺れは 1 枚ごとに変わるので EraRender で当てる）
+            (r, g, b) = Self.saturate(r, g, b, 0.55)
+            // 黒を浮かせる（+8%）、明暗の差 −15%
+            each { 0.08 + Self.contrast($0, -0.15) * 0.92 }
         }
         return (min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
     }
