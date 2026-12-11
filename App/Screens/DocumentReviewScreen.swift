@@ -56,7 +56,9 @@ struct DocumentReviewScreen: View {
                 Button("破棄", role: .destructive) { finish() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("閉じると、このまとめのページは空になります。撮ったページは写真アプリに残ります。")
+                Text(doc.pages.allSatisfy(\.saved)
+                     ? "閉じると、このまとめのページは空になります。撮ったページは写真アプリに残ります。"
+                     : "閉じると、このまとめのページは空になります。写真アプリに保存できなかったページは残りません。")
             }
             .alert("PDF を作れませんでした", isPresented: $failed) {
                 Button("OK", role: .cancel) {}
@@ -164,9 +166,16 @@ struct DocumentReviewScreen: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            Text("写真アプリにも \(doc.pages.count) 枚を保存しています")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondaryText)
+            // 保存できたページだけを数える（写真の許可が無いときなどに「保存しています」と出さない）
+            if doc.processing > 0 {
+                Text("仕上げ中のページがあります")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            } else if savedCount > 0 {
+                Text("写真アプリにも \(savedCount) 枚を保存しています")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
             Button {
                 Task { await makePDF() }
             } label: {
@@ -179,23 +188,26 @@ struct DocumentReviewScreen: View {
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
-            .disabled(doc.pages.isEmpty || making)
+            // 撮っている・仕上げているページがあるあいだは作らない（そのページが PDF から抜けるため）
+            .disabled(doc.pages.isEmpty || making || doc.processing > 0)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
     }
 
+    private var savedCount: Int { doc.pages.filter(\.saved).count }
+
     // MARK: - 動き
 
     private func makePDF() async {
         making = true
         defer { making = false }
-        let images = doc.pages.map(\.image)
+        let pages = doc.pages.map(\.jpeg)
         let name = title
         do {
             let url = try await Task.detached(priority: .userInitiated) {
-                try DocumentSession.makePDF(images, name: name)
+                try DocumentSession.makePDF(pages, name: name)
             }.value
             doc.exported = true
             shareURL = url

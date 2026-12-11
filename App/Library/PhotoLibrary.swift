@@ -40,6 +40,10 @@ final class PhotoLibrary: @unchecked Sendable {
         return s == .authorized || s == .limited
     }
 
+    /// アルバムを作れる・探せるか。「一部の写真」（limited）のあいだはアルバムを作ることも探すこともできない（PhotoKit の決まり）
+    /// https://developer.apple.com/documentation/photokit/delivering-an-enhanced-privacy-experience-in-your-photos-app
+    private var canUseAlbum: Bool { readWriteStatus == .authorized }
+
     /// 保存の前に、追加の許可を（まだなら）求める。読み書きが許可済みならそれで足りる。
     func ensureAddPermission() async -> Bool {
         if canReadWrite { return true }
@@ -59,7 +63,7 @@ final class PhotoLibrary: @unchecked Sendable {
             if s == .authorized || s == .limited { await flushPending() }
             return s
         }
-        if canReadWrite { await flushPending() }
+        await flushPending()
         return readWriteStatus
     }
 
@@ -187,7 +191,7 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     private func putInAlbum(_ id: String) async {
-        if canReadWrite {
+        if canUseAlbum {
             do {
                 try await addToAlbum([id])
             } catch {
@@ -208,10 +212,10 @@ final class PhotoLibrary: @unchecked Sendable {
         defaults.set(ids, forKey: pendingKey)
     }
 
-    /// 追加のみのあいだに保存した写真をアルバムに入れる
+    /// 追加のみ・一部の写真のあいだに保存した写真をアルバムに入れる（すべての写真を許可されたとき）
     func flushPending() async {
         let ids = lock.withLock { defaults.stringArray(forKey: pendingKey) ?? [] }
-        guard !ids.isEmpty, canReadWrite else { return }
+        guard !ids.isEmpty, canUseAlbum else { return }
         do {
             try await addToAlbum(ids)
             lock.withLock {
@@ -249,7 +253,7 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     func existingAlbum() -> PHAssetCollection? {
-        guard canReadWrite else { return nil }
+        guard canUseAlbum else { return nil }
         if let id = defaults.string(forKey: albumKey),
            let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject {
             return c
@@ -266,6 +270,8 @@ final class PhotoLibrary: @unchecked Sendable {
     // MARK: - 一覧・削除
 
     /// アルバムの写真とビデオ（新しい順）。読み書きの許可が無ければ空。
+    /// 「一部の写真」のあいだはアルバムを探せないので、選ばれている写真とビデオを出す（design-spec の S-06。
+    /// このアプリが保存したものはシステムが選ばれた分に入れる）
     func albumAssets() -> [PHAsset] {
         let opts = PHFetchOptions()
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -276,6 +282,8 @@ final class PhotoLibrary: @unchecked Sendable {
             let ids = lock.withLock { sessionIDs }
             guard !ids.isEmpty, canReadWrite else { return [] }
             result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: opts)
+        } else if readWriteStatus == .limited {
+            result = PHAsset.fetchAssets(with: opts)
         } else {
             guard let album = existingAlbum() else { return [] }
             result = PHAsset.fetchAssets(in: album, options: opts)
@@ -350,14 +358,14 @@ final class PhotoLibrary: @unchecked Sendable {
         }
     }
 
-    /// 共有用に元のデータを読む
-    func originalData(for asset: PHAsset) async -> Data? {
+    /// 共有用に元のデータと、その形式（UTI）を読む。編集した写真では元のファイルと形式が変わることがある
+    func originalData(for asset: PHAsset) async -> (data: Data, uti: String?)? {
         let opts = PHImageRequestOptions()
         opts.isNetworkAccessAllowed = false
         opts.version = .current
         return await withCheckedContinuation { cont in
-            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
-                cont.resume(returning: data)
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, uti, _, _ in
+                cont.resume(returning: data.map { ($0, uti) })
             }
         }
     }

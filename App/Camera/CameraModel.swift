@@ -82,8 +82,13 @@ final class CameraModel {
     /// 下の帯の「残り」の文（例「残り 約 2,400 枚」「残り 約 1 時間 39 分」）
     private(set) var remainingText: String?
     private var hudTask: Task<Void, Never>?
-    /// 直近に保存した写真の大きさ（残り枚数の見積もりに使う）
-    private var lastPhotoBytes: Int?
+    /// 直近に保存した写真の大きさと、そのときの記録形式（残り枚数の見積もりに使う。形式が変わったら使わない）
+    private var lastPhotoBytes: (bytes: Int, key: String)?
+
+    /// 写真 1 枚の大きさが変わる設定（モード・記録形式・縦横比・年代の保存の大きさ）
+    private var photoSizeKey: String {
+        "\(settings.mode.rawValue)|\(cam.formatLabel)|\(settings.aspect.rawValue)|\(eraPhotoSize?.label ?? "")"
+    }
 
     /// 空き容量の注意を出す目安（録れる残りがこの分数を切ったら）
     static let lowSpaceThresholdMinutes = 15.0
@@ -739,6 +744,8 @@ final class CameraModel {
         let location: CLLocation?
         /// 写し込む日付（F20）。押した時点の日付
         let dateText: String?
+        /// 押した時点の記録形式（残り枚数の見積もりに使う）
+        let sizeKey: String
     }
 
     private func currentStyle() -> ShotStyle {
@@ -749,7 +756,8 @@ final class CameraModel {
                   bokeh: cam.portrait && lookSelection.lens != nil,
                   focal35: 24 * max(cam.displayZoom, 0.5),
                   location: shotLocation,
-                  dateText: lookSelection.date ? EraDate.text(for: Date()) : nil)
+                  dateText: lookSelection.date ? EraDate.text(for: Date()) : nil,
+                  sizeKey: photoSizeKey)
     }
 
     private func takePhoto() {
@@ -832,6 +840,8 @@ final class CameraModel {
     /// 書類を 1 枚撮って補正し、ページに足す。補正したページは写真アプリにも保存する（S-05 の注記）
     private func takeDocument() {
         let quad = doc.quad
+        // 押した時点から数える（撮っているあいだに S-05 で PDF を作って、このページが抜けないように）
+        let shot = doc.beginShot()
         inFlight += 1
         engine.capturePhoto(willCapture: { [weak self] in
             self?.signalCaptured()
@@ -840,9 +850,10 @@ final class CameraModel {
             switch result {
             case .success(let photo):
                 Task {
-                    if let page = await self.doc.add(photoData: photo.data, fallback: quad) {
+                    if let page = await self.doc.add(photoData: photo.data, fallback: quad, shot: shot) {
                         do {
                             try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false), location: self.shotLocation)
+                            self.doc.markSaved(page.id)
                         } catch {
                             self.show(notice: error.localizedDescription)
                         }
@@ -852,6 +863,7 @@ final class CameraModel {
                     self.inFlight -= 1
                 }
             case .failure(let text):
+                self.doc.cancelShot()
                 self.inFlight -= 1
                 self.show(notice: text)
             }
@@ -907,7 +919,7 @@ final class CameraModel {
         }
         // サムネイルは保存を待たずに出す（体感で待たせない。F1）
         let data = photo.data
-        if !photo.isProxy { lastPhotoBytes = data.count }
+        if !photo.isProxy { lastPhotoBytes = (data.count, style.sizeKey) }
         let thumb = await Task.detached(priority: .userInitiated) { Self.makeThumbnail(data) }.value
         if let thumb { thumbnail = thumb }
         do {
@@ -1007,7 +1019,11 @@ final class CameraModel {
 
     /// カメラが動いているあいだだけ場所を追う
     func syncLocation() {
-        location.setActive(settings.location && !host.locked && permission == .allowed && cam.running)
+        let want = settings.location && !host.locked && permission == .allowed && cam.running
+        // 「1 度だけ許可」はアプリを使い終えると未決定に戻る。設定はオンのままなので、使い始めたときに許可を求め直す
+        // （求めないと、オンの表示のまま場所が付かない）
+        if want { location.requestIfNeeded() }
+        location.setActive(want)
     }
 
     // MARK: - 数値の帯
@@ -1045,7 +1061,9 @@ final class CameraModel {
         case .photo:
             let pixels = Double(cam.photoWidth) * Double(cam.photoHeight)
             // 目安：HEIF は 1 画素あたり約 0.15 バイト、ProRAW は約 1.6 バイト（実機の写真の大きさで置き換わる）
-            let per = lastPhotoBytes.map(Double.init) ?? (pixels > 0 ? pixels * (cam.raw ? 1.6 : 0.15) : 0)
+            // 記録形式を変えたあと（ProRAW・48MP など）は、前の形式の 1 枚の大きさを使わない
+            let last = lastPhotoBytes.flatMap { $0.key == photoSizeKey ? Double($0.bytes) : nil }
+            let per = last ?? (pixels > 0 ? pixels * (cam.raw ? 1.6 : 0.15) : 0)
             guard per > 0 else { remainingText = nil; return }
             let n = Int(Double(free) / per)
             remainingText = "残り 約 \(n.formatted()) 枚"

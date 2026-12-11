@@ -1,5 +1,6 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 import Observation
 import UIKit
 import Vision
@@ -7,8 +8,12 @@ import Vision
 /// 書類の 1 ページ（補正したあとの画像）
 struct DocPage: Identifiable {
     let id = UUID()
+    /// 一覧に出す縮小画像。補正した画像（12MP で約 48MB）をページの数だけ展開したまま持たない
     let image: UIImage
+    /// 補正した画像そのもの（写真アプリへの保存と PDF に使う）
     let jpeg: Data
+    /// 写真アプリに保存できたか（S-05 の注記に使う）
+    var saved = false
 }
 
 /// 書類モード（F7）：検出した四隅を見張って自動で撮り、補正したページをまとめて PDF にする。
@@ -21,8 +26,10 @@ final class DocumentSession {
     private(set) var waiting = false
     /// 撮ったページ（撮った順。S-05 で並べ替え・削除できる）
     var pages: [DocPage] = []
-    /// 補正中のページ数
+    /// 撮り始めてからページに足すまでのページ数（撮影中・補正中）。0 でないあいだは PDF を作らない
     private(set) var processing = 0
+    /// まとめを閉じる（clear）たびに進める。閉じる前に撮り始めた分を、閉じたあとのまとめに足さない
+    private var generation = 0
     /// いまのページで PDF を作ったか（閉じるときの確認に使う）
     var exported = false
 
@@ -90,21 +97,40 @@ final class DocumentSession {
         capturedQuad = nil
     }
 
-    /// 撮った写真を補正してページに足す。保存用の JPEG も返す
-    func add(photoData: Data, fallback: DocQuad?) async -> DocPage? {
+    /// シャッターを押したときに呼ぶ。返した番号を add か cancelShot に渡す
+    func beginShot() -> Int {
         processing += 1
+        return generation
+    }
+
+    /// 撮れなかったとき
+    func cancelShot() {
+        processing -= 1
+    }
+
+    /// 撮った写真を補正してページに足す。保存用の JPEG も返す。
+    /// 撮っているあいだにまとめを閉じていたら、ページには足さずに返す（写真アプリには保存する。S-05 の「破棄」の説明どおり）
+    func add(photoData: Data, fallback: DocQuad?, shot: Int) async -> DocPage? {
         defer { processing -= 1 }
         let result = await Task.detached(priority: .userInitiated) { Self.correct(photoData, fallback: fallback) }.value
         guard let result else { return nil }
         let page = DocPage(image: result.0, jpeg: result.1)
-        pages.append(page)
-        exported = false
+        if shot == generation {
+            pages.append(page)
+            exported = false
+        }
         return page
+    }
+
+    /// 写真アプリに保存できたページに印を付ける
+    func markSaved(_ id: UUID) {
+        if let i = pages.firstIndex(where: { $0.id == id }) { pages[i].saved = true }
     }
 
     func clear() {
         pages = []
         exported = false
+        generation += 1
     }
 
     /// 紙の四隅で透視補正する。撮った写真で改めて四隅を探し、見つからなければプレビューで見ていた四隅を使う。
@@ -137,26 +163,59 @@ final class DocumentSession {
         }
         let context = CIContext()
         guard let cg = context.createCGImage(output, from: output.extent) else { return nil }
-        let ui = UIImage(cgImage: cg)
-        guard let jpeg = ui.jpegData(compressionQuality: 0.85) else { return nil }
-        return (ui, jpeg)
+        guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85), let thumb = thumbnail(jpeg) else { return nil }
+        return (thumb, jpeg)
     }
 
-    /// 撮った順のページを 1 つの PDF にする。幅は A4（595pt）に合わせ、高さは各ページの縦横比のまま
-    nonisolated static func makePDF(_ images: [UIImage], name: String) throws -> URL {
+    /// 一覧（S-05 の 1 列の大きな文字でも足りる大きさ）と左下の束に出す縮小画像
+    nonisolated private static func thumbnail(_ jpeg: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    enum PDFError: Error { case unreadablePage }
+
+    /// 撮った順のページを 1 つの PDF にする。幅は A4（595pt）に合わせ、高さは各ページの縦横比のまま。
+    /// ページは保存した JPEG から 1 枚ずつ読む（全ページを同時に展開しない）
+    nonisolated static func makePDF(_ pages: [Data], name: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).pdf")
         try? FileManager.default.removeItem(at: url)
         let width: CGFloat = 595.2
-        let first = images.first.map { CGRect(x: 0, y: 0, width: width, height: width * $0.size.height / max($0.size.width, 1)) }
+        func image(_ jpeg: Data) throws -> CGImage {
+            guard let provider = CGDataProvider(data: jpeg as CFData),
+                  let cg = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+                throw PDFError.unreadablePage
+            }
+            return cg
+        }
+        func height(_ cg: CGImage) -> CGFloat { width * CGFloat(cg.height) / CGFloat(max(cg.width, 1)) }
+        let first = try pages.first.map { CGRect(x: 0, y: 0, width: width, height: height(try image($0))) }
             ?? CGRect(x: 0, y: 0, width: width, height: 841.8)
         let renderer = UIGraphicsPDFRenderer(bounds: first)
+        var failure: Error?
         try renderer.writePDF(to: url) { ctx in
-            for img in images {
-                let h = width * img.size.height / max(img.size.width, 1)
-                let rect = CGRect(x: 0, y: 0, width: width, height: h)
-                ctx.beginPage(withBounds: rect, pageInfo: [:])
-                img.draw(in: rect)
+            for jpeg in pages where failure == nil {
+                autoreleasepool {
+                    do {
+                        let cg = try image(jpeg)
+                        let rect = CGRect(x: 0, y: 0, width: width, height: height(cg))
+                        ctx.beginPage(withBounds: rect, pageInfo: [:])
+                        UIImage(cgImage: cg).draw(in: rect)
+                    } catch {
+                        failure = error
+                    }
+                }
             }
+        }
+        if let failure {
+            try? FileManager.default.removeItem(at: url)
+            throw failure
         }
         return url
     }

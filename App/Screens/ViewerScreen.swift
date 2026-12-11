@@ -1,6 +1,7 @@
 import AVKit
 import Photos
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 
 /// S-06 ビューア。アルバム「しずかカメラ」の写真とビデオを見返す・共有する・消す（F11）。
@@ -9,6 +10,7 @@ struct ViewerScreen: View {
     let library: PhotoLibrary
     let host: HostActions
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var status: PHAuthorizationStatus = .notDetermined
     @State private var assets: [PHAsset] = []
     @State private var selection: String?
@@ -47,6 +49,12 @@ struct ViewerScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
         }
         .task { await load() }
+        // ほかのアプリ（写真アプリなど）で消された写真を一覧から外す（design-spec の S-06「写真が消されていた」）
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, loaded else { return }
+            status = library.readWriteStatus
+            reload()
+        }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -186,17 +194,20 @@ struct ViewerScreen: View {
     }
 
     private func reload() {
+        // 出していた写真が無くなったら、同じ位置の次の写真を出す
+        let index = assets.firstIndex { $0.localIdentifier == selection } ?? 0
         assets = library.albumAssets()
         if selection == nil || !assets.contains(where: { $0.localIdentifier == selection }) {
-            selection = assets.first?.localIdentifier
+            selection = assets.isEmpty ? nil : assets[min(index, assets.count - 1)].localIdentifier
         }
     }
 
     private func deleteCurrent() async {
         guard let a = current, let idx = assets.firstIndex(of: a) else { return }
         // システムの確認ダイアログが出る。消されたら一覧から外して次を出す
+        // 確認のダイアログのあいだに一覧を読み直していることがある（上の scenePhase）ので、位置ではなく識別子で外す
         if await library.delete(a) {
-            assets.remove(at: idx)
+            assets.removeAll { $0.localIdentifier == a.localIdentifier }
             selection = assets.isEmpty ? nil : assets[min(idx, assets.count - 1)].localIdentifier
         }
     }
@@ -207,11 +218,15 @@ struct ViewerScreen: View {
             if let url = await library.exportVideo(a) { shareItem = ShareFile(url: url) }
             return
         }
-        guard let data = await library.originalData(for: a) else { return }
-        let name = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        guard let original = await library.originalData(for: a) else { return }
+        // 拡張子は読めたデータの形式に合わせる（編集した写真は元のファイルが HEIF でも JPEG で届くことがある）
+        let file = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
+        var url = FileManager.default.temporaryDirectory.appendingPathComponent(file)
+        if let ext = original.uti.flatMap({ UTType($0)?.preferredFilenameExtension }) {
+            url = url.deletingPathExtension().appendingPathExtension(ext)
+        }
         do {
-            try data.write(to: url, options: .atomic)
+            try original.data.write(to: url, options: .atomic)
             shareItem = ShareFile(url: url)
         } catch {
             // 書き出せないときは共有しない（一時ファイルの容量不足など）
