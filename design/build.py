@@ -1327,9 +1327,9 @@ def settings(mode, ax5=False, look=False):
               f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
         b += f'<line x1="32" y1="{yy+96}" x2="424" y2="{yy+96}" stroke="{p["SEP"]}"/>'
         yy += 166
-        if look:   # F19：「写り」の行（LUT と同じ組み方。「10 種類」と chevron は次の行）。グリッド以降はスクロールの先
+        if look:   # F19・F20：「写り」の行（LUT と同じ組み方。「16 種類」と chevron は次の行）。グリッド以降はスクロールの先
             b += T(32, yy, "写り", 53, p["LABEL"], 400, bg=p["CELL"])
-            b += T(32, yy + 64, "10 種類", 53, p["SUB"], 400, bg=p["CELL"])
+            b += T(32, yy + 64, "16 種類", 53, p["SUB"], 400, bg=p["CELL"])
             b += (f'<path d="M244 {yy+30} l12 12 l-12 12" fill="none" stroke="{p["SUB"]}" '
                   f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>')
             b += f'<line x1="32" y1="{yy+96}" x2="424" y2="{yy+96}" stroke="{p["SEP"]}"/>'
@@ -1357,7 +1357,7 @@ def settings(mode, ax5=False, look=False):
         ("このアプリについて", [("使うときの注意", "", "chev"), ("バージョン", "1.0", "val")], None),
     ]
     if look:
-        groups[0][1].insert(2, ("写り", "10 種類", "chev"))
+        groups[0][1].insert(2, ("写り", "16 種類", "chev"))  # 本体 5・年代 6・レンズ 5（F20 承認後）
     y = 128
     for title, rows, foot in groups:
         if look and y > 860:   # 「写り」の行を足した分、最後のグループはスクロールの先（切れた文字を描かない）
@@ -1684,7 +1684,7 @@ if __name__ == "__main__":
     write("iphone-duo-inner-S-01-folded-look.svg", duo_inner_portrait(True, look=True))
     write("ipad-landscape-S-01-look.svg", ipad_landscape(look=True))
     write("ipad-narrow-S-01-look.svg", ipad_narrow(look=True))
-    # F20 年代の写り（設計。承認待ち）。もとのモック（S-01-look・S-10 など）は変えない
+    # F20 年代の写り（2026-12-11 承認済み）。もとのモック（S-01-look・S-10 など）は変えない
     for st in ["era", "era-heisei", "era-heisei-on"]:
         cam(f"S-01-{st}", camera_era(st))
     sys_screen("S-10-era", era_list)
