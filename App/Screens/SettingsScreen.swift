@@ -2,7 +2,8 @@ import CoreLocation
 import SwiftUI
 
 /// S-07 設定（カメラから開くシート。変えた設定はすぐに効く）。
-/// 並びは design-spec の S-07（解像度、数値を表示、LUT、グリッド、水準器、合図、撮影場所、保存先、注意、バージョン）。
+/// 並びは design-spec の S-07（解像度、数値を表示、LUT、構図の線、水準器、合図、撮影場所、保存先、注意、バージョン）。
+/// SNS の目安（F18）は F32 で「構図の線」の画面（S-12）の枠の並びへ移した。
 struct SettingsScreen: View {
     @Bindable var settings: AppSettings
     /// 背面カメラで選べる写真の解像度（機種が対応するものだけ。F13）
@@ -49,19 +50,13 @@ struct SettingsScreen: View {
                     } label: {
                         LabeledContent("写り", value: "\(BodyLook.allCases.count + LensLook.allCases.count) 種類")
                     }
-                    Toggle("グリッド", isOn: $settings.grid)
-                    Toggle("水準器", isOn: $settings.level)
-                }
-                Section {
-                    Picker("SNS の目安を表示", selection: $settings.safeZone) {
-                        ForEach(SafeZone.allCases) { Text($0.name).tag($0) }
+                    // 構図の線と枠（F32、S-12）。いままでの「グリッド」の行と入れ替え。右に選んでいる線の名前
+                    NavigationLink {
+                        GuideSettingsScreen(settings: settings)
+                    } label: {
+                        LabeledContent("構図の線", value: settings.grid ? settings.guideLine.name : "オフ")
                     }
-                    .pickerStyle(.menu)
-                } header: {
-                    Text("ビデオ")
-                } footer: {
-                    Text("縦持ちで録るとき、その SNS の文字やボタンに隠れやすい場所をプレビューに薄く重ねます。録画には入りません。TikTok と YouTube ショートは各社の公式の型紙の値、Instagram リールは広く使われている目安です。")
-                        .foregroundStyle(Theme.secondaryText)
+                    Toggle("水準器", isOn: $settings.level)
                 }
                 Section {
                     Toggle("振動", isOn: $settings.haptic)

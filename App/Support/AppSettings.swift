@@ -19,7 +19,12 @@ final class AppSettings {
         static let videoResolution = "camera.videoResolution"
         static let videoFps = "camera.videoFps"
         static let videoHDR = "camera.videoHDR"
+        /// いままでの「SNS の目安を表示」（F18）。F32 で枠（guideFrame）に引き継いだ。読むのは引き継ぎのときだけ
         static let safeZone = "settings.safeZone"
+        static let guideLine = "settings.guideLine"
+        static let guideFrame = "settings.guideFrame"
+        static let triangleTurn = "settings.triangleTurn"
+        static let spiralTurn = "settings.spiralTurn"
         static let docAuto = "camera.docAuto"
         static let aspect = "camera.aspect"
         static let raw = "camera.raw"
@@ -47,7 +52,15 @@ final class AppSettings {
 
     /// 初回案内（S-08）を見て「続ける」を押したか
     var onboarded: Bool { didSet { defaults.set(onboarded, forKey: Key.onboarded) } }
+    /// 構図の線を表示する（F32 の「線を表示」。いままでの「グリッド」と同じ値）。既定はオン
     var grid: Bool { didSet { defaults.set(grid, forKey: Key.grid) } }
+    /// 構図の線の種類（F32）。既定は三分割
+    var guideLine: GuideLine { didSet { defaults.set(guideLine.rawValue, forKey: Key.guideLine) } }
+    /// 枠（F32。SNS の目安を含む）。既定は「なし」
+    var guideFrame: GuideFrame { didSet { defaults.set(guideFrame.rawValue, forKey: Key.guideFrame) } }
+    /// 三角（0〜1）・らせん（0〜3）の向き。線ごとに覚える
+    var triangleTurn: Int { didSet { defaults.set(triangleTurn, forKey: Key.triangleTurn) } }
+    var spiralTurn: Int { didSet { defaults.set(spiralTurn, forKey: Key.spiralTurn) } }
     var level: Bool { didSet { defaults.set(level, forKey: Key.level) } }
     /// 数値の帯（ISO・シャッター・ホワイト・露出補正、残り・水平）を出す。既定はオフ（DESIGN.md の案 B）
     var numbers: Bool { didSet { defaults.set(numbers, forKey: Key.numbers) } }
@@ -67,8 +80,26 @@ final class AppSettings {
     var mode: CaptureMode { didSet { defaults.set(mode.rawValue, forKey: Key.mode) } }
     /// 写真の解像度（F3）。既定は 48MP（design-spec の S-07。Phase 0 で無音を確かめた寸法）
     var photoResolution: PhotoResolution { didSet { defaults.set(photoResolution.rawValue, forKey: Key.photoResolution) } }
-    /// SNS の隠れやすい場所の目安をビデオのプレビューに重ねる（F18）。既定はオフ
-    var safeZone: SafeZone { didSet { defaults.set(safeZone.rawValue, forKey: Key.safeZone) } }
+    /// SNS の隠れやすい場所の目安をビデオのプレビューに重ねる（F18）。F32 から枠の並びの中で選ぶ
+    var safeZone: SafeZone { guideFrame.safeZone }
+
+    /// いまの線の向き（三角・らせん以外は 0）
+    var guideTurn: Int {
+        get {
+            switch guideLine {
+            case .triangle: return triangleTurn
+            case .spiral: return spiralTurn
+            default: return 0
+            }
+        }
+        set {
+            switch guideLine {
+            case .triangle: triangleTurn = newValue & 1
+            case .spiral: spiralTurn = newValue & 3
+            default: break
+            }
+        }
+    }
     /// 書類を自動で撮るか（F7）。既定はオン
     var docAuto: Bool { didSet { defaults.set(docAuto, forKey: Key.docAuto) } }
     /// 写真の縦横比（F14）。既定は 4:3
@@ -127,7 +158,7 @@ final class AppSettings {
             Key.timer: 0, Key.torch: false, Key.front: false, Key.zoom: 1.0,
             Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
-            Key.safeZone: SafeZone.off.rawValue, Key.docAuto: true, Key.numbers: false, Key.location: false,
+            Key.guideLine: GuideLine.thirds.rawValue, Key.triangleTurn: 0, Key.spiralTurn: 0, Key.docAuto: true, Key.numbers: false, Key.location: false,
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
         ])
@@ -149,7 +180,10 @@ final class AppSettings {
         aspect = AspectRatio(rawValue: defaults.string(forKey: Key.aspect) ?? "") ?? .r4x3
         raw = defaults.bool(forKey: Key.raw)
         burst = defaults.bool(forKey: Key.burst)
-        safeZone = SafeZone(rawValue: defaults.string(forKey: Key.safeZone) ?? "") ?? .off
+        guideLine = GuideLine(rawValue: defaults.string(forKey: Key.guideLine) ?? "") ?? .thirds
+        triangleTurn = defaults.integer(forKey: Key.triangleTurn) & 1
+        spiralTurn = defaults.integer(forKey: Key.spiralTurn) & 3
+        guideFrame = Self.loadGuideFrame(defaults)
         video = Self.videoSpec(resolution: defaults.string(forKey: Key.videoResolution), fps: defaults.integer(forKey: Key.videoFps),
                                hdr: defaults.bool(forKey: Key.videoHDR), log: defaults.bool(forKey: Key.videoLog))
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
@@ -166,6 +200,19 @@ final class AppSettings {
         portrait = defaults.bool(forKey: Key.portrait)
         portrait48 = defaults.bool(forKey: Key.portrait48)
         cinematic4K = defaults.bool(forKey: Key.cinematic4K)
+    }
+
+    /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、
+    /// いままでの「SNS の目安を表示」の値を引き継いで枠として保存し、古い値を消す
+    private static func loadGuideFrame(_ defaults: UserDefaults) -> GuideFrame {
+        if let saved = defaults.string(forKey: Key.guideFrame) {
+            return GuideFrame(rawValue: saved) ?? .off
+        }
+        let old = SafeZone(rawValue: defaults.string(forKey: Key.safeZone) ?? "") ?? .off
+        let frame = GuideFrame(safeZone: old)
+        defaults.set(frame.rawValue, forKey: Key.guideFrame)
+        defaults.removeObject(forKey: Key.safeZone)
+        return frame
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
@@ -188,7 +235,9 @@ final class AppSettings {
                        lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue,
                        lookBody: lookBody?.rawValue, lookLens: lookLens?.rawValue,
                        lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength),
-                       eraDate: eraDate)
+                       eraDate: eraDate,
+                       guideLine: guideLine.rawValue, guideFrame: guideFrame.rawValue,
+                       triangleTurn: triangleTurn, spiralTurn: spiralTurn)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -222,7 +271,11 @@ final class AppSettings {
         eraDate = c.eraDate ?? false
         dual = c.dual ?? false
         dualCorner = c.dualCorner.flatMap(PiPCorner.init(rawValue:)) ?? .topLeft
-        safeZone = SafeZone(rawValue: c.safeZone) ?? .off
+        // 枠（F32）。F32 より前のアプリが渡した設定には無いので、そのときは SNS の目安の値から
+        guideFrame = c.guideFrame.flatMap(GuideFrame.init(rawValue:)) ?? GuideFrame(safeZone: SafeZone(rawValue: c.safeZone) ?? .off)
+        guideLine = c.guideLine.flatMap(GuideLine.init(rawValue:)) ?? .thirds
+        triangleTurn = (c.triangleTurn ?? 0) & 1
+        spiralTurn = (c.spiralTurn ?? 0) & 3
         docAuto = c.docAuto
         aspect = c.aspect.flatMap(AspectRatio.init(rawValue:)) ?? .r4x3
         raw = c.raw ?? false

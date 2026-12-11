@@ -40,6 +40,7 @@
 - 2026-12-11 の追加（実機の報告を受けて）：ガラケー風を強めた（ビルド 36）、LUT のボタンの折り返し（37）、Liquid Glass（38。design-spec の CamPill どおり
   camGlass）、4 回目の不具合チェック・画素数の表示（48MP が「49MP」、2 倍の ProRAW は 12MP）・ビデオのプレビューの日付を画面に重ねる（39）、5 回目の不具合チェック（書類・ビューア・設定・権限）と音量ボタンの止め方（40）。
   実機の報告：ガラケー風・ProRAW 48MP は無音、ガラケー風の保存は 480×640。詳細は docs/03 の末尾。
+- F32 構図の線と枠（線 13・枠 7、SNS の目安を枠に統合、設定の S-12）：実装した（App/Support/Guides.swift・App/Screens/GuideOverlay.swift・GuideSettingsScreen.swift）。実機では何も確かめていない。作りと確かめること P12〜P15 は docs/03「F32 構図の線と枠」。
 - アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
 
 ## 次にやること

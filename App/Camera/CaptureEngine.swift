@@ -225,6 +225,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
+    /// 記録の向き（RotationCoordinator の水平の角度。90 が縦持ち）が変わったとき（メインスレッドで呼ぶ）。
+    /// 構図の線と枠（F32）を持ち方に合わせて回すのに使う
+    var onCaptureAngle: (@MainActor (Double) -> Void)?
 
     override init() {
         super.init()
@@ -1044,7 +1047,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         rotation = r
         // 写り（F19）の光の筋を「見た向きの横」に伸ばすため、端末の向きをコマの加工に伝える
         rotationObservation = r.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] r, _ in
-            self?.lut.set(captureAngle: r.videoRotationAngleForHorizonLevelCapture)
+            let angle = r.videoRotationAngleForHorizonLevelCapture
+            self?.lut.set(captureAngle: angle)
+            let cb = self?.onCaptureAngle
+            Task { @MainActor in cb?(Double(angle)) }
         }
     }
 

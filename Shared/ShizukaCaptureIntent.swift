@@ -31,6 +31,7 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var videoResolution: String
     var videoFps: Int
     var videoHDR: Bool
+    /// SNS の目安（F18）。F32 からは guideFrame の写し（前のアプリの拡張でも読めるように残す）
     var safeZone: String
     var docAuto: Bool
     // 後から足した項目。前のアプリが渡した設定にも無いので省略できる形にする
@@ -54,4 +55,9 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var lookLensStrength: Double?
     /// 日付の写し込み（F20）
     var eraDate: Bool?
+    /// 構図の線と枠（F32）：線の種類（GuideLine）、枠の種類（GuideFrame。SNS の目安を含む）、三角とらせんの向き
+    var guideLine: String?
+    var guideFrame: String?
+    var triangleTurn: Int?
+    var spiralTurn: Int?
 }

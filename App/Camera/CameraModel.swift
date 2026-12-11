@@ -32,6 +32,14 @@ final class CameraModel {
     var wantsViewer = false
 
     private(set) var cam = CameraState()
+    /// 記録の向き（写真・ビデオを録る向きと同じ値。90 が縦持ち、0・180 が横持ち）。構図の線と枠（F32）を回すのに使う
+    private(set) var captureAngle: Double = 90
+    /// いまの記録が横向きか。前後同時撮影（F16）はいつも縦で録るので縦
+    var capturesLandscape: Bool {
+        guard !dualRunning else { return false }
+        let a = captureAngle.truncatingRemainder(dividingBy: 180)
+        return abs(a) < 45 || abs(a) > 135
+    }
     private(set) var permission: Permission = .unknown
     /// 直近の写真のサムネイル（無ければ空の枠）
     private(set) var thumbnail: UIImage?
@@ -483,6 +491,9 @@ final class CameraModel {
         engine.onState = { [weak self] s in
             guard let self, !self.dualRunning else { return }
             self.apply(s)
+        }
+        engine.onCaptureAngle = { [weak self] angle in
+            self?.captureAngle = angle
         }
         dual.onState = { [weak self] s in
             guard let self, self.dualRunning else { return }

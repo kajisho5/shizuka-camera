@@ -431,7 +431,14 @@ struct CameraScreen: View {
                 if showsAspect && settings.aspect != .r4x3 {
                     AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
-                if settings.grid && !isDocument { GridLines().allowsHitTesting(false) }
+                // 構図の線と枠（F32）。書類では出さない。縦横比で切り抜くあいだ、線は切り抜きの内側に描き、枠は出さない
+                if !isDocument && (settings.grid || settings.guideFrame != .off) {
+                    let cropped = showsAspect && settings.aspect != .r4x3
+                    GuideOverlay(line: settings.grid ? settings.guideLine : nil, turn: settings.guideTurn,
+                                 frame: cropped || settings.guideFrame.isSocial ? .off : settings.guideFrame,
+                                 area: cropped ? AspectMask.rect(aspect: settings.aspect, in: size) : nil,
+                                 landscape: model.capturesLandscape)
+                }
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
                 }
@@ -779,22 +786,6 @@ struct CameraScreen: View {
 }
 
 // MARK: - 部品
-
-private struct GridLines: View {
-    var body: some View {
-        Canvas { ctx, size in
-            var p = Path()
-            for i in 1...2 {
-                let x = size.width * CGFloat(i) / 3
-                let y = size.height * CGFloat(i) / 3
-                p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
-                p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
-            }
-            ctx.stroke(p, with: .color(.white.opacity(0.35)), lineWidth: 0.75)
-        }
-        .accessibilityHidden(true)
-    }
-}
 
 /// 水準器：左右の線と中央の点。水平のときは線を太く長くし、点を輪にする（色だけで伝えない）。
 private struct LevelMark: View {
@@ -1322,11 +1313,7 @@ private struct AspectMask: View {
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            let r = aspect.shortOverLong
-            // 縦持ちの短い辺÷長い辺 = 幅÷高さ
-            let frame: CGSize = (w / h) <= r ? CGSize(width: w, height: w / r) : CGSize(width: h * r, height: h)
-            let rect = CGRect(x: (w - frame.width) / 2, y: (h - frame.height) / 2, width: frame.width, height: frame.height)
+            let rect = Self.rect(aspect: aspect, in: geo.size)
             Path { p in
                 p.addRect(CGRect(origin: .zero, size: geo.size))
                 p.addRect(rect)
@@ -1338,6 +1325,15 @@ private struct AspectMask: View {
                 .position(x: rect.midX, y: rect.midY)
         }
         .accessibilityHidden(true)
+    }
+
+    /// 切り抜く枠（縦持ちの短い辺÷長い辺 = 幅÷高さ）。構図の線（F32）もこの内側に描く
+    static func rect(aspect: AspectRatio, in size: CGSize) -> CGRect {
+        let w = size.width, h = size.height
+        guard w > 0, h > 0 else { return .zero }
+        let r = aspect.shortOverLong
+        let frame: CGSize = (w / h) <= r ? CGSize(width: w, height: w / r) : CGSize(width: h * r, height: h)
+        return CGRect(x: (w - frame.width) / 2, y: (h - frame.height) / 2, width: frame.width, height: frame.height)
     }
 }
 
