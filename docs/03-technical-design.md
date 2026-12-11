@@ -1161,7 +1161,7 @@ AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、qui
 
 ## F40 被写体の追従（2026-12-11。実装した。実機での確認待ち）
 
-作り（参考：MIT の Prism の AVCaptureDevice+FocusTracking.swift・PRMCamera+Tracking.swift。コードは写していない）：
+作り（ほかのアプリの作り方の考え方だけを参考にし、コードは使っていない。Apple の資料から自分で書いた）：
 
 - 設定は AppSettings.proTracking（"pro.tracking"、既定オフ。「設定を最初に戻す」で戻る）→ CaptureConfig.tracking（プロのときだけ）。
 - CaptureEngine.applyTracking（組み直しのあと）：activeFormat.isContinuousAutoFocusTrackingSupported で使えるかを決め（CameraState.trackingAvailable）、
