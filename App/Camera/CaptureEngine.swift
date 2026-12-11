@@ -1312,11 +1312,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - ライト（F6）
 
-    func setTorch(_ on: Bool) {
+    /// ライトを点ける・消す。done には実際に点いたかを返す（熱いときなどは点かない）
+    func setTorch(_ on: Bool, done: @escaping @MainActor (Bool) -> Void = { _ in }) {
         queue.async {
             self.wantTorch = on
             self.applyTorch(on)
             self.publish()
+            let result = self.state.torchOn
+            Task { @MainActor in done(result) }
         }
     }
 
@@ -1426,8 +1429,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // 最初のコマが届いたときに記録が始まる。届かないまま（着信などでカメラが止まったとき）だと、
         // 録画中にも待機中にもならず止めるボタンも押せないので、3 秒待っても始まらなければ閉じて知らせる
         queue.asyncAfter(deadline: .now() + 3) {
-            guard self.lutRecording, self.lutRecordingID == id, !self.state.recording else { return }
-            self.lut.stopRecording()
+            guard self.lutRecording, self.lutRecordingID == id else { return }
+            self.lut.stopIfNotStarted()
         }
         lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, started: {
             self.queue.async {

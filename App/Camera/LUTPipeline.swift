@@ -319,6 +319,15 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         queue.async { self.writer?.finish(note: note) }
     }
 
+    /// まだ最初のコマを書いていない録画だけを閉じる（始まらないときの見張り用）。
+    /// 始まったかは書き込みと同じキューの上で見るので、始まった直後の録画を止めることはない
+    func stopIfNotStarted() {
+        queue.async {
+            guard let w = self.writer, !w.hasStarted else { return }
+            w.finish()
+        }
+    }
+
     /// 録画中の静止画（F19）：いま記録しているコマ（写り・LUT を当てた画面のまま）を HEIF にする。録画中でなければ nil
     func snapshot(_ done: @escaping (Data?) -> Void) {
         queue.async {

@@ -1251,9 +1251,13 @@ private struct ShutterButton: View {
                         }
                 )
                 .onChange(of: touching) { _, now in
-                    // ふつうに離したときは onEnded で片付いている。取り消されたときだけここで止める（1 枚撮りはしない）
-                    guard !now, pressed || bursting else { return }
-                    endWithoutShot()
+                    guard !now else { return }
+                    // ふつうに離したときは onEnded で片付く。onEnded より先にここが呼ばれることもあるので、
+                    // 次の回まで待ってから、まだ片付いていない（＝取り消された）ときだけ止める（1 枚撮りはしない）
+                    Task { @MainActor in
+                        guard pressed || bursting else { return }
+                        endWithoutShot()
+                    }
                 }
                 .onDisappear { endWithoutShot() }
                 .accessibilityElement()
@@ -1261,7 +1265,7 @@ private struct ShutterButton: View {
                 .accessibilityLabel("シャッター")
                 .accessibilityHint("押し続けると連写します")
                 .accessibilityAction { action() }
-                .accessibilityAction(named: "10 枚連写") {
+                .accessibilityAction(named: "1.5 秒連写") {
                     burstBegin()
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1.5))

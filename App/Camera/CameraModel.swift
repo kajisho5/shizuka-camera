@@ -470,7 +470,8 @@ final class CameraModel {
         if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document {
             settings.front = s.front
         }
-        if s.running { settings.zoom = s.displayZoom }
+        // 書類は 1 倍で撮るので、写真・ビデオの倍率は書き換えない（戻ったときに元の倍率にする）
+        if s.running && s.mode != .document { settings.zoom = s.displayZoom }
     }
 
     // MARK: - 開始
@@ -531,6 +532,7 @@ final class CameraModel {
 
     func setMode(_ m: CaptureMode) {
         guard m != settings.mode, !cam.recording else { return }
+        let fromDocument = settings.mode == .document
         cancelCountdown()
         if burstTask != nil { burstEnd() }
         focusPoint = nil
@@ -546,12 +548,13 @@ final class CameraModel {
             beginSwitch(flip: false)
             engine.apply(config: config, zoom: 1)
         } else {
-            applyConfig()
+            // 書類から戻るときは、書類の 1 倍ではなく前に使っていた倍率で組み直す
+            applyConfig(zoom: fromDocument ? settings.zoom : nil)
         }
     }
 
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
-    func applyConfig() {
+    func applyConfig(zoom: Double? = nil) {
         guard permission == .allowed, !cam.recording else { return }
         pushLUT()
         pushLook()
@@ -560,7 +563,7 @@ final class CameraModel {
             if dualRunning { return }
         }
         beginSwitch(flip: false)
-        engine.apply(config: config, zoom: cam.displayZoom)
+        engine.apply(config: config, zoom: zoom ?? cam.displayZoom)
     }
 
     private func refreshMicStatus() {
@@ -1137,8 +1140,11 @@ final class CameraModel {
 
     func toggleTorch() {
         let on = !cam.torchOn
-        settings.torch = on
-        engine.setTorch(on)
+        // 点けられなかったとき（熱いときなど）に「オン」を覚えると、次に開いたときにいきなり点くので、結果を覚える
+        engine.setTorch(on) { [weak self] actual in
+            self?.settings.torch = actual
+            if on && !actual { self?.show(notice: "いまはライトを点けられません") }
+        }
     }
 
     func switchCamera() {

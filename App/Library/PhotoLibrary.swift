@@ -202,6 +202,8 @@ final class PhotoLibrary: @unchecked Sendable {
     private func addPending(_ id: String) {
         lock.lock(); defer { lock.unlock() }
         var ids = defaults.stringArray(forKey: pendingKey) ?? []
+        // ロック中に撮った分は、アプリを開くたびに同じ ID で来ることがあるので重ねない
+        guard !ids.contains(id) else { return }
         ids.append(id)
         defaults.set(ids, forKey: pendingKey)
     }
