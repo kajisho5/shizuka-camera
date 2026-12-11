@@ -97,7 +97,8 @@ struct CameraScreen: View {
         } message: {
             Text(model.recordingAlert ?? "")
         }
-        .onCameraCaptureEvent { event in
+        // シート・ビューア・書類のまとめを開いているあいだは受けない（見えていないカメラで撮らない。音量ボタンは音量に戻る）
+        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs)) { event in
             // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る
             if event.phase == .ended { model.hardwareShutter() }
         }
