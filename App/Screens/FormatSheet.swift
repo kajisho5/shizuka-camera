@@ -58,15 +58,17 @@ struct FormatSheet: View {
                 } else if let lens = cam.pro.lens {
                     // プロ（F21）：レンズ 1 本で撮るので、24MP（まとめたカメラの後から仕上げる方式）は使わない。
                     // そのレンズが 48MP を出せるときだけ 48MP を選べる
-                    if cam.pro.photo48Available {
+                    // RAW（合成なし）は機種の標準の大きさだけ（48MP の設定は使わない）
+                    let bayer = formatBinding.wrappedValue == .bayer
+                    if cam.pro.photo48Available && !bayer {
                         let d = PhotoResolution.mp48.dimensions
-                        row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)・\(lens.name)",
+                        row(title: "\(kindName) 48MP", detail: "\(d.width) × \(d.height)・\(lens.name)",
                             selected: settings.proPhoto48) {
                             settings.proPhoto48 = true
                         }
                     }
-                    row(title: "HEIF 標準", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)・\(lens.name)" : "機種の標準の大きさ",
-                        selected: !settings.proPhoto48 || !cam.pro.photo48Available) {
+                    row(title: "\(kindName) 標準", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)・\(lens.name)" : "機種の標準の大きさ",
+                        selected: bayer || !settings.proPhoto48 || !cam.pro.photo48Available) {
                         settings.proPhoto48 = false
                     }
                 } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
@@ -74,7 +76,7 @@ struct FormatSheet: View {
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
                     ForEach(cam.photoOptions) { r in
-                        row(title: r.label, detail: "\(r.dimensions.width) × \(r.dimensions.height)",
+                        row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
                             selected: cam.photoResolution == r) {
                             settings.photoResolution = r
                         }
@@ -150,6 +152,15 @@ struct FormatSheet: View {
     /// ブラケットを出すか：プロの写真で、この構成で 3 枚以上撮れるとき
     private var bracketChoice: Bool {
         cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
+    }
+
+    /// 大きさの行の頭に付ける形式の名前（選んでいる形式に合わせる。HEIF のまま出すと ProRAW と食い違う）
+    private var kindName: String {
+        switch formatBinding.wrappedValue {
+        case .heif: return "HEIF"
+        case .proRAW: return "ProRAW"
+        case .bayer: return "RAW（合成なし）"
+        }
     }
 
     private var formatBinding: Binding<PhotoFileKind> {
