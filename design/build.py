@@ -228,7 +228,7 @@ def zoom_pill(cx, cy, items, sel, bg=PILL):
 MODES_ALL = ["書類", "ポートレート", "写真", "ビデオ", "スロー", "空間ビデオ"]
 
 
-def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None):
+def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None, left=24):
     """選んでいるモードを中央に置いた横の列（はみ出す項目は描かない＝横にスクロールして出す）。"""
     MODES = modes or MODES_ALL
     gap = 26
@@ -244,7 +244,7 @@ def mode_row(cy, sel, cx=220, bg=GROUND, width=440, size=15, modes=None):
     if bg != GROUND:  # プレビューの上に載るとき：Liquid Glass のカプセル（暗い面の塗りで近似）
         b += f'<rect x="12" y="{cy-22}" width="{width-24}" height="42" rx="21" fill="{bg}"/>'
     for m, x, w in zip(MODES, xs, ws):
-        if x - w / 2 < 24 or x + w / 2 > width - 24:
+        if x - w / 2 < left or x + w / 2 > width - 24:
             continue
         on = m == sel
         b += T(round(x, 1), cy, m, size, INK if on else DIM, 700 if on else 500, "middle", bg=bg)
@@ -1627,6 +1627,599 @@ def ipad_narrow(look=False):
 
 
 # ============================================================
+# F32 構図の線と枠（線 13・枠 7。docs/06 §3.4）
+# ============================================================
+PHI = (1 + 5 ** 0.5) / 2
+GUIDE_LINES = [("thirds", "三分割", "縦と横を 3 等分"), ("golden", "黄金比", "端から 38.2% と 61.8% に線"),
+               ("cross", "中心の十字", "真ん中に縦と横の線"), ("grid4", "方眼", "縦と横を 4 等分"),
+               ("grid6", "細かい方眼", "縦と横を 6 等分"), ("diag", "対角線", "角から角へ 2 本"),
+               ("d45", "45 度の線", "4 つの角から 45 度"), ("tri", "三角", "対角線と、そこへの垂線"),
+               ("spiral", "らせん", "黄金比の渦。枠の形に合わせて伸ばす"), ("circle", "中心の円", "真ん中に円"),
+               ("radial", "放射", "中心から 30 度ごと"), ("sym", "左右対称", "真ん中に縦の線 1 本"),
+               ("horizon", "地平線", "3 分の 1 と 3 分の 2 に横の線")]
+# 枠：(キー, 名前, 説明, 横÷縦。None は内側の枠)
+GUIDE_FRAMES = [("none", "なし", "枠を重ねません", 0), ("1:1", "正方形", "1:1", 1.0), ("4:5", "縦長 4:5", "4:5", 0.8),
+                ("9:16", "縦長 9:16", "9:16", 9 / 16), ("16:9", "横長 16:9", "16:9", 16 / 9), ("2:1", "横長 2:1", "2:1", 2.0),
+                ("2.39:1", "映画の横長", "2.39:1", 2.39), ("inner", "内側の枠", "93% と 90% の二重の枠", None)]
+# SNS の目安（F18）。アプリでは各サービスの名前を出す（docs/02 F18）。見本ではサービス名を書かない決まりなので A・B・C にした
+GUIDE_SNS = [("sns-a", "SNS の目安 A", "ビデオで、文字やボタンに隠れやすい所"), ("sns-b", "SNS の目安 B", "同上（別のサービスの値）"),
+             ("sns-c", "SNS の目安 C", "同上（広く使われている目安）")]
+
+
+def _seg_line(x1, y1, x2, y2, c, op, sw):
+    return (f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{c}" stroke-opacity="{op}" '
+            f'stroke-width="{sw}" stroke-linecap="round"/>')
+
+
+def _ray(x, y, w, h, ox, oy, ang):
+    """(ox, oy) から角度 ang（度）の方向へ、四角の端までの点。"""
+    dx, dy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+    ts = []
+    if abs(dx) > 1e-9:
+        ts += [(x - ox) / dx, (x + w - ox) / dx]
+    if abs(dy) > 1e-9:
+        ts += [(y - oy) / dy, (y + h - oy) / dy]
+    t = min(t for t in ts if t > 1e-6)
+    return ox + dx * t, oy + dy * t
+
+
+def spiral_pts(x, y, w, h, turn=0):
+    """黄金比のらせん。黄金長方形で作り、枠（x, y, w, h）の形に合わせて伸ばす。turn は向き（0〜3：左右・上下の反転）。"""
+    rx, ry, rw, rh = 0.0, 0.0, PHI, 1.0
+    pts = []
+    for i in range(9):
+        d = i % 4
+        if d == 0:
+            s = rh; c = (rx + s, ry + s); a0, a1 = 180, 270; rx, rw = rx + s, rw - s
+        elif d == 1:
+            s = rw; c = (rx, ry + s); a0, a1 = 270, 360; ry, rh = ry + s, rh - s
+        elif d == 2:
+            s = rh; c = (rx + rw - s, ry); a0, a1 = 0, 90; rw = rw - s
+        else:
+            s = rw; c = (rx + rw, ry + rh - s); a0, a1 = 90, 180; rh = rh - s
+        for k in range(13):
+            a = math.radians(a0 + (a1 - a0) * k / 12)
+            pts.append((c[0] + s * math.cos(a), c[1] + s * math.sin(a)))
+    portrait = h > w
+    out = []
+    for u, v in pts:
+        if portrait:      # 縦長の枠では黄金長方形を立てる
+            u, v = v * PHI, u / PHI
+        nu, nv = u / PHI, v
+        if turn & 1:
+            nu = 1 - nu
+        if turn & 2:
+            nv = 1 - nv
+        out.append((x + nu * w, y + nv * h))
+    return out
+
+
+def guide_lines(kind, x, y, w, h, c=INK, op=0.38, sw=1.0, turn=0):
+    """構図の線（プレビューに重ねる。写真にもビデオにも写さない）。"""
+    L = lambda x1, y1, x2, y2: _seg_line(x1, y1, x2, y2, c, op, sw)
+    b = ""
+    if kind in ("thirds", "golden", "grid4", "grid6"):
+        fr = {"thirds": (1 / 3, 2 / 3), "golden": (0.382, 0.618), "grid4": (.25, .5, .75),
+              "grid6": tuple(i / 6 for i in range(1, 6))}[kind]
+        for f in fr:
+            b += L(x + w * f, y, x + w * f, y + h) + L(x, y + h * f, x + w, y + h * f)
+    elif kind == "cross":
+        b += L(x + w / 2, y, x + w / 2, y + h) + L(x, y + h / 2, x + w, y + h / 2)
+    elif kind == "diag":
+        b += L(x, y, x + w, y + h) + L(x + w, y, x, y + h)
+    elif kind == "d45":
+        for ox, oy, a in ((x, y, 45), (x + w, y, 135), (x, y + h, -45), (x + w, y + h, -135)):
+            ex, ey = _ray(x, y, w, h, ox, oy, a)
+            b += L(ox, oy, ex, ey)
+    elif kind == "tri":
+        ax_, ay_, bx_, by_ = (x, y, x + w, y + h) if turn % 2 == 0 else (x + w, y, x, y + h)
+        b += L(ax_, ay_, bx_, by_)
+        dx, dy = bx_ - ax_, by_ - ay_
+        for px, py in ((x + w, y), (x, y + h)) if turn % 2 == 0 else ((x, y), (x + w, y + h)):
+            t = ((px - ax_) * dx + (py - ay_) * dy) / (dx * dx + dy * dy)
+            b += L(px, py, ax_ + dx * t, ay_ + dy * t)
+    elif kind == "spiral":
+        pts = spiral_pts(x, y, w, h, turn)
+        d = "M" + " L".join(f"{a:.1f} {b_:.1f}" for a, b_ in pts)
+        b += f'<path d="{d}" fill="none" stroke="{c}" stroke-opacity="{op}" stroke-width="{sw}" stroke-linejoin="round"/>'
+    elif kind == "circle":
+        b += f'<circle cx="{x+w/2:.1f}" cy="{y+h/2:.1f}" r="{min(w, h)*0.3:.1f}" fill="none" stroke="{c}" stroke-opacity="{op}" stroke-width="{sw}"/>'
+    elif kind == "radial":
+        for a in range(0, 360, 30):
+            ex, ey = _ray(x, y, w, h, x + w / 2, y + h / 2, a)
+            b += L(x + w / 2, y + h / 2, ex, ey)
+    elif kind == "sym":
+        b += L(x + w / 2, y, x + w / 2, y + h)
+    elif kind == "horizon":
+        b += L(x, y + h / 3, x + w, y + h / 3) + L(x, y + h * 2 / 3, x + w, y + h * 2 / 3)
+    return b
+
+
+def frame_rects(kind, x, y, w, h):
+    """枠の四角（景色に対して決める。縦持ちのプレビューでは横長の枠は横長のまま）。"""
+    if kind == "inner":
+        return [(x + w * (1 - f) / 2, y + h * (1 - f) / 2, w * f, h * f) for f in (0.93, 0.90)]
+    r = dict((k, rr) for k, _, _, rr in GUIDE_FRAMES)[kind]
+    if w / h > r:
+        fw, fh = h * r, h
+    else:
+        fw, fh = w, w / r
+    return [(x + (w - fw) / 2, y + (h - fh) / 2, fw, fh)]
+
+
+def guide_frame(kind, x, y, w, h, c=INK, shade=True):
+    """枠の目安。切り抜かない（切り抜くのは縦横比 F14）。外側はごく薄く暗くし、線は切り抜きの枠より細く。"""
+    if kind == "none":
+        return ""
+    rs = frame_rects(kind, x, y, w, h)
+    b = ""
+    if shade and kind != "inner":
+        fx, fy, fw, fh = rs[0]
+        b += (f'<path d="M{x} {y} H{x+w} V{y+h} H{x} Z M{fx:.1f} {fy:.1f} V{fy+fh:.1f} H{fx+fw:.1f} V{fy:.1f} Z" '
+              f'fill="#000" fill-opacity="0.32" fill-rule="evenodd"/>')
+    for i, (fx, fy, fw, fh) in enumerate(rs):
+        dash = ' stroke-dasharray="5 4"' if kind == "inner" and i == 1 else ""
+        b += (f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{fw:.1f}" height="{fh:.1f}" fill="none" stroke="{c}" '
+              f'stroke-opacity="0.75" stroke-width="1"{dash}/>')
+    return b
+
+
+def guide_icon(kind, x, y, s, c, bg, frame=False, turn=0):
+    """選ぶ画面の小さな図（縦長 3:4 の地に、その線か枠を描く）。"""
+    iw, ih = s * 0.75, s
+    ix = x + (s - iw) / 2
+    b = f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{s*0.22:.1f}" fill="{bg}"/>'
+    b += f'<rect x="{ix:.1f}" y="{y:.1f}" width="{iw:.1f}" height="{ih:.1f}" fill="none" stroke="{c}" stroke-opacity="0.45" stroke-width="1"/>'
+    if frame:
+        if kind.startswith("sns"):
+            b += f'<rect x="{ix:.1f}" y="{y+ih*0.78:.1f}" width="{iw:.1f}" height="{ih*0.22:.1f}" fill="{c}" fill-opacity="0.35"/>'
+            b += f'<rect x="{ix+iw*0.8:.1f}" y="{y+ih*0.3:.1f}" width="{iw*0.2:.1f}" height="{ih*0.48:.1f}" fill="{c}" fill-opacity="0.35"/>'
+        elif kind == "none":
+            b += _seg_line(ix + 3, y + ih - 3, ix + iw - 3, y + 3, c, 0.6, 1.2)
+        else:
+            for i, (fx, fy, fw, fh) in enumerate(frame_rects(kind, ix, y, iw, ih)):
+                b += (f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{fw:.1f}" height="{fh:.1f}" fill="none" stroke="{c}" '
+                      f'stroke-width="1.4"{" stroke-dasharray=\"2 2\"" if i else ""}/>')
+    elif kind == "none":
+        b += _seg_line(ix + 3, y + ih - 3, ix + iw - 3, y + 3, c, 0.6, 1.2)
+    else:
+        b += guide_lines(kind, ix, y, iw, ih, c, 1.0, 1.2, turn)
+    return b
+
+
+def camera_guides(state):
+    """カメラ画面に構図の線と枠を重ねた見本（F32）。state: golden（黄金比＋1:1）/ spiral（らせん＋2.39:1）/
+    radial（放射＋内側の枠）/ r45（縦横比 4:5。線は切り抜きの内側、枠は出さない）"""
+    b = scene(0, PY, 440, PH, "g" + state)
+    line, frame = {"golden": ("golden", "1:1"), "spiral": ("spiral", "2.39:1"), "radial": ("radial", "inner"),
+                   "r45": ("spiral", None)}[state]
+    if state == "r45":
+        cx0, cy0, cw, ch = 0, PY + 18.5, 440, 550
+        for my, mh in ((PY, 18.5), (cy0 + ch, PY + PH - cy0 - ch)):
+            b += f'<rect x="0" y="{my:.1f}" width="440" height="{mh:.1f}" fill="#000" fill-opacity="0.7"/>'
+        b += f'<rect x="0" y="{cy0}" width="440" height="{ch}" fill="none" stroke="{INK}" stroke-opacity="0.6" stroke-width="1"/>'
+        b += guide_lines(line, cx0, cy0, cw, ch)
+    else:
+        b += guide_frame(frame, 0, PY, 440, PH)
+        b += guide_lines(line, 0, PY, 440, PH)
+    b += ic_level(220, 405)
+    b += top_row("HEIF 48MP", ratio="4:5" if state == "r45" else "4:3")
+    zy = 660 if state != "r45" else min(660, PY + 18.5 + 550 - 34)
+    b += zoom_pill(zoom_cx(["0.5", "1", "2"], None), zy, ["0.5", "1", "2"], "1") + lut_chip(zy)
+    b += mode_row(760, "写真")
+    b += thumb(40, 812, uid="g" + state) + shutter(220, 836) + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+def guide_settings(mode, part="lines", ax5=False):
+    """S-12 構図の線と枠（設定の中で進む画面）。part: lines（上：線を表示と線 13）/ frames（下へ送った：枠と SNS の目安）"""
+    p = sheet_pal(mode)
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+    b += T(220, 90, "構図の線と枠", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    icon_bg = p["BG"]
+    check = p["ACC"] if mode == "light" else "#409CFF"
+    if mode == "light":
+        check = "#0062CC"
+    if ax5:
+        # 最大の文字サイズ（Body 53pt・Footnote 44pt）。名前と説明は折り返して省かない。図は名前の左上に残す
+        y = 128
+        b += f'<rect x="16" y="{y}" width="408" height="150" rx="14" fill="{p["CELL"]}"/>'
+        b += T(32, y + 66, "線を表示", 53, p["LABEL"], 400, bg=p["CELL"])
+        b += toggle(32, y + 96, True, p)
+        y += 172
+        b += T(32, y, "構図の線", 13, p["SUB"], 600, bg=p["BG"])
+        b += f'<rect x="16" y="{y+12}" width="408" height="{956-y-12}" rx="14" fill="{p["CELL"]}"/>'
+        rows = [("thirds", "三分割", ["縦と横を", "3 等分"], True), ("golden", "黄金比", ["端から 38.2%", "と 61.8% に線"], False)]
+        yy = y + 28
+        for k, (kind, name, desc, on) in enumerate(rows):
+            if k:
+                b += f'<line x1="32" y1="{yy-14}" x2="424" y2="{yy-14}" stroke="{p["SEP"]}"/>'
+            b += guide_icon(kind, 32, yy, 36, p["LABEL"], p["CHIP"])
+            b += T(32, yy + 96, name, 53, p["LABEL"], 700 if on else 400, bg=p["CELL"])
+            if on:
+                b += ic_check(396, yy + 18, check, 1.3)
+            for j, ln in enumerate(desc):
+                b += T(32, yy + 150 + j * 52, ln, 44, p["SUB"], 400, bg=p["CELL"])
+            yy += 150 + len(desc) * 52 + 10
+        return b
+    if part == "lines":
+        y = 128
+        b += f'<rect x="16" y="{y}" width="408" height="52" rx="14" fill="{p["CELL"]}"/>'
+        b += T(32, y + 32, "線を表示", 17, p["LABEL"], 400, bg=p["CELL"])
+        b += toggle(345, y + 12, True, p)
+        for k, ln in enumerate(["プレビューに重ねるだけで、写真とビデオには写りません。", "書類のモードでは出しません。"]):
+            b += T(32, y + 74 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+        y += 116
+        b += T(32, y + 18, "構図の線（1 つ選ぶ）", 13, p["SUB"], 600, bg=p["BG"])
+        y += 28
+        sel = "spiral"
+        b += f'<rect x="16" y="{y}" width="408" height="{956-y}" rx="14" fill="{p["CELL"]}"/>'
+        ry = y
+        for i, (kind, name, desc) in enumerate(GUIDE_LINES):
+            on = kind == sel
+            rh = 60 + (52 if on else 0)
+            if ry + rh > 940:
+                break
+            if i:
+                b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+            b += guide_icon(kind, 32, ry + 12, 36, p["LABEL"], p["CHIP"])
+            b += T(84, ry + 27, name, 17, p["LABEL"], 700 if on else 400, bg=p["CELL"])
+            b += T(84, ry + 47, desc, 13, p["SUB"], 400, bg=p["CELL"])
+            if on:
+                b += ic_check(398, ry + 30, check)
+                # 向きの選択（らせんは 4 つ、三角は 2 つ）。選んでいる行の中にだけ出す
+                b += T(84, ry + 84, "向き", 13, p["SUB"], 600, bg=p["CELL"])
+                sx = 128
+                b += f'<rect x="{sx}" y="{ry+62}" width="{4*52+8}" height="40" rx="20" fill="{p["CHIP"]}"/>'
+                for t in range(4):
+                    cx = sx + 4 + t * 52
+                    if t == 0:
+                        b += f'<rect x="{cx}" y="{ry+66}" width="52" height="32" rx="16" fill="{p["CELL"]}" stroke="{p["SEP"]}"/>'
+                    pts = spiral_pts(cx + 14, ry + 70, 24, 24 / PHI * 1.0 + 6, t)
+                    d = "M" + " L".join(f"{a:.1f} {b_:.1f}" for a, b_ in pts)
+                    b += f'<path d="{d}" fill="none" stroke="{p["LABEL"]}" stroke-width="1.4"/>'
+            ry += rh
+        return b
+    # frames：下へ送った位置。ナビゲーションの下は枠の節から
+    y = 116
+    b += T(32, y + 18, "枠（1 つ選ぶ。SNS の目安も含む）", 13, p["SUB"], 600, bg=p["BG"])
+    y += 28
+    rows = GUIDE_FRAMES
+    b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*60}" rx="14" fill="{p["CELL"]}"/>'
+    for i, (kind, name, desc, _) in enumerate(rows):
+        ry = y + i * 60
+        on = kind == "none"
+        if i:
+            b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+        b += guide_icon(kind, 32, ry + 12, 36, p["LABEL"], p["CHIP"], frame=True)
+        b += T(84, ry + 27, name, 17, p["LABEL"], 700 if on else 400, bg=p["CELL"])
+        b += T(84, ry + 47, desc, 13, p["SUB"], 400, bg=p["CELL"], font=NUM)
+        if on:
+            b += ic_check(398, ry + 30, check)
+    y += len(rows) * 60 + 14
+    b += T(32, y + 18, "SNS の目安（ビデオ）", 13, p["SUB"], 600, bg=p["BG"])
+    y += 28
+    b += f'<rect x="16" y="{y}" width="408" height="{len(GUIDE_SNS)*60}" rx="14" fill="{p["CELL"]}"/>'
+    for i, (kind, name, desc) in enumerate(GUIDE_SNS):
+        ry = y + i * 60
+        if i:
+            b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+        b += guide_icon(kind, 32, ry + 12, 36, p["LABEL"], p["CHIP"], frame=True)
+        b += T(84, ry + 27, name, 17, p["LABEL"], 400, bg=p["CELL"])
+        b += T(84, ry + 47, desc, 13, p["SUB"], 400, bg=p["CELL"])
+    y += len(GUIDE_SNS) * 60
+    for k, ln in enumerate(["枠は目安で、切り抜きません（切り抜くのは縦横比）。",
+                            "縦横比が 4:3 以外のときは出しません。",
+                            "横に持つと、枠も景色に合わせて回ります。"]):
+        b += T(32, y + 22 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+    return b
+
+
+# ============================================================
+# F21〜F25 プロ（見本 3 案。docs/06 §7.1）
+# 案 A：切り替えはプレビューの左上（数値の帯の左端）、操作の帯は LUT の帯と同じ形（下）
+# 案 B：切り替えは上の行、操作の帯は押した値の下に垂れる細い帯（上）
+# 案 C：切り替えはモードの列の左端、操作の帯はモードの列の場所に収まる横長の目盛り（下の端）
+# ============================================================
+SS_STOPS = ["1/8", "1/10", "1/13", "1/15", "1/20", "1/25", "1/30", "1/40", "1/50", "1/60", "1/80", "1/100",
+            "1/125", "1/160", "1/200", "1/250", "1/320", "1/400", "1/500"]
+PRO_ZOOMS = ["0.5", "1", "4"]   # プロではレンズ 1 本ずつ（超広角・広角・望遠）
+
+
+def pro_cells(state):
+    """数値の帯の値：(見出し, 値, 手動か)。state: on（WB を手動にした）/ ss（シャッター速度を手動にして目盛りを開いた）"""
+    if state == "ss":
+        return [("ISO", "800", False), ("SS", "1/60", True), ("WB", "4200K", True), ("EV", "−0.3", False), ("ピント", "自動", False)]
+    return [("ISO", "400", False), ("SS", "1/60", False), ("WB", "4200K", True), ("EV", "±0.0", False), ("ピント", "自動", False)]
+
+
+def pro_toggle(x, cy, on, w=54, size=15):
+    """プロの切り替え（いまのカプセルと同じ形。オフはガラス、オンは白地に黒）。"""
+    return chip(x + w / 2, cy, "プロ", fill=INK if on else PILL, size=size, w=w, fg="#000" if on else INK)
+
+
+def pro_band(y, opt, state, view_open=False):
+    """プロの数値の帯（プレビューの上端）。値はそれぞれ押せる。手動の値は白地に黒。右端に「表示」。"""
+    b = f'<rect x="16" y="{y+6}" width="408" height="48" rx="24" fill="{PILL}"/>'
+    x0 = 24
+    if opt == "a":   # 案 A：帯の左端に切り替え
+        b += pro_toggle(22, y + 30, True, w=48, size=13)
+        x0 = 72
+    vx = 370
+    on = view_open
+    b += chip(vx + 23, y + 30, "表示", fill=INK if on else SURF, size=13, w=46, fg="#000" if on else INK)
+    cells = pro_cells(state)
+    cw = (vx - 6 - x0) / len(cells)
+    for i, (lab, val, man) in enumerate(cells):
+        cx = x0 + cw * i + cw / 2
+        bg = PILL
+        if man:
+            b += f'<rect x="{cx-cw/2+3:.1f}" y="{y+11}" width="{cw-6:.1f}" height="38" rx="11" fill="{INK}"/>'
+            bg = INK
+        if state == "ss" and lab == "SS":   # 目盛りを開いている値：外側に輪
+            b += f'<rect x="{cx-cw/2+1:.1f}" y="{y+8}" width="{cw-2:.1f}" height="44" rx="14" fill="none" stroke="{INK}" stroke-width="1.5"/>'
+        fg = "#000" if man else INK
+        sub = "#3A3A3C" if man else DIM
+        b += T(round(cx, 1), y + 25, lab, 11, sub, 600, "middle", bg=bg)
+        b += T(round(cx, 1), y + 43, val, 14, fg, 700 if man else 600, "middle", bg=bg, font=NUM)
+    return b
+
+
+def ss_ruler(x0, x1, y, sel="1/60", step=14, tall=14, label_size=12, bg=PILL, uid="r"):
+    """シャッター速度の目盛り（1/3 段ずつ。数字は 1 段ごと）。いまの値は真ん中の白い線。"""
+    i0 = SS_STOPS.index(sel)
+    cx = (x0 + x1) / 2
+    b = f'<defs><clipPath id="rc{uid}"><rect x="{x0}" y="{y-4}" width="{x1-x0}" height="{tall+30}"/></clipPath></defs><g clip-path="url(#rc{uid})">'
+    for i, s in enumerate(SS_STOPS):
+        x = cx + (i - i0) * step
+        if x < x0 - 1 or x > x1 + 1:
+            continue
+        major = s in ("1/8", "1/15", "1/30", "1/60", "1/125", "1/250", "1/500")
+        b += _seg_line(x, y, x, y + (tall if major else tall * 0.55), INK, 0.9 if major else 0.45, 1.5 if major else 1)
+        if major and s != sel and abs(x - cx) > 24 and x0 + 16 < x < x1 - 16:
+            b += T(round(x, 1), y + tall + 16, s, label_size, DIM, 500, "middle", bg=bg, font=NUM)
+    b += '</g>'
+    b += f'<rect x="{cx-1.5}" y="{y-6}" width="3" height="{tall+10}" rx="1.5" fill="{INK}"/>'
+    return b
+
+
+def pm_btn(cx, cy, plus, r=18, fill=SURF):
+    s = f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill}"/>'
+    s += f'<path d="M{cx-7} {cy} h14{"" if not plus else f" M{cx} {cy-7} v14"}" stroke="{INK}" stroke-width="2.2" stroke-linecap="round"/>'
+    return s
+
+
+def ctrl_band(opt):
+    """操作の帯（シャッター速度）。目盛り・いまの値・「自動」・＋−・注意の 1 行。"""
+    note = "手動のあいだは複数枚の合成が効きません"
+    if opt == "a":   # LUT の帯と同じ形・同じ場所（ボタンの行の上）
+        H = 146
+        y0 = 660 - 38 - H
+        b = f'<rect x="12" y="{y0}" width="416" height="{H}" rx="24" fill="{PILL}"/>'
+        b += T(32, y0 + 32, "シャッター速度", 13, DIM, 600, bg=PILL)
+        b += T(220, y0 + 36, "1/60", 22, INK, 700, "middle", bg=PILL, font=NUM)
+        b += chip(384, y0 + 28, "自動", fill=SURF, size=13, w=60)
+        b += pm_btn(42, y0 + 84, False) + pm_btn(398, y0 + 84, True)
+        b += ss_ruler(70, 370, y0 + 66, uid="a")
+        b += T(32, y0 + 128, note, 13, DIM, 500, bg=PILL)
+        return b
+    if opt == "b":   # 押した値（SS）の下に垂れる細い帯
+        y0 = PY + 6 + 48 + 10
+        H = 128
+        sx = 24 + (370 - 6 - 24) / 5 * 1.5
+        b = f'<path d="M{sx-9:.1f} {y0} L{sx:.1f} {y0-8} L{sx+9:.1f} {y0} Z" fill="{PILL}"/>'
+        b += f'<rect x="16" y="{y0}" width="408" height="{H}" rx="22" fill="{PILL}"/>'
+        b += T(32, y0 + 28, "シャッター速度", 13, DIM, 600, bg=PILL)
+        b += chip(384, y0 + 24, "自動", fill=SURF, size=13, w=60)
+        b += pm_btn(42, y0 + 70, False, r=16) + pm_btn(398, y0 + 70, True, r=16)
+        b += ss_ruler(68, 372, y0 + 56, uid="b")
+        b += T(32, y0 + 114, note, 13, DIM, 500, bg=PILL)
+        return b
+    # c：モードの列の場所（シャッターの真上）に収まる横長の目盛り。開いているあいだモードの列は隠す
+    y0, H = 598, 184
+    b = f'<rect x="12" y="{y0}" width="416" height="{H}" rx="28" fill="{PILL}"/>'
+    b += T(32, y0 + 32, "シャッター速度", 13, DIM, 600, bg=PILL)
+    b += chip(384, y0 + 28, "自動", fill=SURF, size=13, w=60)
+    b += pm_btn(52, y0 + 76, False, r=20) + pm_btn(388, y0 + 76, True, r=20)
+    b += T(220, y0 + 86, "1/60", 28, INK, 700, "middle", bg=PILL, font=NUM)
+    b += ss_ruler(28, 412, y0 + 108, step=18, tall=20, uid="c")
+    b += T(32, y0 + 168, note, 13, DIM, 500, bg=PILL)
+    return b
+
+
+def view_band_body(y0, sel_line="golden", sel_frame="none", checks=("分布",)):
+    """表示の帯の中身：確認の表示 3 つのオン・オフ、構図の線の並び、枠の並び。高さ 266。"""
+    b = T(32, y0 + 28, "確認の表示", 13, DIM, 600, bg=PILL)
+    x = 28
+    for key, lab in (("縁取り", "ピントの縁取り"), ("縞", "白とびの縞"), ("分布", "明るさの分布")):
+        w = len(lab) * 13 + 26
+        on = key in checks
+        b += chip(x + w / 2, y0 + 56, lab, fill=INK if on else SURF, size=13, w=w, fg="#000" if on else INK)
+        x += w + 8
+    for row, (title, items, sel, is_frame) in enumerate((
+            ("構図の線", [("none", "なし")] + [(k, n) for k, n, _ in GUIDE_LINES], sel_line, False),
+            ("枠", [(k, d if k not in ("none", "inner") else n) for k, n, d, _ in GUIDE_FRAMES] + [(k, n.replace("SNS の目安 ", "SNS ")) for k, n, _ in GUIDE_SNS], sel_frame, True))):
+        ry = y0 + 102 + row * 100
+        b += T(32, ry, title, 13, DIM, 600, bg=PILL)
+        b += f'<defs><clipPath id="vb{row}{y0}"><rect x="12" y="{ry+6}" width="416" height="80"/></clipPath></defs><g clip-path="url(#vb{row}{y0})">'
+        for i, (k, n) in enumerate(items):
+            cx = 52 + i * 70
+            if cx - 22 > 428:
+                break
+            b += guide_icon(k, cx - 20, ry + 12, 40, INK, SURF, frame=is_frame)
+            if k == sel:
+                b += f'<rect x="{cx-24}" y="{ry+8}" width="48" height="48" rx="12" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+            if cx + 30 <= 428:
+                b += T(cx, ry + 74, n, 11, INK if k == sel else DIM, 700 if k == sel else 500, "middle", bg=PILL, font=NUM)
+        b += '</g>'
+    return b
+
+
+VIEW_H = 300
+
+
+def view_band(opt):
+    if opt == "a":
+        y0 = 660 - 38 - VIEW_H
+    elif opt == "b":
+        y0 = PY + 6 + 48 + 10
+    else:
+        y0 = 784 - VIEW_H
+    b = ""
+    if opt == "b":
+        b += f'<path d="M{393-9} {y0} L393 {y0-8} L{393+9} {y0} Z" fill="{PILL}"/>'
+    b += f'<rect x="12" y="{y0}" width="416" height="{VIEW_H}" rx="{28 if opt == "c" else 24}" fill="{PILL}"/>'
+    b += view_band_body(y0)
+    return b, y0
+
+
+def histogram(x, y, w=96, h=48):
+    """明るさの分布（上の角に小さく）。暗い場面なので山は左寄り。"""
+    b = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{PILL}"/>'
+    pts = []
+    for i in range(41):
+        t = i / 40
+        v = 0.85 * math.exp(-((t - 0.28) / 0.13) ** 2) + 0.35 * math.exp(-((t - 0.62) / 0.08) ** 2) + 0.05
+        pts.append((x + 6 + t * (w - 12), y + h - 6 - v * (h - 14)))
+    d = f"M{x+6} {y+h-6} " + " ".join(f"L{a:.1f} {c:.1f}" for a, c in pts) + f" L{x+w-6} {y+h-6} Z"
+    return b + f'<path d="{d}" fill="{INK}" fill-opacity="0.75"/>'
+
+
+def pro_top_row_b(on):
+    """案 B の上の行：切り替えを入れるため「無音」の文字を外して記号だけにする（読み上げは「無音」）。"""
+    b = ic_silent(14, 70)
+    fw = len("HEIF 48MP") * 8.6 + 24
+    b += chip(44 + fw / 2, 79, "HEIF 48MP", w=fw)
+    rw = len("4:3") * 8.6 + 24
+    b += chip(44 + fw + 8 + rw / 2, 79, "4:3", w=rw)
+    b += pro_toggle(44 + fw + 8 + rw + 10, 79, on, w=54)
+    for kind, x in zip(("timer", "torch", "gear"), (300, 352, 404)):
+        icon = ic_timer(x, 78) if kind == "timer" else ic_torch(x, 79) if kind == "torch" else ic_gear(x, 79)
+        b += round_btn(x, 79, icon)
+    return b
+
+
+def camera_pro(opt, state):
+    """S-01 プロの見本。opt: a / b / c。state: off（おまかせ）/ on（プロ。値を押せる）/ ss（操作の帯：シャッター速度）/ view（表示の帯）"""
+    pro = state != "off"
+    b = scene(0, PY, 440, PH, f"pro{opt}{state}")
+    line = "golden" if state == "view" else "thirds"
+    b += guide_lines(line, 0, PY, 440, PH)
+    b += ic_level(220, 405)
+    b += pro_top_row_b(pro) if opt == "b" else top_row("HEIF 48MP", ratio="4:3")
+    if opt == "a" and not pro:   # 案 A：おまかせのあいだ、切り替えだけがプレビューの左上に残る
+        b += pro_toggle(16, PY + 30, False, w=54)
+    if pro:
+        b += pro_band(PY, opt, state, view_open=(state == "view"))
+    zooms = PRO_ZOOMS if pro else ["0.5", "1", "2"]
+    hide_mode = opt == "c" and state in ("ss", "view")
+    if state == "ss":
+        b += ctrl_band(opt)
+    elif state == "view":
+        vb, vy = view_band(opt)
+        b += histogram(316, PY + 62) if opt != "b" else histogram(316, vy + VIEW_H + 10)
+        b += vb
+    if not hide_mode:
+        if state in ("off", "on") or opt == "b":
+            b += zoom_pill(zoom_cx(zooms, None), 660, zooms, "1")
+        b += lut_chip(660)
+        if pro:
+            b += hud_bottom(724, "残り 2,418 枚", "水平 0.3°")
+        if opt == "c":
+            b += pro_toggle(16, 755, pro, w=54)
+            b += mode_row(760, "写真", left=84)
+        else:
+            b += mode_row(760, "写真")
+    b += thumb(40, 812, uid=f"pro{opt}{state}") + shutter(220, 836) + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+# ============================================================
+# まとめの画像（design/overview/）。PNG を書き出したあとで `python3 design/build.py overview`
+# ============================================================
+OPT_TEXT = {
+    "a": ("案 A（推す）　左上・下の帯", ["切り替え：プレビューの左上（数値の帯の左端）。",
+                                    "操作の帯：LUT・写りの帯と同じ形で、ボタンの行の上。",
+                                    "よい点：いまの形のまま。親指が届く。無音の字を残せる。",
+                                    "気になる点：表示の帯はプレビューの下半分を隠す。"]),
+    "b": ("案 B　上の行・垂れる帯", ["切り替え：上の行。「無音」の字を外して記号だけに。",
+                                "操作の帯：押した値の下に細く垂れる。",
+                                "よい点：プレビューの下側と猫の顔が見えたまま。",
+                                "気になる点：無音の印が弱まる。帯が親指から遠い。"]),
+    "c": ("案 C　モードの列・目盛り", ["切り替え：モードの列の左端。",
+                                  "操作の帯：モードの列の場所に収まる横長の目盛り。",
+                                  "よい点：目盛りがいちばん大きく、親指のすぐ上。",
+                                  "気になる点：開くとモードと LUT が隠れる。モードと紛れる。"]),
+}
+
+
+def overview():
+    import base64
+    import cairosvg
+    from PIL import Image
+    OV = ROOT / "overview"
+    MOCKS = OUT
+    FT = FONT
+
+    def img(name, x, y, w):
+        pth = MOCKS / f"{name}.png"
+        im = Image.open(pth)
+        h = w * im.size[1] / im.size[0]
+        data = base64.b64encode(pth.read_bytes()).decode()
+        return f'<image x="{x}" y="{y}" width="{w}" height="{h:.1f}" href="data:image/png;base64,{data}"/>', h
+
+    def text(x, y, s, size, fill="#000", weight=400):
+        return (f'<text x="{x}" y="{y}" font-family="{FT}" font-size="{size}" font-weight="{weight}" fill="{fill}">'
+                f'{escape(s)}</text>')
+
+    def sheet(fname, title, rows, cols, captions, colhead=None, rec=None, sw=520):
+        gap, mx = 48, 48
+        W_ = mx * 2 + cols * sw + (cols - 1) * gap
+        y = 110
+        body = text(mx, 74, title, 40, "#000", 700)
+        if colhead:
+            for c, (h, lines) in enumerate(colhead):
+                x = mx + c * (sw + gap)
+                body += text(x, y + 30, h, 28, "#0062CC" if rec == c else "#000", 700)
+                for k, ln in enumerate(lines):
+                    body += text(x, y + 66 + k * 28, ln, 19, "#3C3C43")
+            y += 66 + 28 * 4 + 20
+        for r, names in enumerate(rows):
+            hmax = 0
+            for c, n in enumerate(names):
+                x = mx + c * (sw + gap)
+                im, h = img(n, x, y, sw)
+                if rec == c:
+                    body += f'<rect x="{x-6}" y="{y-6}" width="{sw+12}" height="{h+12:.1f}" fill="#0062CC"/>'
+                body += im
+                hmax = max(hmax, h)
+                body += text(x, y + h + 34, captions[r][c][0], 22, "#000", 600)
+                body += text(x, y + h + 62, n, 18, "#6C6C70")
+            y += hmax + 100
+        H_ = y + 10
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W_}" height="{H_:.0f}" viewBox="0 0 {W_} {H_:.0f}">'
+               f'<rect width="100%" height="100%" fill="#F2F2F7"/>{body}</svg>')
+        cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OV / fname))
+        print("overview", fname)
+
+    heads = [OPT_TEXT[o] for o in "abc"]
+    st_cap = {"off": "おまかせ（プロのオフ）", "": "プロのオン（値を押せる。WB は手動）",
+              "ss": "操作の帯（シャッター速度を手動に）", "view": "表示の帯（確認の表示・線・枠）"}
+    for fname, sts in (("pro-options-1.png", ["off", ""]), ("pro-options-2.png", ["ss", "view"])):
+        rows = [[f"iphone-large-S-01-pro-{o}{'-' + s if s else ''}" for o in "abc"] for s in sts]
+        caps = [[(st_cap[s],)] * 3 for s in sts]
+        sheet(fname, "プロの見本 3 案（しずかカメラ・2026-12-11・承認待ち）" + ("　1/2" if fname.endswith("1.png") else "　2/2"),
+              rows, 3, caps, colhead=heads, rec=0)
+    sheet("f32-guides.png", "F32 構図の線と枠（しずかカメラ・2026-12-11）",
+          [["iphone-large-S-01-guide-golden", "iphone-large-S-01-guide-spiral", "iphone-large-S-01-guide-radial", "iphone-large-S-01-guide-r45"],
+           ["iphone-large-S-12-light", "iphone-large-S-12-frames-dark", "iphone-large-S-12-ax5-light", "iphone-large-S-12-dark"]],
+          4, [[("黄金比＋枠 1:1",), ("らせん＋枠 2.39:1",), ("放射＋内側の枠",), ("縦横比 4:5：線は切り抜きの内側",)],
+              [("S-12 線の一覧（らせん・向き）",), ("S-12 枠と SNS の目安（ダーク）",), ("S-12 最大文字（AX5）",), ("S-12 線の一覧（ダーク）",)]],
+          sw=440)
+
+
+# ============================================================
 # 書き出し
 # ============================================================
 
@@ -1642,11 +2235,15 @@ def cam(name, body):
 def sys_screen(name, fn, **kw):
     for m in ("light", "dark"):
         p = PAL[m]
-        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith(("S-07", "S-09", "S-10")) else p["BG"]
+        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith(("S-07", "S-09", "S-10", "S-12")) else p["BG"]
         write(f"iphone-large-{name}-{m}.svg", doc(W, H, bg, fn(m, **kw), name, island=ISLAND, home_fill=p["LABEL"]))
 
 
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["overview"]:   # PNG を書き出したあとで、まとめの画像を作る
+        overview()
+        sys.exit(0)
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.svg"):
         f.unlink()
@@ -1688,6 +2285,16 @@ if __name__ == "__main__":
     for st in ["era", "era-heisei", "era-heisei-on"]:
         cam(f"S-01-{st}", camera_era(st))
     sys_screen("S-10-era", era_list)
+    # F32 構図の線と枠（docs/06 §3.4）
+    for st in ["golden", "spiral", "radial", "r45"]:
+        cam(f"S-01-guide-{st}", camera_guides(st))
+    sys_screen("S-12", guide_settings)
+    sys_screen("S-12-frames", guide_settings, part="frames")
+    sys_screen("S-12-ax5", guide_settings, ax5=True)
+    # F21〜F25 プロの見本 3 案（承認待ち）。カメラ画面は外観に依存しない（1 枚）
+    for opt in "abc":
+        for st in ["off", "", "ss", "view"]:
+            cam(f"S-01-pro-{opt}" + (f"-{st}" if st else ""), camera_pro(opt, st or "on"))
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
     write("iphone-duo-inner-S-01.svg", duo_inner_portrait())
