@@ -504,7 +504,7 @@ struct CameraScreen: View {
                         if showsLUT {
                             // 倍率のカプセルと 12pt 以上空ける。入りきらない名前は末尾を省く（design-spec §2）
                             let pillWidth = Double(max(model.cam.zoomPresets.count, 1)) * 50 + 12
-                            let maxWidth = max(64, (size.width - pillWidth) / 2 - 16 - 12)
+                            let maxWidth = max(72, (size.width - pillWidth) / 2 - 16 - 12)
                             LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth) {
                                 lutOpen.toggle()
                                 if lutOpen { lookOpen = false }

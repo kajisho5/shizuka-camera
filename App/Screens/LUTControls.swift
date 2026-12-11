@@ -10,18 +10,12 @@ struct LUTButton: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 4) {
-                Text("LUT").fontWeight(.bold)
-                if let name { Text(name).lineLimit(1).truncationMode(.tail) }
+            // 名前まで入る幅なら名前を出し、入らなければ「LUT」と印だけにする（「LUT」の文字は折り返さない）
+            ViewThatFits(in: .horizontal) {
+                chip(showName: true)
+                chip(showName: false)
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(name != nil ? Color.black : Theme.ink)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .background(Capsule().fill(name != nil ? Theme.ink : Theme.pill))
-            .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && name == nil ? 0.9 : 0), lineWidth: 1))
             .frame(maxWidth: maxWidth, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -32,6 +26,28 @@ struct LUTButton: View {
         .accessibilityShowsLargeContentViewer {
             Text(name.map { "LUT \($0)" } ?? "LUT なし")
         }
+    }
+
+    private func chip(showName: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text("LUT").fontWeight(.bold)
+            if let name {
+                if showName {
+                    Text(name)
+                } else {
+                    // 当てていることを色だけで伝えない
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(name != nil ? Color.black : Theme.ink)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 32)
+        .background(Capsule().fill(name != nil ? Theme.ink : Theme.pill))
+        .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && name == nil ? 0.9 : 0), lineWidth: 1))
     }
 }
 
