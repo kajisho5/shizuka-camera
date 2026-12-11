@@ -279,14 +279,16 @@ final class CameraModel {
             if cinematicOn { return true }
             guard settings.videoKind == .normal else { return false }
             if wantsDual { return true }
-            return !settings.video.log && settings.video.fps <= Self.lookMaxFps(.hd)
+            // 60fps までは帯を出す（上限を超えるときは lookLimitNote で理由を伝える）
+            return !settings.video.log && settings.video.fps <= 60
         case .document:
             return false
         }
     }
 
-    /// ビデオで写りを当てられるフレームレートの上限（仮：4K は 30、1080p は 60。実機で測って決め直す。docs/02 F19）
-    static func lookMaxFps(_ r: VideoResolution) -> Int { r == .hd ? 60 : 30 }
+    /// ビデオで写りを当てられるフレームレートの上限。4K・1080p とも 30（docs/02 F19 では仮に 1080p 60 としていたが、
+    /// ビルド 47 の実機で 1080p 60 にプロの確認の表示を重ねると 208 コマ落ちて録画が止まったので 30 にした。2026-12-11）
+    static func lookMaxFps(_ r: VideoResolution) -> Int { 30 }
 
     /// ビデオで、選んでいる解像度・フレームレートでは写りが間に合わないときの説明（帯に出す）。使えるときは nil。
     /// 録画の途中で写りを外すのではなく、録る前に使えないと伝える
