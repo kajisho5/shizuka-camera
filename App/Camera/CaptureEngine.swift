@@ -1579,6 +1579,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 }
 
+/// 写真の出力のシャッター音を消す（docs/03 §2.2.3）。撮影の delegate の willCapturePhotoFor で呼ぶ。
+/// 本体の撮影（PhotoProcessor）とプロの試験（ProTestProcessor）は、必ずここを通す。
+enum ShutterSound {
+    static func suppress() {
+        // 撮影の直前にシステムのシャッター音（1108）を破棄する。Phase 0 で日本モデルの実機で無音を確かめた方式。
+        // Apple の公式資料に無い挙動なので、効かなくなったら動画フレームの切り出し（約 12MP）に差し替える。
+        AudioServicesDisposeSystemSoundID(1108)
+    }
+}
+
 /// 1 枚ごとの撮影の受け取り。無音化はここで行う（docs/03 §2.2.3、方式の差し替えの境界）。
 private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let willCapture: @MainActor () -> Void
@@ -1594,9 +1604,7 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
-        // 撮影の直前にシステムのシャッター音（1108）を破棄する。Phase 0 で日本モデルの実機で無音を確かめた方式。
-        // Apple の公式資料に無い挙動なので、効かなくなったら動画フレームの切り出し（約 12MP）に差し替える。
-        AudioServicesDisposeSystemSoundID(1108)
+        ShutterSound.suppress()
         let cb = willCapture
         Task { @MainActor in cb() }
     }

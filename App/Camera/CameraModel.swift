@@ -552,7 +552,8 @@ final class CameraModel {
     /// 初回案内のあと・起動のたびに呼ぶ。カメラの許可を求めてから動かす。
     func start() async {
         // 画面が出たときと active の合図の両方から呼ばれるので、動いている・動かし始めたところなら何もしない
-        guard !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
+        // プロの試験のあいだは試験のセッションがカメラを使うので動かさない
+        guard !proTesting, !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
         starting = true
         // エンジン・同時撮影のキューは順に処理するので、止める途中でも、このあとの start は止めたあとで動く
         stopRequested = false
@@ -592,6 +593,33 @@ final class CameraModel {
             // 次に start() したときに同時撮影から動かし直す
             dualRunning = false
         }
+    }
+
+    // MARK: - プロの試験（docs/06 §13 の 1。提出の前に消す）
+
+    /// 試験の専用のセッションがカメラを使っているあいだ true。本体のカメラを動かさない
+    private(set) var proTesting = false
+
+    /// 本体のカメラ（と前後同時撮影）を止めてから ready を呼ぶ
+    func beginProTest(_ ready: @escaping @MainActor () -> Void) {
+        proTesting = true
+        let wasDual = dualRunning
+        stop()
+        // エンジン・同時撮影のキューは順に処理するので、この then は上の停止のあとで呼ばれる
+        engine.stop { [weak self] in
+            guard let self else { return }
+            if wasDual {
+                self.dual.stop(then: ready)
+            } else {
+                ready()
+            }
+        }
+    }
+
+    /// 試験のセッションを止めたあとで呼ぶ。本体のカメラを動かし直す
+    func endProTest() {
+        proTesting = false
+        Task { await start() }
     }
 
     // MARK: - モード・記録形式（F2・F3）

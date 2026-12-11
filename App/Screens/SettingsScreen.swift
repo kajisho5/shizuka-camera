@@ -11,6 +11,8 @@ struct SettingsScreen: View {
     let openSystemSettings: @MainActor () -> Void
     /// LUT を消す（CameraModel.deleteLUT）
     let deleteLUT: @MainActor (String) throws -> Void
+    /// プロの試験（docs/06 §13 の 1。確認用ビルドだけ。提出の前に消す）。ロック中の拡張では nil（行を出さない）
+    var proTest: ProTestHooks?
     @Environment(\.dismiss) private var dismiss
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
     @State private var locationRefused = false
@@ -96,6 +98,16 @@ struct SettingsScreen: View {
                     Link("サポート・お問い合わせ", destination: SiteLinks.support)
                     Link("プライバシーポリシー", destination: SiteLinks.privacy)
                     LabeledContent("バージョン", value: version)
+                }
+                if let proTest {
+                    Section {
+                        NavigationLink("プロの試験（P1〜P5）") {
+                            ProTestScreen(hooks: proTest)
+                        }
+                    } footer: {
+                        Text("確認用のビルドだけの項目です。手動の露出などで撮って、音が鳴るかを記録します。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
                 }
             }
             .onChange(of: settings.location, initial: true) { _, on in checkLocation(turnedOn: on) }

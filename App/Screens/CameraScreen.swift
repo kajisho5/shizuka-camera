@@ -76,7 +76,8 @@ struct CameraScreen: View {
         .statusBarHidden(true)
         .sheet(isPresented: $showSettings) {
             SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
-                           openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT)
+                           openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
+                           proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest))
         }
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)

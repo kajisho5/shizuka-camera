@@ -165,3 +165,10 @@ such as recitals and meetings without disturbing others.
 - 数値の帯の「残り」は目安。写真は直近の 1 枚の大きさ（撮る前は画素数から HEIF 1 画素 0.15 バイト、ProRAW 1.6 バイト）、
   ビデオは録画中の増え方（録る前は HEVC 1 画素 1 コマ 0.1 ビット、ProRes 3.2 ビット）で見積もる。係数は実機の大きさで確かめていない。
 - 審査ガイドラインを全文の言葉で探してはいない（読み取りの道具の要約から）。
+
+## 9. 提出前の確認
+
+- **プロの試験の画面を消す**（docs/06 §13 の 1。確認用ビルドだけのもの）。消すもの：App/Camera/ProTest.swift、App/Screens/ProTestScreen.swift、
+  設定（App/Screens/SettingsScreen.swift）のいちばん下の「プロの試験（P1〜P5）」の行と `proTest` の引数、
+  カメラ画面（App/Screens/CameraScreen.swift）で渡している `ProTestHooks`、CameraModel の `proTesting`・`beginProTest`・`endProTest`。
+  CaptureEngine の `ShutterSound` は本体の撮影でも使うので残す。
