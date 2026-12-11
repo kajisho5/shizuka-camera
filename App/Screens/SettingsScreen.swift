@@ -84,6 +84,9 @@ struct SettingsScreen: View {
                     NavigationLink("使うときの注意") {
                         NoticeScreen()
                     }
+                    // 審査ガイドライン 5.1.1：プライバシーポリシーはアプリの中からも開けるようにする
+                    Link("サポート・お問い合わせ", destination: SiteLinks.support)
+                    Link("プライバシーポリシー", destination: SiteLinks.privacy)
                     LabeledContent("バージョン", value: version)
                 }
             }
@@ -129,4 +132,10 @@ struct NoticeScreen: View {
         .navigationTitle("使うときの注意")
         .navigationBarTitleDisplayMode(.inline)
     }
+}
+
+/// サポートとプライバシーポリシーのページ（site/。Cloudflare の Worker で公開）
+enum SiteLinks {
+    static let support = URL(string: "https://shizuka-camera.seventh-well.com/")!
+    static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
 }

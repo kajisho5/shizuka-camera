@@ -85,7 +85,7 @@
 
 ## 4. プライバシーポリシーの案
 
-すべてのアプリに必須。置く場所（URL）は未決（下の「決めること」）。
+すべてのアプリに必須。公開済み（§6.5）。公開したページの文が正本。
 
 ```
 しずかカメラ プライバシーポリシー
@@ -143,12 +143,19 @@ such as recitals and meetings without disturbing others.
 
 出典：[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)（2.5.9・2.5.14・5.1.1・5.1.5。読み取りの道具が要約した文から取ったので、提出の前に文言を確かめる）
 
+## 6.5 公開したページ（2026-12-11）
+
+- サポート URL：https://shizuka-camera.seventh-well.com/
+- プライバシーポリシーの URL：https://shizuka-camera.seventh-well.com/privacy
+- 問い合わせ先：info@seventh-well.com（利用者が決めた）
+- 中身は site/public。site/ を push すると Actions「site」が tower の deploy-workers で公開する（Worker「shizuka-camera-site」）。
+  DNS とトークンは kajisho5/tower の projects/shizuka-camera.toml。
+- アプリの設定「このアプリについて」に、2 つのページへのリンクを置いた。
+
 ## 7. 決めること（利用者）
 
-1. プライバシーポリシーとサポートのページを置く場所。
-   案：kajisho5/tower（Cloudflare）に静的なページを 1 枚置く。アプリの設定「このアプリについて」にもリンクを足す。
-   URL が決まるまで、アプリの中のリンクは入れていない。
-2. サポートの連絡先（メールアドレスなど。サポート URL の先に連絡先が要る）。
+1. ~~ページを置く場所~~ → Cloudflare に決定・公開済み（§6.5）。
+2. ~~サポートの連絡先~~ → info@seventh-well.com に決定（§6.5）。
 3. 価格（無料／買い切り）と、出す国・地域。
 4. スクリーンショット（実機で撮る。架空の被写体だけを使う）。
 
