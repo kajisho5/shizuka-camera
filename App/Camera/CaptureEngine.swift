@@ -26,9 +26,9 @@ struct ExposureReading: Equatable {
         if duration >= 0.5 { return String(format: "%.1f\"", duration) }
         return "1/\(Int((1 / duration).rounded()))"
     }
-    var isoText: String { "\(Int(iso.rounded()))" }
+    var isoText: String { iso.isFinite ? "\(Int(iso.rounded()))" : "—" }
     /// 100K 単位に丸める（細かく揺れて読みにくいため）
-    var kelvinText: String { kelvin.map { "\(Int(($0 / 100).rounded()) * 100)K" } ?? "—" }
+    var kelvinText: String { kelvin.flatMap { $0.isFinite ? "\(Int(($0 / 100).rounded()) * 100)K" : nil } ?? "—" }
     var biasText: String {
         let v = (Double(bias) * 10).rounded() / 10
         return v == 0 ? "±0.0" : String(format: "%+.1f", v)
@@ -2116,25 +2116,66 @@ extension CaptureEngine {
         defer { d.unlockForConfiguration() }
         let r = state.pro.ranges
         // ちらつき防止（F33）：シャッター速度が自動のあいだ、明滅の周期の倍数に合わせる（ISO は自動）
-        let flickerD = manual.duration == nil && r.exposure ? flickerTarget(d) : nil
+        var flickerD = manual.duration == nil && r.exposure ? flickerTarget(d) : nil
         let wasFlicker = flickerApplied
-        flickerApplied = flickerD != nil
-        state.pro.flickerDuration = flickerD
-        // 明るさ（F22）。片方だけ手動は、もう片方に autoExposureDuration / autoISO を渡す（iOS 27 の「優先」の方式）
+        // 明るさ（F22）。片方だけ手動は、もう片方に autoExposureDuration / autoISO を渡す（iOS 27 の「優先」の方式）。
+        // 対応しない組み合わせを渡すと例外で落ちる（Apple の説明）ので、先に supportsExposureModeCustom で確かめる
         if (manual.exposureManual || flickerD != nil) && r.exposure {
             let f = d.activeFormat
-            var time = AVCaptureDevice.autoExposureDuration
-            if let s = manual.duration ?? flickerD {
-                time = CMTime(seconds: s, preferredTimescale: 1_000_000_000)
+            let aperture = AVCaptureDevice.currentLensAperture
+            func clampTime(_ t: CMTime) -> CMTime {
                 // 端はフォーマットの値そのもの（範囲の外を渡すと例外）
-                if CMTimeCompare(time, f.minExposureDuration) < 0 { time = f.minExposureDuration }
-                if CMTimeCompare(time, f.maxExposureDuration) > 0 { time = f.maxExposureDuration }
+                if CMTimeCompare(t, f.minExposureDuration) < 0 { return f.minExposureDuration }
+                if CMTimeCompare(t, f.maxExposureDuration) > 0 { return f.maxExposureDuration }
+                return t
             }
-            let iso = manual.iso.map { min(max($0, f.minISO), f.maxISO) } ?? AVCaptureDevice.autoISO
-            d.setExposureModeCustom(duration: time, iso: iso, completionHandler: nil)
+            func clampISO(_ v: Float) -> Float { min(max(v, f.minISO), f.maxISO) }
+            func supported(_ t: CMTime, _ i: Float) -> Bool { f.supportsExposureModeCustom(lensAperture: aperture, duration: t, iso: i) }
+            var time = manual.duration.map { clampTime(CMTime(seconds: $0, preferredTimescale: 1_000_000_000)) } ?? AVCaptureDevice.autoExposureDuration
+            var iso = manual.iso.map(clampISO) ?? AVCaptureDevice.autoISO
+            if manual.exposureManual {
+                if !supported(time, iso) {
+                    // 片方だけ手動（優先）に対応しないフォーマット：自動の側をいまの実測値で固定し、画面でも手動と分かるようにする
+                    if manual.duration != nil, manual.iso == nil {
+                        iso = clampISO(d.iso)
+                        manual.iso = iso
+                        announce("このカメラでは片方だけ手動にできないので、ISO をいまの値で固定しました")
+                    } else if manual.iso != nil, manual.duration == nil {
+                        time = clampTime(d.exposureDuration)
+                        manual.duration = CMTimeGetSeconds(time)
+                        announce("このカメラでは片方だけ手動にできないので、シャッター速度をいまの値で固定しました")
+                    }
+                }
+                if !supported(time, iso) {
+                    // 両方の数値でも対応しない：呼ばずに自動に戻す
+                    manual.duration = nil
+                    manual.iso = nil
+                    announce("このカメラでは、この明るさの組み合わせを使えないので、自動に戻しました")
+                    time = AVCaptureDevice.autoExposureDuration
+                    iso = AVCaptureDevice.autoISO
+                }
+            } else if let s = flickerD {
+                let t = clampTime(CMTime(seconds: s, preferredTimescale: 1_000_000_000))
+                if supported(t, iso) {
+                    time = t
+                } else {
+                    // シャッター速度だけを決める方式に対応しない：ちらつき防止は使わず自動のまま（理由は 1 回だけ）
+                    flickerD = nil
+                    let key = "\(flicker.rawValue)|priority"
+                    if flickerNoteKey != key { announce("このカメラでは、ちらつき防止（\(flicker.name)）のシャッター速度を ISO の自動と組み合わせられないので、自動のままにします") }
+                    flickerNoteKey = key
+                }
+            }
+            if manual.exposureManual || flickerD != nil {
+                d.setExposureModeCustom(duration: time, iso: iso, completionHandler: nil)
+            } else if d.isExposureModeSupported(.continuousAutoExposure) {
+                d.exposureMode = .continuousAutoExposure
+            }
         } else if was.exposureManual || wasFlicker, d.isExposureModeSupported(.continuousAutoExposure) {
             d.exposureMode = .continuousAutoExposure
         }
+        flickerApplied = flickerD != nil
+        state.pro.flickerDuration = flickerD
         // ピント（F23）
         if let p = manual.lensPosition, r.focus {
             d.setFocusModeLocked(lensPosition: min(max(p, 0), 1), completionHandler: nil)
@@ -2165,7 +2206,7 @@ extension CaptureEngine {
             flickerNoteKey = key
             return nil
         }
-        flickerNoteKey = nil
+        if flickerNoteKey?.hasSuffix("|priority") != true { flickerNoteKey = nil }
         return t
     }
 

@@ -477,7 +477,8 @@ struct ProStrip: View {
         }
         let current = (manual.duration ?? reading?.duration).map { $0 * 360 * rate } ?? 180
         let i = ProRuler.nearest(current, in: angles)
-        let shown = Int(current.rounded())
+        // 読めていない値（NaN・無限）を Int にすると落ちるので、そのときは 0 にする
+        let shown = current.isFinite ? Int(current.rounded()) : 0
         let note: String
         if !ranges.exposure || angles.isEmpty {
             note = "このカメラでは明るさを手動にできません"
@@ -517,7 +518,7 @@ struct ProStrip: View {
         } else {
             note = "両方手動のあいだは、EV の場所が露出計になります"
         }
-        return ProStripCard(title: "ISO", value: "\(Int(current.rounded()))", note: note) {
+        return ProStripCard(title: "ISO", value: current.isFinite ? "\(Int(current.rounded()))" : "—", note: note) {
             ProStripButton(title: "自動", on: manual.iso == nil) { setISO(nil) }
                 .accessibilityLabel("ISO を自動にする")
         } content: {
