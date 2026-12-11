@@ -221,6 +221,21 @@ struct FormatSheet: View {
                 }
                 micSection
             }
+        case .cinematic:
+            List {
+                Section {
+                    ForEach(cam.videoOptions, id: \.self) { s in
+                        row(title: "\(s.resolution.rawValue) \(s.fps)", detail: "\(s.resolution.width) × \(s.resolution.height)・\(s.fps)fps",
+                            selected: current.resolution == s.resolution) {
+                            settings.cinematic4K = s.resolution == .uhd
+                        }
+                    }
+                } footer: {
+                    Text("シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。ボケの量は「写り」のレンズで変わります（録る前だけ）。タップでその物にピントを合わせ、長押しでその距離に固定します。ぼかした画をそのまま記録するので、あとからピントを変えることはできません。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                micSection
+            }
         case .normal:
             if cam.videoOptions.isEmpty {
                 List {

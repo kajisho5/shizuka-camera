@@ -37,6 +37,7 @@ final class AppSettings {
         static let lookSide = "camera.lookSide"
         static let portrait = "camera.portrait"
         static let portrait48 = "camera.portrait48"
+        static let cinematic4K = "camera.cinematic4K"
         static let numbers = "settings.numbers"
         static let location = "settings.location"
     }
@@ -105,6 +106,8 @@ final class AppSettings {
     var portrait: Bool { didSet { defaults.set(portrait, forKey: Key.portrait) } }
     /// ポートレートを 48MP で撮る（F19）。奥行きつきで 48MP を撮れる機種・カメラでだけ効く。既定はオフ（機種の標準の大きさ）
     var portrait48: Bool { didSet { defaults.set(portrait48, forKey: Key.portrait48) } }
+    /// シネマティックビデオ（F19 の段階 4）を 4K で録る。既定はオフ（1080p）
+    var cinematic4K: Bool { didSet { defaults.set(cinematic4K, forKey: Key.cinematic4K) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -157,6 +160,7 @@ final class AppSettings {
         lookLensSide = defaults.bool(forKey: Key.lookSide)
         portrait = defaults.bool(forKey: Key.portrait)
         portrait48 = defaults.bool(forKey: Key.portrait48)
+        cinematic4K = defaults.bool(forKey: Key.cinematic4K)
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ
@@ -197,7 +201,9 @@ final class AppSettings {
         dim = c.dim
         photoResolution = PhotoResolution(rawValue: c.photoResolution) ?? .mp48
         video = Self.videoSpec(resolution: c.videoResolution, fps: c.videoFps, hdr: c.videoHDR, log: c.videoLog ?? false)
-        videoKind = c.videoKind.flatMap(VideoKind.init(rawValue:)) ?? .normal
+        // シネマティックビデオはロック中の拡張では出さない（F19）。ふつうのビデオにする
+        let kind = c.videoKind.flatMap(VideoKind.init(rawValue:)) ?? .normal
+        videoKind = kind == .cinematic ? .normal : kind
         mic = c.mic ?? MicChoice.auto.id
         lut = c.lut
         if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }

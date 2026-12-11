@@ -60,6 +60,8 @@ enum VideoKind: String, CaseIterable, Identifiable {
     case slow
     /// 空間ビデオ（1080p・30fps。Apple Vision Pro などで立体で見られる）
     case spatial
+    /// シネマティックビデオ（F19 の段階 4。背景をぼかして録る。30fps）
+    case cinematic
 
     var id: String { rawValue }
 
@@ -68,6 +70,7 @@ enum VideoKind: String, CaseIterable, Identifiable {
         case .normal: return "ビデオ"
         case .slow: return "スロー"
         case .spatial: return "空間"
+        case .cinematic: return "シネマティック"
         }
     }
 }
@@ -86,6 +89,7 @@ struct VideoSpec: Hashable {
         switch kind {
         case .slow: return "スロー \(fps)"
         case .spatial: return "空間 \(resolution.rawValue) \(fps)"
+        case .cinematic: return "シネマ \(resolution.rawValue) \(fps)"
         case .normal: return "\(resolution.rawValue) \(fps)" + (log ? " Log" : hdr ? " HDR" : "")
         }
     }
@@ -96,6 +100,11 @@ struct VideoSpec: Hashable {
     static let logFrameRates = [24, 30]
     static let slow = VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
     static let spatial = VideoSpec(resolution: .hd, fps: 30, hdr: false, kind: .spatial)
+    /// シネマティックビデオのフレームレート（Apple の説明：1080p・4K の 30fps）
+    static let cinematicFps = 30
+    static func cinematic(_ r: VideoResolution) -> VideoSpec {
+        VideoSpec(resolution: r, fps: cinematicFps, hdr: false, kind: .cinematic)
+    }
 }
 
 /// 録音に使うマイク（F17）。id は保存に使う文字

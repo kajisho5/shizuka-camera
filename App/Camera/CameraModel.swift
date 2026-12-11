@@ -118,6 +118,8 @@ final class CameraModel {
         case .photo:
             return portraitOn || !settings.raw
         case .video:
+            // シネマティックビデオは 30fps の SDR なので、写りを当てられる
+            if cinematicOn { return true }
             guard settings.videoKind == .normal else { return false }
             if wantsDual { return true }
             return !settings.video.log && settings.video.fps <= Self.lookMaxFps(.hd)
@@ -154,6 +156,16 @@ final class CameraModel {
 
     var lookActive: Bool { !lookSelection.isEmpty }
 
+    /// シネマティックビデオを選んでいる（F19 の段階 4。ロック中の拡張では出さない）
+    var cinematicOn: Bool { settings.mode == .video && settings.videoKind == .cinematic && !host.locked }
+
+    /// シネマティックビデオのボケの量：選んだレンズの絞り値 ÷ 強さ（強さを下げるとボケが小さくなる）。
+    /// レンズを選んでいなければ機種の標準（nil）。機種が出せる範囲には、カメラの側で収める
+    private var cinematicFNumber: Double? {
+        guard cinematicOn, let lens = lookSelection.lens else { return nil }
+        return lens.spec.fNumber / max(lookSelection.lensStrength, 0.05)
+    }
+
     /// ポートレートで、背景のボケを当てられる状態か（レンズを選んでいて、奥行きを取れる）
     var bokehReady: Bool { cam.portrait && cam.depth && lookSelection.lens != nil }
 
@@ -162,6 +174,7 @@ final class CameraModel {
         // ビデオはコマの全体に掛ける（写真の縦横比の枠は使わない）
         engine.setLook(look, aspect: settings.mode == .photo ? settings.aspect : nil)
         dual.setLook(body: look.body, strength: look.bodyStrength)
+        engine.setCinematicAperture(cinematicFNumber)
     }
 
     /// 本体を選ぶ。録画中は変えない（1 本の中で見た目が変わらないように）
@@ -226,7 +239,7 @@ final class CameraModel {
     var lutAllowed: Bool {
         switch settings.mode {
         case .photo: return !settings.raw
-        case .video: return settings.videoKind == .normal
+        case .video: return settings.videoKind == .normal || cinematicOn
         case .document: return false
         }
     }
@@ -334,6 +347,7 @@ final class CameraModel {
         switch settings.videoKind {
         case .slow: return .slow
         case .spatial: return .spatial
+        case .cinematic: return .cinematic(settings.cinematic4K ? .uhd : .hd)
         case .normal:
             var v = settings.video
             v.kind = .normal
@@ -434,13 +448,19 @@ final class CameraModel {
             settings.videoKind = .normal
             applyConfig()
         }
+        // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）
+        if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable {
+            settings.videoKind = .normal
+            show(notice: "この機種・構成ではシネマティックを使えませんでした。ふつうのビデオにします")
+            applyConfig()
+        }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
         if s.running, settings.portrait, !s.portraitAvailable {
             settings.portrait = false
             if s.mode == .photo { applyConfig() }
         }
         // スロー・空間ビデオは背面で録るので、前面の設定は書き換えない
-        if !(s.mode == .video && settings.videoKind != .normal) {
+        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) {
             settings.front = s.front
         }
         if s.running { settings.zoom = s.displayZoom }
@@ -982,8 +1002,9 @@ final class CameraModel {
             }
             return
         }
-        if lookActive {
+        if lookActive || cam.cinematic {
             // 写りを当てて録っているあいだは、記録しているコマを画面のまま撮る（docs/02 F19。写真の出力は使わない）
+            // シネマティックビデオも同じ（背景のボケが付いたコマをそのまま撮る）
             inFlight += 1
             signalCaptured()
             engine.snapshotRecording { [weak self] data in

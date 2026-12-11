@@ -100,6 +100,7 @@ struct CameraScreen: View {
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
+        .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
@@ -550,6 +551,11 @@ struct CameraScreen: View {
     /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）
     private var lensNote: String? {
         if model.cam.portrait { return model.cam.depth ? nil : "奥行きを取れないので、背景のボケは付きません" }
+        if model.cam.cinematic {
+            // ボケの形はカメラが決める（レンズごとの形にはならない）。量だけがレンズの絞り値で変わる
+            guard let f = model.cam.cinematicAperture else { return "背景のボケの量は、この機種では変えられません" }
+            return "背景のボケの量：F\(String(format: "%.1f", f))（レンズの絞り値と強さで変わります）"
+        }
         if isVideo { return nil }
         return model.cam.portraitAvailable ? "背景のボケはポートレートで" : nil
     }
@@ -602,6 +608,8 @@ struct CameraScreen: View {
             kindButton("ビデオ", .normal)
             if model.cam.slowAvailable { kindButton("スロー", .slow) }
             if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
+            // シネマティックビデオ（F19）は録れる機種だけ。ロック中の拡張では出さない
+            if model.cam.cinematicAvailable && !model.host.locked { kindButton("シネマティック", .cinematic) }
         }
         .padding(.horizontal, 8)
         .background(Capsule().fill(Theme.pill))
@@ -697,7 +705,7 @@ struct CameraScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("前後を入れ替え")
                 .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
-            } else if model.cam.recording || (isVideo && settings.videoKind != .normal) {
+            } else if model.cam.recording || (isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial)) {
                 // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)
             } else if model.permission == .allowed && model.cam.running {

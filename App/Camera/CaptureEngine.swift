@@ -64,6 +64,12 @@ struct CameraState: Equatable {
     /// スロー（1080p・240fps）と空間ビデオを録れる機種か（F13。モードの列に出すか）
     var slowAvailable = false
     var spatialAvailable = false
+    /// シネマティックビデオ（F19 の段階 4）を録れる機種か（モードの列に出すか）
+    var cinematicAvailable = false
+    /// シネマティックビデオで動いている（背景のボケをカメラが付けている）
+    var cinematic = false
+    /// シネマティックビデオの、いまの絞り値（ボケの量。小さいほど大きくぼける）。変えられない機種では nil
+    var cinematicAperture: Double?
     /// 前後同時撮影（F16）で動いている
     var dual = false
     /// ポートレート（F19）を使える機種か（奥行きを取れるカメラがあるか。モードの列に出すか）
@@ -181,6 +187,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var deferredUnsupported = false
     /// 奥行きつきの 48MP のフォーマットにしてみたら、奥行きか 48MP が使えなかったカメラ（uniqueID）。以後は選べなくする
     private var portrait48Unsupported: Set<String> = []
+    /// シネマティックビデオを有効にできなかったカメラ（uniqueID）。以後は選べなくする
+    private var cinematicUnsupported: Set<String> = []
+    /// シネマティックビデオを有効にしている。このあいだはピントの方式をアプリから変えられない（変えると例外。Apple の説明）
+    private var cinematicOn = false
+    /// シネマティックビデオのあいだ使える倍率（カメラの値）
+    private var cinematicZoom: ClosedRange<CGFloat>?
+    /// 選んでいるレンズから決めた絞り値（nil は機種の標準）
+    private var wantedAperture: Double?
     /// Log のフォーマットはあるのに ProRes で記録できなかった（保存先などの条件）。以後 Log を選べなくする
     private var proResUnsupported = false
     /// 空間ビデオのフォーマットを使っても、記録の側で空間ビデオにできなかった。以後出さない
@@ -356,8 +370,34 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// シネマティックビデオに使うカメラ（Apple の説明：背面は 2 つのカメラの組〔広角＋超広角〕、前面は TrueDepth）。
+    /// 録れるフォーマットを持ち、有効にできなかったことが無いものだけ
+    private func cinematicCamera(front: Bool) -> AVCaptureDevice? {
+        let d = front
+            ? AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+            : AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+        guard let d, !cinematicUnsupported.contains(d.uniqueID),
+              VideoResolution.allCases.contains(where: { Self.cinematicFormat(d, $0) != nil }) else { return nil }
+        return d
+    }
+
+    /// シネマティックビデオを録れるフォーマット：その解像度で、30fps を出せて、SDR の色にできるもの（記録は SDR の HEVC。段階 3 と同じ経路）。
+    /// 8bit を優先する
+    private static func cinematicFormat(_ d: AVCaptureDevice, _ r: VideoResolution) -> AVCaptureDevice.Format? {
+        let fps = Double(VideoSpec.cinematicFps)
+        let candidates = d.formats.filter { f in
+            guard f.isCinematicVideoCaptureSupported, subType(f) != x422,
+                  let range = f.videoFrameRateRangeForCinematicVideo, range.minFrameRate <= fps, fps <= range.maxFrameRate else { return false }
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            guard dim.width == r.width, dim.height == r.height else { return false }
+            return f.supportedColorSpaces.contains(.sRGB) || f.supportedColorSpaces.contains(.P3_D65)
+        }
+        return candidates.last { !is10Bit($0) } ?? candidates.last
+    }
+
     /// スローと空間ビデオを録れるか（モードの列に出すか）
     private func computeVideoKinds() {
+        state.cinematicAvailable = cinematicCamera(front: false) != nil || cinematicCamera(front: true) != nil
         state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
         state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil
         state.portraitAvailable = depthBack() != nil || depthFront() != nil
@@ -424,6 +464,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             switch c.video.kind {
             case .slow: target = mainBack()
             case .spatial: target = spatialBack()
+            case .cinematic: target = cinematicCamera(front: c.front) ?? cinematicCamera(front: !c.front)
             case .normal: target = c.front ? frontCamera() : virtualBack()
             }
         case .document:
@@ -445,7 +486,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if session.automaticallyConfiguresApplicationAudioSession != autoAudio {
             session.automaticallyConfiguresApplicationAudioSession = autoAudio
         }
+        let wantCinematic = c.mode == .video && c.video.kind == .cinematic
         session.beginConfiguration()
+        // シネマティックビデオはいったん切る（カメラ・フォーマットを変えると切れるものなので、フォーマットを決めたあとで有効にし直す）。
+        // 切ってからでないと、ピントの方式を変えられない
+        if let input, input.isCinematicVideoCaptureEnabled {
+            input.isCinematicVideoCaptureEnabled = false
+        }
+        cinematicOn = false
+        cinematicZoom = nil
         if !portrait, photoOutput.isDepthDataDeliveryEnabled {
             photoOutput.isDepthDataDeliveryEnabled = false
         }
@@ -460,7 +509,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 session.addInput(old)
             }
         }
-        if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
+        if wantCinematic {
+            // シネマティックビデオでは写真の出力を使わない（録画中の静止画は、記録しているコマを画面のまま撮る）
+            if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
+        } else if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
         }
         if c.mode == .document {
@@ -486,7 +538,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         // LUT（F15）：書類では使わない。ビデオで当てるときは MovieFileOutput の代わりに AVAssetWriter で記録する
         // 写り（F19）も同じ経路（コマを受け取って加工したプレビューを重ねる）を使う
-        let wantsLUT = (c.lut || c.look) && c.mode != .document
+        // シネマティックビデオ（F19 の段階 4）も、ぼかしたコマを受け取ってこの経路で記録する
+        let wantsLUT = (c.lut || c.look || wantCinematic) && c.mode != .document
         if c.mode == .video && !wantsLUT {
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)
@@ -600,6 +653,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     spec = .spatial
                 }
                 state.videoOptions = []
+            case .cinematic:
+                let options = VideoResolution.allCases.filter { Self.cinematicFormat(device, $0) != nil }.map(VideoSpec.cinematic)
+                if let s = options.first(where: { $0.resolution == c.video.resolution }) ?? options.last,
+                   let fmt = Self.cinematicFormat(device, s.resolution) {
+                    setActiveFormat(fmt, fps: s.fps, colorSpace: Self.sdrSpace(fmt))
+                    spec = s
+                }
+                state.videoOptions = options
             case .normal:
                 // HEVC が使えるかは、HEVC で記録できるフォーマット（8bit／x420）にしてから確かめる
                 let options = Self.videoOptions(for: device, hevc: true, proRes: !proResUnsupported)
@@ -612,6 +673,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 state.videoOptions = hevc ? options : options.filter { !$0.hdr }
             }
             state.video = spec
+            if wantCinematic {
+                // フォーマットを決めたあとで、この構成で本当に使えるかを確かめてから有効にする。
+                // 使えなければ、このカメラでは選べなくしてふつうのビデオで組み直す（ボケなしをシネマティックと偽らない）
+                if spec != nil, enableCinematic() {
+                    cinematicOn = true
+                    applyAperture()
+                } else {
+                    cinematicUnsupported.insert(device.uniqueID)
+                    var normal = c
+                    normal.video = VideoSpec(resolution: c.video.resolution, fps: VideoSpec.cinematicFps, hdr: false)
+                    config = normal
+                    reconfigure(normal, zoom: zoom)
+                    return
+                }
+            }
             // 録画中の静止画：このフォーマットで出せる一番大きい寸法（Phase 0 では 4K 録画中に約 10MP）
             photoDims = device.activeFormat.supportedMaxPhotoDimensions.max { Self.pixels($0) < Self.pixels($1) }
             if let conn = movieOutput.connection(with: .video) {
@@ -659,7 +735,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
 
         photoOutput.maxPhotoQualityPrioritization = .quality
-        if let photoDims, device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
+        if let photoDims, session.outputs.contains(photoOutput), device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
             photoOutput.maxPhotoDimensions = photoDims
         }
         // Apple ProRAW（F13）。対応はフォーマットで変わるので、フォーマットを決めたあとで確かめる
@@ -710,6 +786,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             if photoOutput.isDepthDataDeliveryEnabled { depthZoom = ranges }
         }
+        state.cinematic = cinematicOn
+        if !cinematicOn { state.cinematicAperture = nil }
         state.portrait = portrait
         state.portrait48 = portrait && portrait48
         state.depth = portrait && photoOutput.isDepthDataDeliveryEnabled
@@ -747,6 +825,55 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         makeRotationCoordinator()
         applyZoom(display: zoom, ramp: false, allowSwitch: false)
         if wantTorch { applyTorch(true) }
+    }
+
+    /// シネマティックビデオを有効にする（キューの上で）。有効にできたら true。
+    /// 使える倍率が決まっているので、先に倍率をその中に入れる
+    private func enableCinematic() -> Bool {
+        guard let device, let input, device.activeFormat.isCinematicVideoCaptureSupported else { return false }
+        let fmt = device.activeFormat
+        let low = fmt.videoMinZoomFactorForCinematicVideo
+        let high = fmt.videoMaxZoomFactorForCinematicVideo
+        guard low <= high else { return false }
+        let range = low...high
+        if !range.contains(device.videoZoomFactor) {
+            guard (try? device.lockForConfiguration()) != nil else { return false }
+            device.videoZoomFactor = min(max(device.videoZoomFactor, low), high)
+            device.unlockForConfiguration()
+        }
+        guard input.isCinematicVideoCaptureSupported else { return false }
+        session.beginConfiguration()
+        input.isCinematicVideoCaptureEnabled = true
+        session.commitConfiguration()
+        guard input.isCinematicVideoCaptureEnabled else { return false }
+        cinematicZoom = range
+        return true
+    }
+
+    /// シネマティックビデオのボケの量（絞り値）を当てる。録画中は変えられない（変えると例外。Apple の説明）
+    private func applyAperture() {
+        guard cinematicOn, !isRecording, let device, let input else { return }
+        let fmt = device.activeFormat
+        // 最小が 0 の機種では変えられない（設定すると例外。Apple の説明）。機種の標準のまま使う
+        guard fmt.minSimulatedAperture > 0, fmt.minSimulatedAperture <= fmt.maxSimulatedAperture else {
+            state.cinematicAperture = nil
+            return
+        }
+        let want = wantedAperture.map { Float($0) } ?? fmt.defaultSimulatedAperture
+        let value = min(max(want, fmt.minSimulatedAperture), fmt.maxSimulatedAperture)
+        if input.simulatedAperture != value { input.simulatedAperture = value }
+        state.cinematicAperture = Double(input.simulatedAperture)
+    }
+
+    /// シネマティックビデオのボケの量を、選んだレンズの絞り値から決める（nil は機種の標準）。録画中は次の録画から効く
+    func setCinematicAperture(_ fNumber: Double?) {
+        queue.async {
+            guard self.wantedAperture != fNumber else { return }
+            self.wantedAperture = fNumber
+            guard self.cinematicOn, !self.isRecording else { return }
+            self.applyAperture()
+            self.publish()
+        }
     }
 
     private func setActiveFormat(_ fmt: AVCaptureDevice.Format, fps: Int?, colorSpace: AVCaptureColorSpace?) {
@@ -910,6 +1037,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.displayZoom = now
             return
         }
+        if let r = cinematicZoom {
+            // シネマティックビデオのあいだは、使える倍率が決まっている（フォーマットの値）
+            var presets = [Double(r.lowerBound) * m]
+            for f in device.virtualDeviceSwitchOverVideoZoomFactors where r.contains(CGFloat(f.doubleValue)) {
+                presets.append(f.doubleValue * m)
+            }
+            presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).sorted()
+            state.zoomPresets = device.position == .front ? [presets.first ?? 1] : presets
+            state.minDisplayZoom = Double(r.lowerBound) * m
+            state.maxDisplayZoom = Double(r.upperBound) * m
+            return
+        }
         if !depthZoom.isEmpty {
             // 奥行きを取るあいだは、決まった倍率（か、その範囲）だけ。範囲が続いているときは、その中の 2 倍も出す
             var presets: [Double] = []
@@ -1014,7 +1153,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard let device = self.device else { return }
             do {
                 try device.lockForConfiguration()
-                if device.isFocusPointOfInterestSupported {
+                if self.cinematicOn {
+                    // シネマティックビデオ：ピントの方式は変えられないので、専用の方法で合わせる。
+                    // タップ＝その場所の物を追う（ほかに目立つ物が出たら移ることがある）、長押し＝その距離に固定する
+                    if lock {
+                        device.setCinematicVideoFixedFocus(at: point, focusMode: .strong)
+                    } else {
+                        device.setCinematicVideoTrackingFocus(at: point, focusMode: .weak)
+                    }
+                } else if device.isFocusPointOfInterestSupported {
                     device.focusPointOfInterest = point
                     let mode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
                     if device.isFocusModeSupported(mode) { device.focusMode = mode }
@@ -1025,7 +1172,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     if device.isExposureModeSupported(mode) { device.exposureMode = mode }
                 }
                 device.setExposureTargetBias(0, completionHandler: nil)
-                device.isSubjectAreaChangeMonitoringEnabled = !lock
+                // シネマティックビデオは、被写体が変わったときのピントの移り方をカメラに任せる
+                device.isSubjectAreaChangeMonitoringEnabled = !lock && !self.cinematicOn
                 device.unlockForConfiguration()
                 self.state.locked = lock
                 self.state.exposureBias = 0
@@ -1049,8 +1197,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try device.lockForConfiguration()
             let center = CGPoint(x: 0.5, y: 0.5)
-            if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = center }
-            if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            if cinematicOn {
+                // ピントの方式には触らない（変えると例外）。固定していたら、中央の物を追う自動に戻す
+                if state.locked { device.setCinematicVideoTrackingFocus(at: center, focusMode: .weak) }
+            } else {
+                if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = center }
+                if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            }
             if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = center }
             if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             device.setExposureTargetBias(0, completionHandler: nil)
