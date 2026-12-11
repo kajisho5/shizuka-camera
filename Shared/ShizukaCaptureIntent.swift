@@ -52,4 +52,6 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var lookLens: String?
     var lookBodyStrength: Double?
     var lookLensStrength: Double?
+    /// 日付の写し込み（F20）
+    var eraDate: Bool?
 }

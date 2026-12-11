@@ -35,6 +35,7 @@ final class AppSettings {
         static let lookLens = "camera.lookLens"
         static let lookStrengths = "camera.lookStrengths"
         static let lookSide = "camera.lookSide"
+        static let eraDate = "camera.eraDate"
         static let portrait = "camera.portrait"
         static let portrait48 = "camera.portrait48"
         static let cinematic4K = "camera.cinematic4K"
@@ -102,6 +103,9 @@ final class AppSettings {
     var lookStrengths: [String: Double] { didSet { defaults.set(lookStrengths, forKey: Key.lookStrengths) } }
     /// 写りの帯で最後に見ていた側（true＝レンズ）
     var lookLensSide: Bool { didSet { defaults.set(lookLensSide, forKey: Key.lookSide) } }
+    /// 日付を写し込む（F20）。80年代風・90年代風・平成デジカメ風で 1 つのスイッチ。既定はオフ。
+    /// ほかの本体のあいだは写し込まないが、オンのまま覚えておく
+    var eraDate: Bool { didSet { defaults.set(eraDate, forKey: Key.eraDate) } }
     /// 写真のモードの中のポートレート（F19。奥行きを取って背景のボケを計算する）。モードの列で選ぶ
     var portrait: Bool { didSet { defaults.set(portrait, forKey: Key.portrait) } }
     /// ポートレートを 48MP で撮る（F19）。奥行きつきで 48MP を撮れる機種・カメラでだけ効く。既定はオフ（機種の標準の大きさ）
@@ -158,6 +162,7 @@ final class AppSettings {
         lookLens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
         lookStrengths = (defaults.dictionary(forKey: Key.lookStrengths) as? [String: Double]) ?? [:]
         lookLensSide = defaults.bool(forKey: Key.lookSide)
+        eraDate = defaults.bool(forKey: Key.eraDate)
         portrait = defaults.bool(forKey: Key.portrait)
         portrait48 = defaults.bool(forKey: Key.portrait48)
         cinematic4K = defaults.bool(forKey: Key.cinematic4K)
@@ -182,7 +187,8 @@ final class AppSettings {
                        videoLog: video.log, videoKind: videoKind.rawValue, mic: mic,
                        lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue,
                        lookBody: lookBody?.rawValue, lookLens: lookLens?.rawValue,
-                       lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength))
+                       lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength),
+                       eraDate: eraDate)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -213,6 +219,7 @@ final class AppSettings {
         lookLens = c.lookLens.flatMap(LensLook.init(rawValue:))
         if let b = lookBody, let st = c.lookBodyStrength { lookStrengths[LookSelection.key(b)] = st }
         if let l = lookLens, let st = c.lookLensStrength { lookStrengths[LookSelection.key(l)] = st }
+        eraDate = c.eraDate ?? false
         dual = c.dual ?? false
         dualCorner = c.dualCorner.flatMap(PiPCorner.init(rawValue:)) ?? .topLeft
         safeZone = SafeZone(rawValue: c.safeZone) ?? .off

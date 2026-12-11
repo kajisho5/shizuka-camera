@@ -107,7 +107,7 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard)
+                             standardPhoto: lockedStandard || eraSmallPhoto)
     }
 
     // MARK: - 写り（F19）
@@ -148,6 +148,8 @@ final class CameraModel {
     /// 録画の途中で写りを外すのではなく、録る前に使えないと伝える
     var lookLimitNote: String? {
         guard settings.mode == .video, settings.videoKind == .normal, !wantsDual else { return nil }
+        // 平成デジカメ風・ガラケー風は 1080p の 24／30fps で録るので、上限にかからない（F20）
+        if let b = settings.lookBody, b.era?.isSmall == true, eraBlockedNote(b) == nil { return nil }
         let v = settings.video
         let limit = Self.lookMaxFps(v.resolution)
         guard v.fps > limit else { return nil }
@@ -159,12 +161,37 @@ final class CameraModel {
         settings.mode == .video && wantsDual ? "同時撮影のあいだ、レンズの写りは使えません。" : nil
     }
 
-    /// いま当てる写り（使えない撮り方では空。選んでいた写りと強さは設定に覚えたまま）
+    /// 年代の写り（F20）の 1 つを、いまの撮り方で使えない理由（平成デジカメ風・ガラケー風はポートレートとシネマティックで使えない）。
+    /// 使えるときは nil
+    func eraBlockedNote(_ b: BodyLook) -> String? {
+        guard b.era?.isSmall == true else { return nil }
+        if portraitOn { return "ポートレートでは使えません。" }
+        if cinematicOn { return "シネマティックでは使えません。" }
+        return nil
+    }
+
+    /// いま当てる写り（使えない撮り方では空。選んでいた写りと強さ・日付のオン／オフは設定に覚えたまま）
     var lookSelection: LookSelection {
         guard lookAllowed, lookLimitNote == nil else { return LookSelection() }
         let lens = lensBlockedNote == nil ? settings.lookLens : nil
-        return LookSelection(body: settings.lookBody, bodyStrength: settings.lookBody.map(settings.lookStrength) ?? 1,
-                             lens: lens, lensStrength: lens.map(settings.lookStrength) ?? 1)
+        let body = settings.lookBody.flatMap { eraBlockedNote($0) == nil ? $0 : nil }
+        return LookSelection(body: body, bodyStrength: body.map(settings.lookStrength) ?? 1,
+                             lens: lens, lensStrength: lens.map(settings.lookStrength) ?? 1,
+                             date: settings.eraDate && body?.era?.allowsDate == true)
+    }
+
+    /// 平成デジカメ風・ガラケー風を当てている（写真は小さく保存、ビデオは 1080p・SDR で見た目だけ。F20）
+    var eraSmallActive: Bool { lookSelection.body?.era?.isSmall == true }
+
+    /// 平成デジカメ風・ガラケー風の写真は機種の標準（12MP）で撮って縮める（48MP は要らない。F20）
+    private var eraSmallPhoto: Bool { settings.mode == .photo && eraSmallActive }
+
+    /// 平成デジカメ風・ガラケー風の写真の保存の大きさ（記録形式のボタンとシート）。そのほかは nil
+    var eraPhotoSize: (label: String, width: Int, height: Int)? {
+        guard settings.mode == .photo, let spec = lookSelection.body?.era, let label = spec.photoLabel, let long = spec.saveLong else { return nil }
+        // 4:3 の横長の寸法から、縦横比で切り抜いた寸法（縦持ちでは縦横が入れ替わる）
+        let size = EraRender.saveSize(full: CGSize(width: long * 4, height: long * 3), aspect: settings.aspect, long: long)
+        return (label, Int(size.width), Int(size.height))
     }
 
     var lookActive: Bool { !lookSelection.isEmpty }
@@ -186,17 +213,26 @@ final class CameraModel {
         let look = lookSelection
         // ビデオはコマの全体に掛ける（写真の縦横比の枠は使わない）
         engine.setLook(look, aspect: settings.mode == .photo ? settings.aspect : nil)
-        dual.setLook(body: look.body, strength: look.bodyStrength)
+        dual.setLook(body: look.body, strength: look.bodyStrength, date: look.date)
         engine.setCinematicAperture(cinematicFNumber)
     }
 
-    /// 本体を選ぶ。録画中は変えない（1 本の中で見た目が変わらないように）
+    /// 本体を選ぶ。録画中は変えない（1 本の中で見た目が変わらないように）。
+    /// 年代の写り（F20）の平成デジカメ風・ガラケー風は撮る大きさ・記録形式が変わるので、構成が変わるときは組み直す
     func chooseBody(_ b: BodyLook?) {
         guard !cam.recording else { return }
-        let wasActive = lookActive
+        if let b, eraBlockedNote(b) != nil { return }
+        let before = config
         settings.lookBody = b
         pushLook()
-        if wasActive != lookActive { applyConfig() }
+        if before != config { applyConfig() }
+    }
+
+    /// 日付の写し込み（F20）のオン／オフ。録画中は変えない
+    func setEraDate(_ on: Bool) {
+        guard !cam.recording else { return }
+        settings.eraDate = on
+        pushLook()
     }
 
     /// レンズを選ぶ。「mm」の付くレンズは、選んだときに 1 回だけ倍率を動かす（そのあとは自由に変えられる）
@@ -383,6 +419,11 @@ final class CameraModel {
                 v.hdr = false
                 v.log = false
                 if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
+            }
+            // 平成デジカメ風・ガラケー風は 1080p の 24／30fps（60 は当時らしく見えないので選べない。F20）
+            if eraSmallActive {
+                v.resolution = .hd
+                if v.fps != 24 && v.fps != 30 { v.fps = 30 }
             }
             return v
         }
@@ -696,6 +737,8 @@ final class CameraModel {
         let bokeh: Bool
         let focal35: Double
         let location: CLLocation?
+        /// 写し込む日付（F20）。押した時点の日付
+        let dateText: String?
     }
 
     private func currentStyle() -> ShotStyle {
@@ -705,7 +748,8 @@ final class CameraModel {
                   aspect: settings.mode == .photo ? settings.aspect : .r4x3,
                   bokeh: cam.portrait && lookSelection.lens != nil,
                   focal35: 24 * max(cam.displayZoom, 0.5),
-                  location: shotLocation)
+                  location: shotLocation,
+                  dateText: lookSelection.date ? EraDate.text(for: Date()) : nil)
     }
 
     private func takePhoto() {
@@ -831,7 +875,7 @@ final class CameraModel {
             let cube = style.lutID.flatMap { LUTStore.shared.cube($0) }
             let job = LookJob(data: photo.data, look: look, aspect: style.aspect, lut: cube, lutStrength: style.lutStrength,
                               depth: photo.depth, wantsBokeh: style.bokeh, focus: photo.focus,
-                              fallbackFocal35: style.focal35)
+                              fallbackFocal35: style.focal35, dateText: style.dateText)
             switch await LookWorker.shared.run(job) {
             case .done(let out, let note):
                 photo = CapturedPhoto(data: out, isProxy: false, finished: true)

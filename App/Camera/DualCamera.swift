@@ -68,6 +68,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// 写り（F19）。同時撮影では本体だけ（合成した 1 枚に当てる。レンズは小窓ごとゆがむ・暗くなるので使わない）
     private var body: BodyLook?
     private var bodyStrength: Double = 1
+    /// 日付の写し込み（F20）。合成した画の右下に入れる（小窓には入れない）
+    private var date = false
     /// 端末が熱いあいだ、写りの重い効果（輪郭）を外す
     private var light = false
     private var pressureObservation: NSKeyValueObservation?
@@ -80,6 +82,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var recording = false
     /// 録画を始めたときの「軽くする」。録画中は写りを変えない
     private var recordingLight = false
+    // 年代の写り（F20。queue の上で触る）。LUTPipeline と同じ
+    private var eraSeed = EraClock.newSeed()
+    private var eraFrame = 0
+    private var eraStart: CMTime?
+    private var recordingDate: String?
+    private var heldFrame: CIImage?
 
     override init() {
         super.init()
@@ -112,10 +120,11 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lock.unlock()
     }
 
-    func setLook(body: BodyLook?, strength: Double) {
+    func setLook(body: BodyLook?, strength: Double, date: Bool) {
         lock.lock()
         self.body = body
         bodyStrength = strength
+        self.date = date
         lock.unlock()
     }
 
@@ -323,18 +332,36 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         lock.lock()
         let (swap, corner, cube, strength) = (self.swap, self.corner, self.cube, self.strength)
-        let (body, bodyStrength, liveLight) = (self.body, self.bodyStrength, self.light)
+        let (body, bodyStrength, liveLight, date) = (self.body, self.bodyStrength, self.light, self.date)
         lock.unlock()
-        var out = Self.compose(big: swap ? front : image, small: swap ? image : front, corner: corner)
-        // 写り（F19）の本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
-        if let body, let k = LookKernels.shared,
-           let looked = LookRender.body(out, look: body, strength: bodyStrength, frame: LookRender.Frame(rect: out.extent),
-                                        light: recording ? recordingLight : liveLight, k: k) {
-            out = looked
-        }
-        if let cube { out = LUTApply.apply(cube, strength: strength, to: out) }
-        latestComposite = out
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        // 年代の写り（F20）の時刻：録画は始めからの秒、プレビューはコマの時刻
+        if writer != nil, eraStart == nil { eraStart = pts }
+        let seconds = writer != nil ? (pts - (eraStart ?? pts)).seconds : pts.seconds
+        let clock = EraClock(seconds: seconds.isFinite ? seconds : 0, frame: eraFrame, seed: eraSeed)
+        eraFrame += 1
+        // ガラケー風は同じコマを 2 回ずつ出して 15fps 相当に見せる
+        let halfRate = body?.era?.halfRate == true
+        if !halfRate { heldFrame = nil }
+        var out: CIImage
+        if halfRate, clock.frame % 2 == 1, let held = heldFrame {
+            out = held
+        } else {
+            out = Self.compose(big: swap ? front : image, small: swap ? image : front, corner: corner)
+            // 写り（F19）の本体 → LUT → 日付（F20）の順。このコマに当てられなかったら、当てる前のコマを出す
+            if let body, let k = LookKernels.shared,
+               let looked = LookRender.body(out, look: body, strength: bodyStrength, frame: LookRender.Frame(rect: out.extent),
+                                            light: recording ? recordingLight : liveLight, era: .video(clock), k: k) {
+                out = looked
+            }
+            if let cube { out = LUTApply.apply(cube, strength: strength, to: out) }
+            // 縦向きの合成のコマをそのまま記録するので、コマの右下がそのまま見たときの右下
+            if date, let stamped = EraDate.stamp(out, text: recordingDate ?? EraDate.text(for: Date()), frame: out.extent) {
+                out = stamped
+            }
+            if halfRate { heldFrame = out }
+        }
+        latestComposite = out
         writer?.appendVideo(out, width: Int(out.extent.width), height: Int(out.extent.height), at: pts, context: presenter.context)
         presenter.present(out)
     }
@@ -382,9 +409,15 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.recording = true
                 let audio = withAudio ? self.audioOut.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
                 self.lock.lock()
-                let (hasLook, hasLUT) = (self.body != nil, self.cube != nil)
+                let (hasLook, hasLUT, date) = (self.body != nil, self.cube != nil, self.date)
                 self.recordingLight = self.light
                 self.lock.unlock()
+                // 年代の写り（F20）：動きの規則と日付を録画ごとに決める
+                self.eraSeed = EraClock.newSeed()
+                self.eraFrame = 0
+                self.eraStart = nil
+                self.heldFrame = nil
+                self.recordingDate = date ? EraDate.text(for: Date()) : nil
                 let effect = !hasLook ? "LUT" : hasLUT ? "写りと LUT" : "写り"
                 // 縦向きのコマをそのまま記録する（回さない）
                 self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, started: {
@@ -397,6 +430,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                     self.queue.async {
                         self.writer = nil
                         self.recording = false
+                        self.eraStart = nil
+                        self.recordingDate = nil
                     }
                     self.sessionQueue.async {
                         self.state.recording = false

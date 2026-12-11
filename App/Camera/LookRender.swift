@@ -13,6 +13,9 @@ final class LookKernels: @unchecked Sendable {
     let chroma, streak: CIKernel
     let boost, unboost, coc, layer, over, normalize, base, compose: CIColorKernel
     let refine, blur: CIKernel
+    /// 年代の写り（F20）
+    let eraLight, eraNoise, eraBlocks: CIColorKernel
+    let eraTape: CIKernel
 
     private struct Missing: Error {}
 
@@ -38,6 +41,10 @@ final class LookKernels: @unchecked Sendable {
         compose = try color("bokehCompose")
         refine = try general("bokehRefine")
         blur = try general("bokehBlur")
+        eraLight = try color("eraLight")
+        eraNoise = try color("eraNoise")
+        eraBlocks = try color("eraBlocks")
+        eraTape = try general("eraTape")
     }
 }
 
@@ -136,50 +143,59 @@ enum LookRender {
                 image = out
             }
         }
-        if spec.vignetteStops * s > 0.01 {
-            // cos⁴ 則：四隅（tanθ が最大）で 2^(−段) になるように tan²θ を決める
-            let tan2 = pow(2, spec.vignetteStops * s / 2) - 1
-            guard let out = k.vignette.apply(extent: extent, arguments: [image, frame.center, frame.halfDiagonal, tan2]) else { return nil }
-            image = out
-        }
-        return image
+        return vignette(image, stops: spec.vignetteStops * s, frame: frame, k: k)
     }
 
     // MARK: 本体
 
-    /// 色・明暗（格子）→ 輪郭 → 粒
-    static func body(_ input: CIImage, look: BodyLook, strength s: Double, frame: Frame, light: Bool, k: LookKernels) -> CIImage? {
-        let extent = input.extent
-        var image = LUTApply.apply(look.cube, strength: s, to: input)
-        let edge = look.sharpen * s
-        if !light, abs(edge) > 0.01 {
-            if edge > 0 {
-                let f = CIFilter.unsharpMask()
-                f.inputImage = image.clampedToExtent()
-                f.radius = Float(max(frame.long * 0.0008, 1))
-                f.intensity = Float(edge)
-                guard let out = f.outputImage else { return nil }
-                image = out.cropped(to: extent)
-            } else {
-                let soft = image.clampedToExtent().applyingGaussianBlur(sigma: max(frame.long * 0.0007, 0.6)).cropped(to: extent)
-                let a = min(-edge * 2, 1)
-                guard let out = k.blend.apply(extent: extent, arguments: [image, soft, 1 - a, CIVector(x: a, y: a, z: a)]) else { return nil }
-                image = out
-            }
+    /// 色・明暗（格子）→ 輪郭 → 粒。年代の写り（F20）は EraRender で当てる（era はその当て先：写真の保存・プレビュー・ビデオ）
+    static func body(_ input: CIImage, look: BodyLook, strength s: Double, frame: Frame, light: Bool, era: EraTarget, k: LookKernels) -> CIImage? {
+        if let spec = look.era {
+            return EraRender.apply(input, look: look, spec: spec, strength: s, frame: frame, light: light, target: era, k: k)
         }
-        if look.grain * s > 0.001 {
-            // 粒の大きさは長い辺の約 1/2000。コマごとに違う乱数（位置をずらす）
-            let size = max(frame.long / 2000, 1)
-            let f = CIFilter.randomGenerator()
-            guard let noise = f.outputImage else { return nil }
-            let shift = CGAffineTransform(translationX: -CGFloat.random(in: 0...512), y: -CGFloat.random(in: 0...512))
-            let grains = noise.transformed(by: shift.concatenating(CGAffineTransform(scaleX: size, y: size)))
-            // 2 つの乱数の和（山形の分布）のばらつきは約 0.41。拡大して混ざる分（約 2/3）を補う
-            let amount = look.grain * s / 0.41 * (size > 1.5 ? 1.5 : 1)
-            guard let out = k.grain.apply(extent: extent, arguments: [image, grains, amount]) else { return nil }
+        var image = LUTApply.apply(look.cube, strength: s, to: input)
+        if !light {
+            guard let out = edge(image, amount: look.sharpen * s, sharpenRadius: max(frame.long * 0.0008, 1),
+                                 softSigma: max(frame.long * 0.0007, 0.6), k: k) else { return nil }
             image = out
         }
-        return image
+        // 粒の大きさは長い辺の約 1/2000
+        return grain(image, amount: look.grain * s, size: max(frame.long / 2000, 1), k: k)
+    }
+
+    /// 輪郭。amount が正なら強める（半径 sharpenRadius のアンシャープマスク）、負なら弱める（sigma のぼかしを混ぜる）
+    static func edge(_ input: CIImage, amount edge: Double, sharpenRadius: Double, softSigma: Double, k: LookKernels) -> CIImage? {
+        guard abs(edge) > 0.01 else { return input }
+        let extent = input.extent
+        if edge > 0 {
+            let f = CIFilter.unsharpMask()
+            f.inputImage = input.clampedToExtent()
+            f.radius = Float(sharpenRadius)
+            f.intensity = Float(edge)
+            return f.outputImage?.cropped(to: extent)
+        }
+        let soft = input.clampedToExtent().applyingGaussianBlur(sigma: softSigma).cropped(to: extent)
+        let a = min(-edge * 2, 1)
+        return k.blend.apply(extent: extent, arguments: [input, soft, 1 - a, CIVector(x: a, y: a, z: a)])
+    }
+
+    /// 粒（明るさのむら）。amount はばらつきの大きさ（0.03 で約 3%）、size は粒の大きさ（画素）。コマごとに違う乱数（位置をずらす）
+    static func grain(_ input: CIImage, amount: Double, size: Double, k: LookKernels) -> CIImage? {
+        guard amount > 0.001 else { return input }
+        guard let noise = CIFilter.randomGenerator().outputImage else { return nil }
+        let shift = CGAffineTransform(translationX: -CGFloat.random(in: 0...512), y: -CGFloat.random(in: 0...512))
+        let grains = noise.transformed(by: shift.concatenating(CGAffineTransform(scaleX: size, y: size)))
+        // 2 つの乱数の和（山形の分布）のばらつきは約 0.41。拡大して混ざる分（約 2/3）を補う
+        let a = amount / 0.41 * (size > 1.5 ? 1.5 : 1)
+        return k.grain.apply(extent: input.extent, arguments: [input, grains, a])
+    }
+
+    /// 四隅の暗さ（cos⁴ 則の形）。四隅で stops 段落ちる
+    static func vignette(_ input: CIImage, stops: Double, frame: Frame, k: LookKernels) -> CIImage? {
+        guard stops > 0.01 else { return input }
+        // 四隅（tanθ が最大）で 2^(−段) になるように tan²θ を決める
+        let tan2 = pow(2, stops / 2) - 1
+        return k.vignette.apply(extent: input.extent, arguments: [input, frame.center, frame.halfDiagonal, tan2])
     }
 
     // MARK: プレビュー
@@ -188,9 +204,10 @@ enum LookRender {
     /// aspect は写真の縦横比（その枠に合わせて掛ける。ビデオは nil でコマの全体）。
     /// upright はコマを見たときの向きにする回し方（光の筋が、見た向きの横に伸びるように。写真と同じ）。
     /// live はポートレートのプレビューの粗い奥行き（あれば背景のボケの軽い近似を当てる。無ければボケは当てない）。
+    /// clock は年代の写り（F20）の動き（ビデオのコマのゆれ・横線など）と乱数のもと。
     /// 返す bokehFailed は、ボケを当てようとして作れなかったとき true（そのコマはボケなしで続ける。呼ぶ側が利用者に知らせる）
     static func preview(_ input: CIImage, look: LookSelection, aspect: AspectRatio?, upright: CGImagePropertyOrientation = .up,
-                        light: Bool, live: LookBokeh.Live? = nil, k: LookKernels) -> (image: CIImage, bokehFailed: Bool)? {
+                        light: Bool, live: LookBokeh.Live? = nil, clock: EraClock, k: LookKernels) -> (image: CIImage, bokehFailed: Bool)? {
         let origin = input.extent.origin
         var image = LookPhoto.atOrigin(input.oriented(upright))
         let e = image.extent
@@ -213,12 +230,29 @@ enum LookRender {
             image = o
         }
         if let b = look.body {
-            guard let o = body(image, look: b, strength: look.bodyStrength, frame: frame, light: light, k: k) else { return nil }
+            // 写真のモードは縦横比で切り抜く前の長い辺から縮める大きさを決める（保存と同じ見え方にする）。ビデオはコマの全体
+            let era: EraTarget = aspect == nil ? .video(clock) : .photoPreview(fullLong: Double(max(e.width, e.height)), seed: clock.seed)
+            guard let o = body(image, look: b, strength: look.bodyStrength, frame: frame, light: light, era: era, k: k) else { return nil }
             image = o
         }
         // 向きと位置を元に戻す
         let back = LookPhoto.atOrigin(image.oriented(LookPhoto.inverse(upright)))
         return (origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)), bokehFailed)
+    }
+
+    /// 日付の写し込み（F20）をプレビュー・ビデオの 1 コマに当てる（LUT のあと）。見たときの向きの右下、写真は縦横比で切り抜く枠の右下。
+    /// 作れなかったら nil
+    static func stampDate(_ input: CIImage, text: String, aspect: AspectRatio?, upright: CGImagePropertyOrientation) -> CIImage? {
+        let origin = input.extent.origin
+        let image = LookPhoto.atOrigin(input.oriented(upright))
+        let e = image.extent
+        var rect = e
+        if let aspect, let c = PhotoCrop.cropRect(width: Int(e.width), height: Int(e.height), aspect: aspect) {
+            rect = c.offsetBy(dx: e.minX, dy: e.minY)
+        }
+        guard let stamped = EraDate.stamp(image, text: text, frame: rect) else { return nil }
+        let back = LookPhoto.atOrigin(stamped.oriented(LookPhoto.inverse(upright)))
+        return origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
     }
 }
 
@@ -238,6 +272,8 @@ struct LookJob: @unchecked Sendable {
     var focus: CGPoint?
     /// 写真に画角（35mm 判に換算した焦点距離）が書かれていないときに使う値
     var fallbackFocal35 = 24.0
+    /// 写し込む日付（F20。`'26 12 11` の形）。写し込まないときは nil
+    var dateText: String?
 }
 
 enum LookPhotoResult: Sendable {
@@ -267,7 +303,7 @@ actor LookWorker {
 }
 
 /// 撮った写真に写りを当てて、同じ形式（HEIF など）で書き直す（PhotoLUT と同じ作り）。
-/// 縦横比の切り抜き → レンズ → 本体 → LUT を 1 回で行う。当てた画素だけを保存する（奥行き・HDR の補助データは引き継がない）
+/// 縦横比の切り抜き → レンズ → 本体 → LUT → 日付（F20）を 1 回で行う。当てた画素だけを保存する（奥行き・HDR の補助データは引き継がない）
 enum LookPhoto {
     /// 線形の光・0〜1 を超える値をそのまま扱う（ボケの計算に要る）
     static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
@@ -321,11 +357,21 @@ enum LookPhoto {
             image = o
         }
         if let b = job.look.body {
-            guard let o = LookRender.body(image, look: b, strength: job.look.bodyStrength, frame: frame, light: false, k: k) else { return .failed }
+            // 年代の写り（F20）の平成デジカメ風・ガラケー風は、ここで当時の画素数に縮める
+            var era = EraTarget.save(size: nil)
+            if let long = b.era?.saveLong {
+                era = .save(size: EraRender.saveSize(full: full.size, aspect: job.aspect, long: long))
+            }
+            guard let o = LookRender.body(image, look: b, strength: job.look.bodyStrength, frame: frame, light: false, era: era, k: k) else { return .failed }
             image = o
         }
         if let lut = job.lut {
             image = LUTApply.apply(lut, strength: job.lutStrength, to: image)
+        }
+        // 日付（F20）は最後（LUT のあと）。縮めたあとの画の右下
+        if let text = job.dateText {
+            guard let o = EraDate.stamp(image, text: text, frame: image.extent) else { return .failed }
+            image = o
         }
 
         // 画素の向きを元に戻して書く（向きの情報は元のまま残す）

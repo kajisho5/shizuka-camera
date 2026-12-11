@@ -42,7 +42,10 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if cam.portrait && cam.portrait48Available {
+                if let era = model.eraPhotoSize {
+                    // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
+                    row(title: era.label, detail: "\(era.width) × \(era.height)", selected: true) {}
+                } else if cam.portrait && cam.portrait48Available {
                     // ポートレート：奥行きつきで 48MP を撮れるカメラでは、標準の大きさと 48MP を選べる（F19）
                     row(title: "HEIF 標準", detail: cam.portrait48 ? "奥行きを確実に取れる大きさ" : "\(cam.photoWidth) × \(cam.photoHeight)",
                         selected: !cam.portrait48) {
@@ -124,13 +127,16 @@ struct FormatSheet: View {
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {
             lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
-        } else if settings.photoResolution == .mp24 {
+        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
     }
 
     private var photoNote: String {
+        if let era = model.eraPhotoSize, let name = model.lookSelection.body?.name {
+            return "\(name)のあいだは、\(era.width) × \(era.height) で保存します（縦に持てば縦長）。設定の解像度は変えずに覚えておき、ほかの写りにすると元に戻ります。"
+        }
         if cam.portrait {
             if cam.portrait48Available {
                 return "ポートレートは奥行きを一緒に取ります。48MP は 1 枚の保存に時間がかかります。ProRAW と連写は使えません。\n変えた形式は、次に撮る写真から使います。"
@@ -193,13 +199,16 @@ struct FormatSheet: View {
     private var current: VideoSpec { cam.video ?? settings.video }
 
     private var resolutions: [VideoResolution] {
-        VideoResolution.allCases.filter { r in cam.videoOptions.contains { $0.resolution == r } }
+        // 平成デジカメ風・ガラケー風（F20）は 1080p だけ
+        VideoResolution.allCases.filter { r in cam.videoOptions.contains { $0.resolution == r } && (!model.eraSmallActive || r == .hd) }
     }
 
-    /// この解像度・形式で選べるフレームレート（色は問わない。選んだ色で録れないときは SDR にする）
+    /// この解像度・形式で選べるフレームレート（色は問わない。選んだ色で録れないときは SDR にする）。
+    /// 平成デジカメ風・ガラケー風は 24・30 だけ（60 は当時らしく見えないため。F20）
     private var frameRates: [Int] {
         VideoSpec.frameRates.filter { f in
             cam.videoOptions.contains { $0.resolution == current.resolution && $0.log == current.log && $0.fps == f }
+                && (!model.eraSmallActive || f == 24 || f == 30)
         }
     }
 
@@ -263,6 +272,13 @@ struct FormatSheet: View {
                     Text("同時撮影のあいだは SDR の HEVC だけです。1080p・30fps で、縦向きの 1 本のビデオにします。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+            } else if model.eraSmallActive, let name = model.lookSelection.body?.name {
+                Section {
+                    EmptyView()
+                } footer: {
+                    Text("\(name)のあいだは 1080p・SDR の HEVC で記録し、見た目だけを当時の画質にします。24・30fps だけです。ほかの写りにすると、選んでいた形式に戻ります。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             Section("解像度") {
                 Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
@@ -271,7 +287,7 @@ struct FormatSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            if logAvailable {
+            if logAvailable && !model.eraSmallActive {
                 Section {
                     Picker("形式", selection: Binding(get: { current.log }, set: { choose(log: $0) })) {
                         Text("HEVC").tag(false)
@@ -295,7 +311,7 @@ struct FormatSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            if hdrAvailable {
+            if hdrAvailable && !model.eraSmallActive {
                 Section {
                     Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
                         Text("SDR").tag(false)

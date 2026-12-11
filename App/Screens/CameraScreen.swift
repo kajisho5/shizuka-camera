@@ -284,9 +284,11 @@ struct CameraScreen: View {
         .accessibilityValue(formatText)
     }
 
-    /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）
+    /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）。
+    /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
     private var formatText: String {
-        isVideo && (model.lutActive || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        if !isVideo, let era = model.eraPhotoSize { return era.label }
+        return isVideo && (model.lutActive || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
     }
 
     @ViewBuilder
@@ -486,9 +488,12 @@ struct CameraScreen: View {
                         LookStrip(lensSide: $settings.lookLensSide, look: model.lookSelection,
                                   lensNote: lensNote, bokeh: model.cam.portrait && model.cam.depth,
                                   blocked: model.lookLimitNote, lensBlocked: model.lensBlockedNote,
+                                  eraBlocked: { model.eraBlockedNote($0) },
+                                  dateOn: settings.eraDate,
                                   chooseBody: { model.chooseBody($0) },
                                   chooseLens: { model.chooseLens($0) },
-                                  setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) })
+                                  setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) },
+                                  setDate: { model.setEraDate($0) })
                     }
                     ZStack {
                         if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) {
@@ -516,6 +521,8 @@ struct CameraScreen: View {
                             .padding(.trailing, 16)
                         }
                     }
+                    // 日付を写し込むあいだ（F20）は、プレビューの右下の日付を隠さないように下の行を上げる
+                    .padding(.bottom, dateLift(size: size))
                     if showsNumbers {
                         NumbersBottomBand(remaining: model.remainingText,
                                           angle: settings.level && !level.flat ? level.angle : nil)
@@ -538,6 +545,19 @@ struct CameraScreen: View {
                 }
             }
         }
+    }
+
+    /// 日付の写し込み（F20）がオンのあいだ、下の行（LUT・倍率・写り）を上げる量。
+    /// 縦横比で切り抜くときは、切り抜いた枠の右下に日付が出るので、枠の下の帯の分も上げる（枠の内側で同じだけ上げる）
+    private func dateLift(size: CGSize) -> CGFloat {
+        guard model.lookSelection.date, !(lookOpen && showsLook) else { return 0 }
+        var band: CGFloat = 0
+        if showsAspect && settings.aspect != .r4x3, size.width > 0, size.height > 0 {
+            // AspectMask と同じ枠（縦持ちの短い辺÷長い辺 = 幅÷高さ）
+            let r = settings.aspect.shortOverLong
+            if size.width / size.height <= r { band = max(0, (size.height - size.width / r) / 2) }
+        }
+        return 26 + band
     }
 
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）

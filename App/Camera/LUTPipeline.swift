@@ -37,6 +37,17 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var recordingUpright = CGImagePropertyOrientation.up
     /// 録画中に最後に書いたコマ（録画中の静止画に使う。画面のまま撮る）
     private var lastWritten: CVPixelBuffer?
+    // 年代の写り（F20。このキューの上だけで触る）
+    /// 乱数のもと（プレビューは動かし始めたときに、録画は録画ごとに決める）
+    private var eraSeed = EraClock.newSeed()
+    /// コマの番号（録画を始めたら 0 から数え直す）
+    private var eraFrame = 0
+    /// 録画の最初のコマの時刻（年代の写りの動きを録画の始めから数える）
+    private var eraStart: CMTime?
+    /// 録画を始めた日の日付（日をまたいでも替えない）
+    private var recordingDate: String?
+    /// 15fps 相当に見せるときに、2 回目に出す前のコマ（ガラケー風）
+    private var heldFrame: CIImage?
 
     // プレビューの背景のボケ（F19。ポートレート）
     /// CaptureEngine が決める設定（lock で守る）
@@ -252,27 +263,45 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             let s = presenter.fillScale(for: input.extent)
             if s < 1 { input = input.transformed(by: CGAffineTransform(scaleX: s, y: s)) }
         }
-        // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
+        // 年代の写り（F20）の時刻：録画は始めからの秒、プレビューはコマの時刻
+        if writer != nil, eraStart == nil { eraStart = pts }
+        let seconds = writer != nil ? (pts - (eraStart ?? pts)).seconds : pts.seconds
+        let clock = EraClock(seconds: seconds.isFinite ? seconds : 0, frame: eraFrame, seed: eraSeed)
+        eraFrame += 1
+        // ガラケー風のビデオは同じコマを 2 回ずつ出して 15fps 相当に見せる（記録は 30fps のまま）
+        let halfRate = aspect == nil && look.body?.era?.halfRate == true
+        if !halfRate { heldFrame = nil }
         var bokehShown = false
-        if !look.isEmpty, let k = LookKernels.shared {
-            // ポートレートでレンズを選んでいるとき、粗い奥行きで背景のボケの軽い近似を出す
-            let live = look.lens != nil && writer == nil ? liveInput(for: pb, at: pts, upright: upright, light: light) : nil
-            if let out = LookRender.preview(input, look: look, aspect: aspect, upright: upright, light: light, live: live, k: k) {
-                input = out.image
-                if live != nil {
-                    if out.bokehFailed {
-                        // 続けて作れないときは、黙って続けずにやめて知らせる
-                        liveFailures += 1
-                        if liveFailures >= 5 { report(.failed) }
-                    } else {
-                        liveFailures = 0
-                        bokehShown = true
-                        report(.on)
+        var image: CIImage
+        if halfRate, clock.frame % 2 == 1, let held = heldFrame {
+            image = held
+        } else {
+            // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
+            if !look.isEmpty, let k = LookKernels.shared {
+                // ポートレートでレンズを選んでいるとき、粗い奥行きで背景のボケの軽い近似を出す
+                let live = look.lens != nil && writer == nil ? liveInput(for: pb, at: pts, upright: upright, light: light) : nil
+                if let out = LookRender.preview(input, look: look, aspect: aspect, upright: upright, light: light, live: live, clock: clock, k: k) {
+                    input = out.image
+                    if live != nil {
+                        if out.bokehFailed {
+                            // 続けて作れないときは、黙って続けずにやめて知らせる
+                            liveFailures += 1
+                            if liveFailures >= 5 { report(.failed) }
+                        } else {
+                            liveFailures = 0
+                            bokehShown = true
+                            report(.on)
+                        }
                     }
                 }
             }
+            image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
+            // 日付（F20）は LUT のあと。録画中は録画を始めた日の日付
+            if look.date, let stamped = LookRender.stampDate(image, text: recordingDate ?? EraDate.text(for: Date()), aspect: aspect, upright: upright) {
+                image = stamped
+            }
+            if halfRate { heldFrame = image }
         }
-        let image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
         if let writer {
             // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）
             if let written = writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context) {
@@ -302,12 +331,20 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             self.recordingLight = light
             self.recordingUpright = Self.orientation(rotation: captureAngle - 90)
             self.lastWritten = nil
+            // 年代の写り（F20）：動きの規則と日付を録画ごとに決める
+            self.eraSeed = EraClock.newSeed()
+            self.eraFrame = 0
+            self.eraStart = nil
+            self.heldFrame = nil
+            self.recordingDate = look.date ? EraDate.text(for: Date()) : nil
             let effect = look.isEmpty ? "LUT" : cube == nil ? "写り" : "写りと LUT"
             self.writer = LUTMovieWriter(url: url, rotation: captureAngle - 90, audioSettings: audio, effect: effect,
                                          started: started, finished: { result in
                 self.queue.async {
                     self.writer = nil
                     self.lastWritten = nil
+                    self.eraStart = nil
+                    self.recordingDate = nil
                 }
                 finished(result)
             })

@@ -4,11 +4,22 @@ import Foundation
 /// 名前は写りの特徴だけで付ける（実在の製品を思わせる名前・色・形は使わない。docs/02 F19）。
 /// 数値はどれも強さ 100% のときの設計の目安で、実機の画像を見て決め直す。
 
-/// 本体（色・明暗・粒・輪郭）
+/// 本体（色・明暗・粒・輪郭）。
+/// 「いま」の 5 つ（F19）と「年代」の 6 つ（F20）。どれか 1 つだけ選ぶ
 enum BodyLook: String, CaseIterable, Identifiable, Sendable {
     case skin, press, sky, deep, grain
+    // 年代（F20）。年代の特徴をまねた疑似の効果（docs/02 F20）
+    case era60, era70, era80, era90, heisei, keitai
 
     var id: String { rawValue }
+
+    /// 帯の「いま」の並び（F19）
+    static let current: [BodyLook] = [.skin, .press, .sky, .deep, .grain]
+    /// 帯の「年代」の並び（F20）
+    static let eras: [BodyLook] = [.era60, .era70, .era80, .era90, .heisei, .keitai]
+
+    /// 年代の写りの数値。「いま」の本体では nil
+    var era: EraSpec? { EraSpec.of(self) }
 
     var name: String {
         switch self {
@@ -17,6 +28,12 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .sky: return "澄んだ青空"
         case .deep: return "深みの色"
         case .grain: return "粒のフィルム"
+        case .era60: return "60年代風"
+        case .era70: return "70年代風"
+        case .era80: return "80年代風"
+        case .era90: return "90年代風"
+        case .heisei: return "平成デジカメ風"
+        case .keitai: return "ガラケー風"
         }
     }
 
@@ -27,6 +44,12 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .sky: return "青と緑をあざやかに、少し涼しく"
         case .deep: return "暗い所を締めて、色を濃く"
         case .grain: return "細かい粒と、少しあせた色"
+        case .era60: return "あせた暖色、強い粒、四隅を暗く"
+        case .era70: return "黄から橙のかぶり、黒が浮く、中くらいの粒"
+        case .era80: return "こってりした色、強い赤"
+        case .era90: return "使い捨てカメラ風。緑のかぶり、硬い明暗"
+        case .heisei: return "約 3MP で保存。輪郭が強く、青寄り"
+        case .keitai: return "0.3MP で保存。ざらつき、浅い色"
         }
     }
 
@@ -38,20 +61,27 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .sky: return [0.31, 0.53, 0.72]
         case .deep: return [0.42, 0.25, 0.22]
         case .grain: return [0.55, 0.51, 0.44]
+        case .era60: return [0.66, 0.56, 0.40]
+        case .era70: return [0.80, 0.58, 0.30]
+        case .era80: return [0.80, 0.18, 0.22]
+        case .era90: return [0.45, 0.56, 0.42]
+        case .heisei: return [0.55, 0.66, 0.80]
+        case .keitai: return [0.55, 0.57, 0.52]
         }
     }
 
-    /// 輪郭（正は強める、負は弱める。1 で 100%）
+    /// 輪郭（正は強める、負は弱める。1 で 100%）。年代の輪郭は EraSpec で持つ（当てる位置と半径が違うため）
     var sharpen: Double {
         switch self {
         case .skin: return -0.3
         case .press: return 0.4
         case .grain: return -0.2
         case .sky, .deep: return 0
+        case .era60, .era70, .era80, .era90, .heisei, .keitai: return 0
         }
     }
 
-    /// 粒（明るさのむらの大きさ。0.03 で約 3%。中くらいの明るさで最大）
+    /// 粒（明るさのむらの大きさ。0.03 で約 3%。中くらいの明るさで最大）。年代の粒は EraSpec で持つ
     var grain: Double { self == .grain ? 0.03 : 0 }
 
     // MARK: 色と明暗（sRGB の値 0〜1 で計算し、33³ の格子にする。LUT と同じ当て方）
@@ -111,6 +141,63 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
             r += 0.015 * y * y
             b -= 0.015 * y * y
             each { 0.03 + $0 * 0.97 }
+
+        // MARK: 年代（F20）。数値は docs/02 F20 の一覧の目安。色温度は 100K あたり赤 +1.33%・青 −1.67% で近似する（F19 と同じ）
+        case .era60:
+            // 暖かい側へ約 600K、彩度 −25%、青を弱めて黄土色へ寄せる（あせ）
+            r *= 1.08; b *= 0.90
+            (r, g, b) = Self.saturate(r, g, b, 0.75)
+            let y = Self.luma(r, g, b)
+            r = r * 0.94 + 0.06 * y * 1.15
+            g = g * 0.94 + 0.06 * y * 1.0
+            b = b * 0.94 + 0.06 * y * 0.65
+            // 黒を浮かせる（+6%）、白を抑える（−5%）、明暗の差 −10%
+            each { 0.06 + Self.contrast($0, -0.10) * 0.89 }
+        case .era70:
+            // 色温度 +400K、緑と青の彩度 −15%、全体の彩度 −10%
+            r *= 1.053; b *= 0.933
+            let cool = min(max((max(g, b) - r) * 3, 0), 1)
+            (r, g, b) = Self.saturate(r, g, b, 1 - 0.15 * cool)
+            (r, g, b) = Self.saturate(r, g, b, 0.90)
+            // 影を黄、明るい所を橙へ
+            let y = min(max(Self.luma(r, g, b), 0), 1)
+            let lo = (1 - y) * (1 - y), hi = y * y
+            r += 0.03 * lo + 0.035 * hi
+            g += 0.025 * lo + 0.008 * hi
+            b -= 0.03 * lo + 0.035 * hi
+            // 黒を浮かせる（+10%）、明暗の差 −8%
+            each { 0.10 + Self.contrast($0, -0.08) * 0.90 }
+        case .era80:
+            // 彩度 +25%、赤の彩度 +15%、赤の色相を少しマゼンタ寄り（約 −3°）
+            (r, g, b) = Self.saturate(r, g, b, 1.25)
+            let red = min(max((r - max(g, b)) * 3, 0), 1)
+            (r, g, b) = Self.saturate(r, g, b, 1 + 0.15 * red)
+            b += 0.05 * red * max(r - b, 0)
+            // 明暗の差 +10%、影を下げる（暗めの所が約 0.05 下がる）
+            each { Self.contrast(Self.shadow($0, -0.12), 0.10) }
+        case .era90:
+            // 影〜中間を緑寄り（色かぶり 約 −8）、彩度 +5%
+            let y = min(max(Self.luma(r, g, b), 0), 1)
+            g += 0.03 * (1 - y)
+            r -= 0.01 * (1 - y)
+            b -= 0.005 * (1 - y)
+            (r, g, b) = Self.saturate(r, g, b, 1.05)
+            // 明暗の差 +15%、影の階調を詰める（フラッシュの硬さの中央の明るさは EraRender で当てる）
+            each { Self.contrast(Self.shadow($0, -0.10), 0.15) }
+        case .heisei:
+            // 涼しい側へ約 300K、彩度 +10%
+            r *= 0.96; b *= 1.05
+            (r, g, b) = Self.saturate(r, g, b, 1.10)
+            // 明暗の差 +10%、明るい所の上 15% を丸めずに白へ飛ばす（0.7 から傾きを 2 倍にして 0.85 で白）
+            each {
+                let c = Self.contrast($0, 0.10)
+                return c > 0.7 ? 0.7 + (c - 0.7) * 2 : c
+            }
+        case .keitai:
+            // 彩度 −30%（白の色の揺れは 1 枚ごとに変わるので EraRender で当てる）
+            (r, g, b) = Self.saturate(r, g, b, 0.70)
+            // 黒を浮かせる（+5%）、明暗の差 −10%
+            each { 0.05 + Self.contrast($0, -0.10) * 0.95 }
         }
         return (min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
     }
@@ -246,6 +333,8 @@ struct LookSelection: Sendable, Equatable {
     var bodyStrength = 1.0
     var lens: LensLook?
     var lensStrength = 1.0
+    /// 日付を写し込む（F20。80年代風・90年代風・平成デジカメ風を当てていて、スイッチがオンのときだけ true）
+    var date = false
 
     var isEmpty: Bool { body == nil && lens == nil }
 

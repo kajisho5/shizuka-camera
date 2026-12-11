@@ -176,4 +176,64 @@ float4 bokehCompose(sample_t base, sample_t fill, sample_t front, sample_t sharp
     return float4(front.rgb + under * (1.0 - fa), 1.0);
 }
 
+// MARK: - 年代の写り（F20）
+
+// 中央を明るく（フラッシュの硬さ）、四隅を中央から急に落とす（90年代風）。
+// d は中心からの距離（四隅で 1）。centerStops は中央を何段上げるか、edgeStops は四隅を何段落とすか、edgeStart から落ち始める
+float4 eraLight(sample_t s, float2 center, float halfDiag, float centerStops, float edgeStops, float edgeStart, destination dest) {
+    float d = length(dest.coord() - center) / halfDiag;
+    float up = centerStops * (1.0 - smoothstep(0.0, 0.6, d));
+    float e = smoothstep(edgeStart, 1.0, d);
+    return float4(s.rgb * exp2(up - edgeStops * e * e), s.a);
+}
+
+// 1 画素ずつの明るさと色のノイズ（平成デジカメ風・ガラケー風）。画面で見る明るさの上で足す。
+// n1・n2 は 0〜1 の乱数（別の位置から取った 2 枚）。luma・chroma はばらつきの大きさ（標準偏差の目安）
+float4 eraNoise(sample_t s, sample_t n1, sample_t n2, float luma, float chroma) {
+    float3 g = toGamma(s.rgb);
+    // 2 つの乱数の和は山形の分布（ばらつき約 0.41）、1 つの乱数のずれは約 0.29 なので、それで割って大きさをそろえる
+    float l = (n1.r + n1.g - 1.0) / 0.41 * luma;
+    float cr = (n1.b - 0.5) / 0.29 * chroma;
+    float cb = (n2.b - 0.5) / 0.29 * chroma;
+    // 色のずれは明るさを変えないように緑で打ち消す
+    float cg = -(0.2126 * cr + 0.0722 * cb) / 0.7152;
+    return float4(toLinear(g + float3(l + cr, l + cg, l + cb)), s.a);
+}
+
+// ブロックの圧縮のあと（ビデオとプレビューの近似。写真の保存は本当に JPEG に書いて付ける）。
+// m はブロックの平均、q はブロックの 2 乗の平均（どちらも近い画素で引き伸ばして、この画像と同じ大きさにしたもの）。
+// 平らなブロックほど細部を捨ててブロックの平均にする（なだらかな所に段が出る）。色の細部もブロックの平均へ寄せる
+float4 eraBlocks(sample_t s, sample_t m, sample_t q, float amount, float chroma, float flat) {
+    float3 lw = float3(0.2126, 0.7152, 0.0722);
+    float vr = max(dot(q.rgb, lw) - dot(m.rgb, lw) * dot(m.rgb, lw), 0.0);
+    float keep = smoothstep(flat * 0.5, flat * 2.0, sqrt(vr));
+    float3 c = mix(m.rgb, s.rgb, keep);
+    float3 cc = mix(c, m.rgb + (dot(c, lw) - dot(m.rgb, lw)), chroma);
+    return float4(mix(s.rgb, cc, amount), s.a);
+}
+
+// ビデオテープ風（80年代風のビデオ）。行ごとの横のゆれ、横方向の解像感の低下、色のにじみ（色の成分だけ横にずらしてぼかす）、
+// 細い明るい横線。大きさはどれも画素。wobble はゆれの最大、phase はゆれの位相（時刻で動く）、
+// soften は明るさを横に平均する幅、shift は色のずれ、lineY・lineWidth・line は横線の位置・太さ・濃さ
+float4 eraTape(sampler src, float wobble, float phase, float soften, float shift, float lineY, float lineWidth, float line, destination dest) {
+    float2 p = dest.coord();
+    float3 lw = float3(0.2126, 0.7152, 0.0722);
+    float w = wobble * (0.6 * sin(p.y * 0.021 + phase) + 0.4 * sin(p.y * 0.0047 + phase * 1.7));
+    float2 q = p + float2(w, 0.0);
+    float3 acc = float3(0.0);
+    for (int i = -2; i <= 2; i++) {
+        acc += src.sample(src.transform(q + float2(float(i) * soften * 0.5, 0.0))).rgb;
+    }
+    acc /= 5.0;
+    float3 cacc = float3(0.0);
+    for (int i = -4; i <= 4; i++) {
+        cacc += src.sample(src.transform(q + float2(-shift + float(i) * shift * 0.35, 0.0))).rgb;
+    }
+    cacc /= 9.0;
+    float3 c = cacc - dot(cacc, lw) + dot(acc, lw);
+    float d = (p.y - lineY) / max(lineWidth, 0.5);
+    c += float3(line * exp(-d * d));
+    return float4(max(c, float3(0.0)), 1.0);
+}
+
 } }
