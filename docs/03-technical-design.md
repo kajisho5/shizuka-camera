@@ -1085,3 +1085,11 @@ AVAssetExportPresetHEVC1920x1080・AVAssetExportSession の export(to:as:)、qui
 - P29 音：AAC・PCM・モノ・ステレオ・44.1・48 がファイルの情報で合うか。VU・PPM と基準の目印。外部マイクで入力の大きさが変わるか。
 - P30 記録の情報：TC の表示（通し・時刻、録画中の赤）、ファイルの説明に TC とスレートが入るか、テイクが進むか、良いテイクがお気に入りになるか、ファイル名、保存先「ファイルアプリ」、プロキシ。
 - P31 特殊なもの：伸ばしの表示、全面 4:3（記録の寸法・プレビューの点線）、絞り（対応機種）、プリセットの保存・選ぶ・並べ替え・削除、割り当てるボタン。
+
+### 実機の不具合（2026-12-11 夜、ビルド 44〜46）
+
+- ビルド 44：シャッター速度を変えると落ちた → 片方だけ手動の明るさを supportsExposureModeCustom で確かめてから当てる（6338f90、ビルド 45）。
+- ビルド 46：起動直後（前回プロのまま閉じたとき）とプロに切り替えたときに落ちた。TestFlight の落ちた報告で、readExposure の
+  temperatureAndTintValues(for:) が例外（WB の倍率が 1.0〜maxWhiteBalanceGain の外）と分かった → 倍率を範囲に収めてから直す（e478a65、ビルド 47）。
+- 落ちた報告の取り出し：crashlog-request.txt に 1 行足して push すると、Actions「crashlogs」が App Store Connect から落ちた場所だけを出す
+  （scripts/crashlogs.py。リポが公開なので、個人に結びつく行は出さない）。
