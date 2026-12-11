@@ -82,7 +82,7 @@ struct FormatSheet: View {
                     Text("形式")
                 } footer: {
                     Text(settings.raw
-                         ? "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。"
+                         ? "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
                          : "ProRAW にすると、色を後で整えられる DNG で保存します。")
                         .foregroundStyle(Theme.secondaryText)
                 }

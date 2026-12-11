@@ -36,6 +36,8 @@ struct CameraState: Equatable {
     /// 倍率のボタン（画面の表示の倍率。例 0.5、1、2、4）
     var zoomPresets: [Double] = [1]
     var displayZoom: Double = 1
+    /// 画面の表示の倍率 ÷ カメラの videoZoomFactor（ProRAW の画素数を出すのに使う）
+    var zoomScale: Double = 1
     var minDisplayZoom: Double = 1
     var maxDisplayZoom: Double = 1
     var torchAvailable = false
@@ -101,6 +103,13 @@ struct CameraState: Equatable {
     /// 録画に音が入るか（マイクの許可があり、マイクをつないだか）
     var audio = false
 
+    /// ProRAW の画素数。48MP の単体カメラで倍率を上げると、ProRAW は拡大せずにセンサーの中央を切り出すので減る
+    /// （2 倍で 4 分の 1。8064×6048 → 4032×3024 の 12MP。2026-12-11 の実機：2 倍で撮った DNG が 3024×4032）
+    var rawMegapixels: Int {
+        let f = photoResolution == .mp48 ? max(displayZoom / max(zoomScale, 0.01), 1) : 1
+        return PhotoResolution.nominalMegapixels(width: Int((Double(photoWidth) / f).rounded()), height: Int((Double(photoHeight) / f).rounded()))
+    }
+
     /// 記録形式のボタンの文字
     var formatLabel: String {
         switch mode {
@@ -110,7 +119,7 @@ struct CameraState: Equatable {
             return ""
         case .photo:
             let mp = Double(PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight))
-            if raw { return photoWidth > 0 ? "RAW \(Int(mp))MP" : "RAW" }
+            if raw { return photoWidth > 0 ? "RAW \(rawMegapixels)MP" : "RAW" }
             if portrait48 { return PhotoResolution.mp48.label }
             if let photoResolution { return photoResolution.label }
             return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
@@ -855,6 +864,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else {
             displayScale = Double(device.displayVideoZoomFactorMultiplier)
         }
+        state.zoomScale = displayScale
         configureZoomRange()
         resetFocus()
         observeSubjectArea()
