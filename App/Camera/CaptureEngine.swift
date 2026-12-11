@@ -205,6 +205,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var in48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
+    /// プロの手動の値（F22〜F24。キューの上で持つ）。アプリを閉じると覚えない
+    private var manual = ManualValues()
+    /// 手動の値を最後に当てた構成（モードとカメラ）。替わったら §8.2 の決まりで自動に戻す
+    private var manualMode: CaptureMode?
+    private var manualDevice: String?
     /// 空間ビデオのあいだは倍率を変えない（Phase 0 の T7h は倍率を変えずに記録を確かめた）
     private var zoomLocked = false
     /// 24MP（後から仕上げる方式）がこの機種で使えないと分かった
@@ -925,6 +930,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.pro.photo48Available = proBase != nil && Self.format(of: device, photo: PhotoResolution.mp48.dimensions) != nil
         configureZoomRange()
         resetFocus()
+        carryManual(c, device: device)
         observeSubjectArea()
         observePressure()
         makeRotationCoordinator()
@@ -1277,15 +1283,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     } else {
                         device.setCinematicVideoTrackingFocus(at: point, focusMode: .weak)
                     }
-                } else if device.isFocusPointOfInterestSupported {
+                } else if self.manual.lensPosition == nil, device.isFocusPointOfInterestSupported {
+                    // 手動のピント（F23）のあいだは、タップでピントを動かさない（明るさだけ測る）
                     device.focusPointOfInterest = point
                     let mode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
                     if device.isFocusModeSupported(mode) { device.focusMode = mode }
                 }
                 if device.isExposurePointOfInterestSupported {
                     device.exposurePointOfInterest = point
+                    // 手動の明るさ（F22）のあいだは custom のまま。測る場所だけ替える（片方だけ手動なら自動の側がそこで合わせる）
                     let mode: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
-                    if device.isExposureModeSupported(mode) { device.exposureMode = mode }
+                    if !self.manual.exposureManual, device.isExposureModeSupported(mode) { device.exposureMode = mode }
                 }
                 device.setExposureTargetBias(0, completionHandler: nil)
                 // シネマティックビデオは、被写体が変わったときのピントの移り方をカメラに任せる
@@ -1316,12 +1324,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if cinematicOn {
                 // ピントの方式には触らない（変えると例外）。固定していたら、中央の物を追う自動に戻す
                 if state.locked { device.setCinematicVideoTrackingFocus(at: center, focusMode: .weak) }
-            } else {
+            } else if manual.lensPosition == nil {
+                // 手動のピント（F23）のあいだは触らない
                 if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = center }
                 if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
             }
             if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = center }
-            if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+            // 手動の明るさ（F22）のあいだは露出の方式を変えない（custom のまま）
+            if !manual.exposureManual, device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             device.setExposureTargetBias(0, completionHandler: nil)
             device.isSubjectAreaChangeMonitoringEnabled = false
             device.unlockForConfiguration()
@@ -1625,7 +1635,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 settings = AVCapturePhotoSettings()
             }
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
-            settings.photoQualityPrioritization = .quality
+            // 手動の明るさ（F22）のあいだは「速度」にする。Apple の説明：custom の値を写真で守らせるには speed（複数枚の合成をしない）
+            settings.photoQualityPrioritization = self.manual.exposureManual ? .speed : .quality
             settings.flashMode = .off
             // ポートレート（F19）：奥行きを一緒に取る。写真のファイルには入れない（当てた画素だけを保存するため）
             if rawType == nil, self.state.depth, self.photoOutput.isDepthDataDeliveryEnabled {
@@ -1646,6 +1657,180 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let s = state
         let cb = onState
         Task { @MainActor in cb?(s) }
+    }
+}
+
+// MARK: - プロの手動の値（F22〜F24。docs/06 §3.3・§8.2）
+
+extension CaptureEngine {
+    /// 組み直したあと、手動の値を新しい構成に持ち越す（キューの上で）。
+    /// プロでない → 全部自動。モードが替わった → 明るさを自動（WB は残す）。カメラ（レンズ）が替わった → ピントを自動。
+    /// 範囲の外になった値は自動に戻して 1 行で伝える（docs/06 §8.2）
+    fileprivate func carryManual(_ c: CaptureConfig, device: AVCaptureDevice) {
+        let usable = c.pro && (c.mode == .photo || c.mode == .video) && !cinematicOn
+        state.pro.ranges = usable ? Self.manualRanges(device, video: c.mode == .video) : ManualRanges()
+        let was = manual
+        if !usable {
+            manual = ManualValues()
+        } else {
+            if manualMode != c.mode { manual.duration = nil; manual.iso = nil }
+            if manualDevice != device.uniqueID { manual.lensPosition = nil }
+        }
+        manualMode = c.mode
+        manualDevice = device.uniqueID
+        var dropped: [String] = []
+        let r = state.pro.ranges
+        if let d = manual.duration, !(r.exposure && d >= r.minDuration * 0.999 && d <= r.maxDuration * 1.001) {
+            manual.duration = nil; dropped.append("シャッター速度")
+        }
+        if let i = manual.iso, !(r.exposure && i >= r.minISO && i <= r.maxISO) {
+            manual.iso = nil; dropped.append("ISO")
+        }
+        if manual.lensPosition != nil, !r.focus { manual.lensPosition = nil; dropped.append("ピント") }
+        if manual.kelvin != nil, !(r.whiteBalance && wbGains(device) != nil) {
+            manual.kelvin = nil; manual.tint = 0; dropped.append("ホワイトバランス")
+        }
+        if !dropped.isEmpty {
+            announce("この記録形式では選べない値なので、\(dropped.joined(separator: "・"))を自動に戻しました")
+        }
+        applyManual(device, was: was)
+    }
+
+    /// いまのレンズとフォーマットで選べる範囲
+    fileprivate static func manualRanges(_ d: AVCaptureDevice, video: Bool) -> ManualRanges {
+        var r = ManualRanges()
+        let f = d.activeFormat
+        r.exposure = d.isExposureModeSupported(.custom)
+        r.minISO = f.minISO
+        r.maxISO = f.maxISO
+        r.minDuration = CMTimeGetSeconds(f.minExposureDuration)
+        var maxD = CMTimeGetSeconds(f.maxExposureDuration)
+        // ビデオは 1 コマの長さまで（それより長いとコマの数が減る）
+        let frame = CMTimeGetSeconds(d.activeVideoMinFrameDuration)
+        if video, frame.isFinite, frame > 0 { maxD = min(maxD, frame) }
+        r.maxDuration = maxD
+        r.focus = d.isLockingFocusWithCustomLensPositionSupported
+        // WB：各色の倍率が 1.0〜maxWhiteBalanceGain に入る色温度（色かぶり 0）だけを目盛りに出す（Apple の説明）
+        if d.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
+            let ok = stride(from: Float(2600), through: 8000, by: 200).filter { k in
+                gainsInRange(d.deviceWhiteBalanceGains(for: .init(temperature: k, tint: 0)), max: d.maxWhiteBalanceGain)
+            }
+            if let lo = ok.first, let hi = ok.last {
+                r.minKelvin = lo
+                r.maxKelvin = hi
+                r.whiteBalance = true
+            }
+        }
+        return r
+    }
+
+    fileprivate static func gainsInRange(_ g: AVCaptureDevice.WhiteBalanceGains, max m: Float) -> Bool {
+        [g.redGain, g.greenGain, g.blueGain].allSatisfy { $0.isFinite && $0 >= 1 && $0 <= m }
+    }
+
+    /// 手動の色温度と色かぶりの倍率。範囲の外なら nil（そのまま渡すと例外）
+    fileprivate func wbGains(_ d: AVCaptureDevice) -> AVCaptureDevice.WhiteBalanceGains? {
+        guard let k = manual.kelvin else { return nil }
+        let g = d.deviceWhiteBalanceGains(for: .init(temperature: k, tint: manual.tint))
+        return Self.gainsInRange(g, max: d.maxWhiteBalanceGain) ? g : nil
+    }
+
+    /// 手動の値をカメラに当てる（キューの上で）。手動から自動にした値だけ自動の方式に戻す
+    /// （自動のままの値には触らない。タップの AE/AF ロックを外さないため）
+    fileprivate func applyManual(_ d: AVCaptureDevice, was: ManualValues) {
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            announce("カメラの設定を変えられませんでした（\(error.localizedDescription)）")
+            manual = ManualValues()
+            state.pro.manual = manual
+            return
+        }
+        defer { d.unlockForConfiguration() }
+        let r = state.pro.ranges
+        // 明るさ（F22）。片方だけ手動は、もう片方に autoExposureDuration / autoISO を渡す（iOS 27 の「優先」の方式）
+        if manual.exposureManual && r.exposure {
+            let f = d.activeFormat
+            var time = AVCaptureDevice.autoExposureDuration
+            if let s = manual.duration {
+                time = CMTime(seconds: s, preferredTimescale: 1_000_000_000)
+                // 端はフォーマットの値そのもの（範囲の外を渡すと例外）
+                if CMTimeCompare(time, f.minExposureDuration) < 0 { time = f.minExposureDuration }
+                if CMTimeCompare(time, f.maxExposureDuration) > 0 { time = f.maxExposureDuration }
+            }
+            let iso = manual.iso.map { min(max($0, f.minISO), f.maxISO) } ?? AVCaptureDevice.autoISO
+            d.setExposureModeCustom(duration: time, iso: iso, completionHandler: nil)
+        } else if was.exposureManual, d.isExposureModeSupported(.continuousAutoExposure) {
+            d.exposureMode = .continuousAutoExposure
+        }
+        // ピント（F23）
+        if let p = manual.lensPosition, r.focus {
+            d.setFocusModeLocked(lensPosition: min(max(p, 0), 1), completionHandler: nil)
+        } else if was.lensPosition != nil, !cinematicOn, d.isFocusModeSupported(.continuousAutoFocus) {
+            d.focusMode = .continuousAutoFocus
+        }
+        // WB（F24）
+        if manual.kelvin != nil, r.whiteBalance, let g = wbGains(d) {
+            d.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+        } else if was.kelvin != nil || manual.kelvin != nil, d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            // 手動の色が範囲の外になったときも自動に戻す（呼ぶ側が先に理由を出している）
+            manual.kelvin = nil
+            manual.tint = 0
+            d.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+        state.pro.manual = manual
+    }
+
+    /// 1 行の知らせ（画面が 1 回出す）
+    fileprivate func announce(_ text: String) {
+        state.pro.note = text
+        state.pro.noteCount += 1
+    }
+
+    /// 手動の値を変える（F22〜F24）。範囲に収めてから当てる。WB は倍率が範囲の外なら変えずに理由を出す
+    func setManual(_ change: @escaping @Sendable (inout ManualValues) -> Void) {
+        queue.async {
+            guard let d = self.device, self.state.pro.on else { return }
+            let before = self.manual
+            var next = self.manual
+            change(&next)
+            let r = self.state.pro.ranges
+            if let s = next.duration { next.duration = min(max(s, r.minDuration), r.maxDuration) }
+            if let i = next.iso { next.iso = min(max(i, r.minISO), r.maxISO) }
+            next.tint = min(max(next.tint, -150), 150)
+            self.manual = next
+            if next.kelvin != nil, self.wbGains(d) == nil {
+                self.manual.kelvin = before.kelvin
+                self.manual.tint = before.tint
+                self.announce("この色温度と色かぶりの組み合わせは、このカメラでは使えません")
+            }
+            self.applyManual(d, was: before)
+            self.publish()
+        }
+    }
+
+    /// WB を「いまの色で固定」（F24）。いまの倍率を色温度と色かぶりに直して手動の値にする
+    func lockWhiteBalanceToCurrent() {
+        queue.async {
+            guard let d = self.device, self.state.pro.on, self.state.pro.ranges.whiteBalance else { return }
+            let tt = d.temperatureAndTintValues(for: d.deviceWhiteBalanceGains)
+            guard tt.temperature.isFinite, tt.tint.isFinite else {
+                self.announce("いまの色を読めませんでした")
+                self.publish()
+                return
+            }
+            let before = self.manual
+            self.manual.kelvin = (tt.temperature / 10).rounded() * 10
+            self.manual.tint = tt.tint.rounded()
+            if self.wbGains(d) == nil {
+                self.manual = before
+                self.announce("いまの色は、このカメラで固定できる範囲の外です")
+                self.publish()
+                return
+            }
+            self.applyManual(d, was: before)
+            self.publish()
+        }
     }
 }
 

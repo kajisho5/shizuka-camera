@@ -81,6 +81,10 @@ struct ProTopBand: View {
     /// ビデオのときのフレームレート（シャッター角度を出す。F28）。写真は nil
     let fps: Int?
     let showsToggle: Bool
+    /// 「表示」（確認の表示と構図の線の帯）を出すか
+    var showsView = true
+    /// 幅 420pt 未満：「表示」を記号だけにする（design-spec §9）
+    var compact = false
     let open: ProPanel?
     let toggle: () -> Void
     /// 値を押したとき。nil なら押せない
@@ -94,19 +98,27 @@ struct ProTopBand: View {
             }
             ProValueCell(title: "ISO", value: isoText, manual: manual.iso != nil, open: open == .iso,
                          spoken: isoText, action: select.map { s in { s(.iso) } })
-            ProValueCell(title: "SS", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
+            // ビデオでは SS を角度で出す（F28）
+            ProValueCell(title: fps == nil ? "SS" : "角度", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
                          spoken: shutterSpoken, action: select.map { s in { s(.shutter) } })
             ProValueCell(title: "WB", value: kelvinText, manual: manual.kelvin != nil, open: open == .wb,
                          spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } })
-            ProValueCell(title: "EV", value: evText, manual: false, open: open == .ev,
+            // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
+            ProValueCell(title: meter ? "露出計" : "EV", value: evText, manual: false, open: open == .ev,
                          spoken: evSpoken, action: select.map { s in { s(.ev) } })
             ProValueCell(title: "ピント", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
                          spoken: focusText, action: select.map { s in { s(.focus) } })
-            if let select {
+            if showsView, let select {
                 Button {
                     select(.view)
                 } label: {
-                    Text("表示")
+                    Group {
+                        if compact {
+                            Image(systemName: "square.grid.3x3")
+                        } else {
+                            Text("表示")
+                        }
+                    }
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(open == .view ? Color.black : Theme.ink)
                         .padding(.horizontal, 10)
@@ -135,15 +147,17 @@ struct ProTopBand: View {
 
     private var shutterText: String {
         guard let d = duration else { return "—" }
+        if let a = ProTopBand.shutterAngle(duration: d, fps: fps) { return "\(a)°" }
         return ProStops.shutterText(d)
     }
 
     private var shutterSpoken: String {
         guard let d = duration else { return "不明" }
-        var s = ProStops.shutterSpoken(d)
-        if let a = ProTopBand.shutterAngle(duration: d, fps: fps) { s += "、シャッター角度 \(a) 度" }
-        return s
+        if let a = ProTopBand.shutterAngle(duration: d, fps: fps) { return "\(a) 度、\(ProStops.shutterSpoken(d))" }
+        return ProStops.shutterSpoken(d)
     }
+
+    private var meter: Bool { manual.duration != nil && manual.iso != nil }
 
     /// シャッター角度（度）＝ 360 × フレームレート × 露出時間（F28）。ビデオのときだけ
     static func shutterAngle(duration: Double, fps: Int?) -> Int? {
@@ -156,20 +170,498 @@ struct ProTopBand: View {
         return reading?.kelvinText ?? "—"
     }
 
-    /// 手動の明るさのあいだは、測った明るさとのずれ（露出計。F22）。自動のあいだは露出補正
+    /// 両方手動のあいだは測った明るさとのずれ（露出計。F22）。それ以外は明るさの補正
     private var evText: String {
         guard let r = reading else { return "—" }
-        let v = manual.exposureManual ? r.offset : r.bias
-        let x = (Double(v) * 10).rounded() / 10
-        return x == 0 ? "±0.0" : String(format: "%+.1f", x)
+        return ProStrip.evText(meter ? r.offset : r.bias)
     }
 
     private var evSpoken: String {
-        (manual.exposureManual ? "測った明るさとのずれ " : "露出補正 ") + evText
+        (meter ? "測った明るさとのずれ " : "明るさの補正 ") + evText
     }
 
-    private var focusText: String {
-        guard let p = manual.lensPosition else { return "自動" }
-        return "\(Int((p * 100).rounded()))"
+    private var focusText: String { manual.lensPosition == nil ? "自動" : "手動" }
+}
+
+// MARK: - 操作の帯（F22〜F24・F28。design-spec §9「操作の帯の中身」）
+
+/// 目盛り（1 目盛りずつ。左右になぞると動き、「−」「＋」でも 1 目盛りずつ。VoiceOver では上下スワイプで 1 目盛り）
+struct ProRuler: View {
+    /// 読み上げの名前（「シャッター速度」など）
+    let name: String
+    let count: Int
+    /// いまの位置（目盛りの番号）
+    let index: Int
+    /// 数字を出す目盛りの文字（出さない目盛りは nil）
+    let label: (Int) -> String?
+    let major: (Int) -> Bool
+    /// 読み上げの値
+    let spoken: String
+    var minusCaption: String?
+    var plusCaption: String?
+    let change: (Int) -> Void
+    /// 目盛りに触れているあいだ true（ピントの拡大に使う）
+    var editing: (Bool) -> Void = { _ in }
+
+    @State private var dragStart: Int?
+    private let spacing: CGFloat = 14
+
+    var body: some View {
+        HStack(spacing: 6) {
+            stepButton(symbol: "minus", caption: minusCaption, delta: -1)
+            GeometryReader { geo in
+                let mid = geo.size.width / 2
+                ZStack(alignment: .topLeading) {
+                    Canvas { ctx, size in
+                        for i in 0..<count {
+                            let x = mid + CGFloat(i - index) * spacing
+                            guard x >= -20, x <= size.width + 20 else { continue }
+                            let big = major(i)
+                            var p = Path()
+                            p.move(to: CGPoint(x: x, y: 4))
+                            p.addLine(to: CGPoint(x: x, y: big ? 20 : 13))
+                            ctx.stroke(p, with: .color(Theme.ink.opacity(big ? 0.9 : 0.45)), lineWidth: 1)
+                            if let t = label(i) {
+                                ctx.draw(Text(t).font(.system(size: 10).monospacedDigit()).foregroundStyle(Theme.dim),
+                                         at: CGPoint(x: x, y: 31))
+                            }
+                        }
+                        // いまの位置の針
+                        var needle = Path()
+                        needle.move(to: CGPoint(x: mid, y: 0))
+                        needle.addLine(to: CGPoint(x: mid, y: 24))
+                        ctx.stroke(needle, with: .color(Theme.ink), lineWidth: 2)
+                    }
+                    // 両端を薄くする
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                                                 .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                                         startPoint: .leading, endPoint: .trailing))
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { g in
+                            if dragStart == nil {
+                                dragStart = index
+                                editing(true)
+                            }
+                            let next = min(max((dragStart ?? index) - Int((g.translation.width / spacing).rounded()), 0), count - 1)
+                            if next != index { change(next) }
+                        }
+                        .onEnded { _ in
+                            dragStart = nil
+                            editing(false)
+                        }
+                )
+            }
+            .frame(height: 40)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(spoken)
+            .accessibilityAdjustableAction { dir in
+                switch dir {
+                case .increment: step(1)
+                case .decrement: step(-1)
+                @unknown default: break
+                }
+            }
+            stepButton(symbol: "plus", caption: plusCaption, delta: 1)
+        }
+    }
+
+    private func step(_ delta: Int) {
+        let next = min(max(index + delta, 0), count - 1)
+        if next != index { change(next) }
+    }
+
+    private func stepButton(symbol: String, caption: String?, delta: Int) -> some View {
+        Button {
+            step(delta)
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                if let caption {
+                    Text(caption).font(.system(size: 10))
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(Theme.surf).frame(width: 34, height: 34).offset(y: caption == nil ? 0 : -6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(delta < 0 ? index <= 0 : index >= count - 1)
+        .accessibilityLabel(name + (delta < 0 ? "を 1 目盛り下げる" : "を 1 目盛り上げる") + (caption.map { "（\($0)）" } ?? ""))
+    }
+
+    /// いまの値にいちばん近い目盛り
+    static func nearest<T: BinaryFloatingPoint>(_ v: T, in values: [T]) -> Int {
+        guard !values.isEmpty else { return 0 }
+        var best = 0
+        for (i, x) in values.enumerated() where abs(x - v) < abs(values[best] - v) { best = i }
+        return best
+    }
+
+    /// 比で近い目盛り（シャッター速度・ISO のように段が倍で進む値）
+    static func nearestRatio<T: BinaryFloatingPoint>(_ v: T, in values: [T]) -> Int {
+        guard v > 0 else { return 0 }
+        return nearest(T(log(Double(v))), in: values.map { T(log(Double(max($0, T.leastNormalMagnitude)))) })
+    }
+}
+
+/// 露出計（SS と ISO が両方手動のとき。−3〜＋3 に三角の針と 0 からの棒。動かせない）
+struct ProMeter: View {
+    let offset: Float
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let x0 = w / 2
+            let unit = w / 6.4
+            for s in -9...9 {
+                let x = x0 + CGFloat(s) / 3 * unit
+                let big = s % 3 == 0
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: 10))
+                p.addLine(to: CGPoint(x: x, y: big ? 24 : 18))
+                ctx.stroke(p, with: .color(Theme.ink.opacity(big ? 0.9 : 0.45)), lineWidth: 1)
+                if big {
+                    let t = s == 0 ? "0" : String(format: "%+d", s / 3)
+                    ctx.draw(Text(t).font(.system(size: 10).monospacedDigit()).foregroundStyle(Theme.dim), at: CGPoint(x: x, y: 34))
+                }
+            }
+            let v = CGFloat(min(max(offset, -3.2), 3.2))
+            let xv = x0 + v * unit
+            ctx.fill(Path(CGRect(x: min(x0, xv), y: 12, width: abs(xv - x0), height: 4)), with: .color(Theme.ink.opacity(0.8)))
+            var tri = Path()
+            tri.move(to: CGPoint(x: xv, y: 9))
+            tri.addLine(to: CGPoint(x: xv - 5, y: 1))
+            tri.addLine(to: CGPoint(x: xv + 5, y: 1))
+            tri.closeSubpath()
+            ctx.fill(tri, with: .color(Theme.ink))
+        }
+        .frame(height: 40)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("露出計")
+        .accessibilityValue(ProStrip.evText(offset) + " 段")
+    }
+}
+
+/// 操作の帯のカード（LUT・写りの帯と同じ形：幅 416 まで、角丸 24、ガラス）
+struct ProStripCard<Content: View, Buttons: View>: View {
+    let title: String
+    let value: String?
+    let note: String?
+    @ViewBuilder let buttons: () -> Buttons
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+                if let value {
+                    Text(value)
+                        .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                }
+                Spacer(minLength: 4)
+                buttons()
+            }
+            .accessibilityElement(children: .contain)
+            content()
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 416)
+        .camGlass(RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, 12)
+        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// 帯の右上の文字のボタン（「自動」「0 に戻す」「いまの色で固定」）
+struct ProStripButton: View {
+    let title: String
+    /// いまその状態（「自動」なら自動のあいだ白地に黒）
+    var on = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(on ? Color.black : Theme.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 30)
+                .background(Capsule().fill(on ? Theme.ink : Theme.surf))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// プロの操作の帯の中身（F22〜F24、ビデオのシャッター角度 F28）
+struct ProStrip: View {
+    let panel: ProPanel
+    let pro: ProState
+    let reading: ExposureReading?
+    /// ビデオのフレームレート（写真は nil）
+    let fps: Int?
+    let bias: Float
+    let minBias: Float
+    let maxBias: Float
+    let setShutter: (Double?) -> Void
+    let setISO: (Float?) -> Void
+    let autoExposure: () -> Void
+    let setBias: (Float) -> Void
+    let setFocus: (Float?) -> Void
+    let setWB: (Float?, Float) -> Void
+    let lockWB: () -> Void
+    /// ピントの目盛りに触れているあいだ（プレビューを拡大する）
+    let focusEditing: (Bool) -> Void
+
+    private var manual: ManualValues { pro.manual }
+    private var ranges: ManualRanges { pro.ranges }
+
+    var body: some View {
+        switch panel {
+        case .shutter: if fps != nil { angleStrip } else { shutterStrip }
+        case .iso: isoStrip
+        case .wb: wbStrip
+        case .ev: evStrip
+        case .focus: focusStrip
+        case .view: EmptyView()
+        }
+    }
+
+    // シャッター速度（写真）
+    private var shutterStrip: some View {
+        let stops = ProStops.within(ProStops.shutter, min: ranges.minDuration, max: ranges.maxDuration)
+        let current = manual.duration ?? reading?.duration ?? stops.first ?? 0
+        let i = ProRuler.nearestRatio(current, in: stops)
+        return ProStripCard(title: "シャッター速度", value: ProStops.shutterText(current),
+                            note: ranges.exposure ? "手動のあいだは複数枚の合成が効きません" : "このカメラでは明るさを手動にできません") {
+            ProStripButton(title: "自動", on: manual.duration == nil) { setShutter(nil) }
+                .accessibilityLabel("シャッター速度を自動にする")
+        } content: {
+            if ranges.exposure && !stops.isEmpty {
+                ProRuler(name: "シャッター速度", count: stops.count, index: i,
+                         label: { ProStops.shutterMajor.contains(stops[$0]) ? ProStops.shutterText(stops[$0]) : nil },
+                         major: { ProStops.shutterMajor.contains(stops[$0]) },
+                         spoken: ProStops.shutterSpoken(stops[i]),
+                         change: { setShutter(stops[$0]) })
+            }
+        }
+    }
+
+    // シャッター角度（ビデオ。F28）。45°〜360°。秒に直した値を注意の行に出す
+    private var angleStrip: some View {
+        let rate = Double(fps ?? 30)
+        let all = stride(from: 45.0, through: 360, by: 22.5).map { $0 }
+        let angles = all.filter { a in
+            let d = a / (360 * rate)
+            return d >= ranges.minDuration * 0.999 && d <= ranges.maxDuration * 1.001
+        }
+        let current = (manual.duration ?? reading?.duration).map { $0 * 360 * rate } ?? 180
+        let i = ProRuler.nearest(current, in: angles)
+        let shown = Int(current.rounded())
+        let note: String
+        if !ranges.exposure || angles.isEmpty {
+            note = "このカメラでは明るさを手動にできません"
+        } else {
+            let a = angles[i]
+            let per = Int((360 * rate / a).rounded())
+            note = "\(Self.angleText(a))° は 1/\(per) 秒（\(Int(rate))fps）" + (abs(a - 180) < 0.1 ? "。動きが自然に流れる目安" : "")
+        }
+        return ProStripCard(title: "シャッター角度", value: "\(shown)°", note: note) {
+            ProStripButton(title: "自動", on: manual.duration == nil) { setShutter(nil) }
+                .accessibilityLabel("シャッター角度を自動にする")
+        } content: {
+            if ranges.exposure && !angles.isEmpty {
+                ProRuler(name: "シャッター角度", count: angles.count, index: i,
+                         label: { angles[$0].truncatingRemainder(dividingBy: 90) == 0 ? "\(Int(angles[$0]))°" : nil },
+                         major: { angles[$0].truncatingRemainder(dividingBy: 45) == 0 },
+                         spoken: "\(Self.angleText(angles[i])) 度",
+                         change: { setShutter(angles[$0] / (360 * rate)) })
+            }
+        }
+    }
+
+    static func angleText(_ a: Double) -> String {
+        a == a.rounded() ? "\(Int(a))" : String(format: "%.1f", a)
+    }
+
+    // ISO
+    private var isoStrip: some View {
+        let stops = ProStops.within(ProStops.iso, min: ranges.minISO, max: ranges.maxISO)
+        let current = manual.iso ?? reading?.iso ?? stops.first ?? 0
+        let i = ProRuler.nearestRatio(current, in: stops)
+        let note: String
+        if !ranges.exposure {
+            note = "このカメラでは明るさを手動にできません"
+        } else if manual.duration == nil {
+            note = fps == nil ? "シャッター速度は自動で合わせます（片方だけ手動）" : "シャッター角度は自動で合わせます（片方だけ手動）"
+        } else {
+            note = "両方手動のあいだは、EV の場所が露出計になります"
+        }
+        return ProStripCard(title: "ISO", value: "\(Int(current.rounded()))", note: note) {
+            ProStripButton(title: "自動", on: manual.iso == nil) { setISO(nil) }
+                .accessibilityLabel("ISO を自動にする")
+        } content: {
+            if ranges.exposure && !stops.isEmpty {
+                ProRuler(name: "ISO", count: stops.count, index: i,
+                         label: { ProStops.isoMajor.contains(stops[$0]) && stops[$0] >= 50 && stops[$0] <= 3200 ? "\(Int(stops[$0]))" : nil },
+                         major: { ProStops.isoMajor.contains(stops[$0]) },
+                         spoken: "\(Int(stops[i].rounded()))",
+                         change: { setISO(stops[$0]) })
+            }
+        }
+    }
+
+    // ホワイトバランス
+    private var wbStrip: some View {
+        let kelvins = ranges.whiteBalance ? Array(stride(from: ranges.minKelvin, through: ranges.maxKelvin, by: 200)) : []
+        let tints = Array(stride(from: Float(-50), through: 50, by: 5))
+        let k = manual.kelvin ?? reading?.kelvin ?? 5000
+        let ki = ProRuler.nearest(k, in: kelvins)
+        let tint = manual.kelvin != nil ? manual.tint : 0
+        let ti = ProRuler.nearest(tint, in: tints)
+        return ProStripCard(title: "ホワイトバランス", value: nil,
+                            note: ranges.whiteBalance ? nil : "このカメラでは色を手動にできません") {
+            if ranges.whiteBalance {
+                ProStripButton(title: "いまの色で固定") { lockWB() }
+            }
+            ProStripButton(title: "自動", on: manual.kelvin == nil) { setWB(nil, 0) }
+                .accessibilityLabel("ホワイトバランスを自動にする")
+        } content: {
+            if ranges.whiteBalance && !kelvins.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(ProStops.wbPresets.indices, id: \.self) { n in
+                        let p = ProStops.wbPresets[n]
+                        let usable = p.kelvin >= ranges.minKelvin && p.kelvin <= ranges.maxKelvin
+                        let on = manual.kelvin == p.kelvin && manual.tint == 0
+                        Button {
+                            setWB(p.kelvin, 0)
+                        } label: {
+                            Text(p.name)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(on ? Color.black : Theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, minHeight: 30)
+                                .background(Capsule().fill(on ? Theme.ink : Theme.surf))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!usable)
+                        .opacity(usable ? 1 : 0.4)
+                        .accessibilityLabel("\(p.name)、\(Int(p.kelvin)) ケルビン")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                rulerRow(title: "色温度", value: "\(Int(kelvins[ki]))K") {
+                    ProRuler(name: "色温度", count: kelvins.count, index: ki,
+                             label: { Int(kelvins[$0]) % 1000 == 0 ? "\(Int(kelvins[$0]) / 1000)K" : nil },
+                             major: { Int(kelvins[$0]) % 1000 == 0 },
+                             spoken: "\(Int(kelvins[ki])) ケルビン",
+                             change: { setWB(kelvins[$0], tint) })
+                }
+                rulerRow(title: "色かぶり（緑−＋赤紫）", value: tints[ti] == 0 ? "0" : String(format: "%+.0f", tints[ti])) {
+                    ProRuler(name: "色かぶり", count: tints.count, index: ti,
+                             label: { [-50, 0, 50].contains(tints[$0]) ? String(format: "%.0f", tints[$0]) : nil },
+                             major: { Int(tints[$0]) % 25 == 0 },
+                             spoken: tints[ti] == 0 ? "0" : (tints[ti] < 0 ? "緑 \(Int(-tints[ti]))" : "赤紫 \(Int(tints[ti]))"),
+                             minusCaption: "緑", plusCaption: "赤紫",
+                             change: { setWB(kelvins[ki], tints[$0]) })
+                }
+            }
+        }
+    }
+
+    private func rulerRow<R: View>(title: String, value: String, @ViewBuilder ruler: () -> R) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.caption).foregroundStyle(Theme.dim)
+                Spacer()
+                Text(value).font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.ink)
+            }
+            .accessibilityHidden(true)
+            ruler()
+        }
+    }
+
+    // ピント
+    private var focusStrip: some View {
+        let positions = Array(stride(from: Float(0), through: 1, by: 0.02))
+        let current = manual.lensPosition ?? reading?.lensPosition ?? 1
+        let i = ProRuler.nearest(current, in: positions)
+        return ProStripCard(title: "ピント", value: manual.lensPosition == nil ? "自動" : "手動",
+                            note: ranges.focus ? "目盛りを動かすあいだ、プレビューを拡大します" : "このカメラではピントを手動にできません") {
+            ProStripButton(title: "自動", on: manual.lensPosition == nil) { setFocus(nil) }
+                .accessibilityLabel("ピントを自動にする")
+        } content: {
+            if ranges.focus {
+                ProRuler(name: "ピント", count: positions.count, index: i,
+                         label: { _ in nil },
+                         major: { $0 % 10 == 0 },
+                         spoken: "\(Int((positions[i] * 100).rounded()))、0 が近く、100 が遠く",
+                         minusCaption: "近く", plusCaption: "遠く",
+                         change: { setFocus(positions[$0]) },
+                         editing: focusEditing)
+            }
+        }
+    }
+
+    // EV（自動のときは明るさの補正、SS と ISO が両方手動のときは露出計）
+    @ViewBuilder
+    private var evStrip: some View {
+        if manual.duration != nil && manual.iso != nil {
+            let off = reading?.offset ?? 0
+            ProStripCard(title: "露出計", value: Self.evText(off),
+                         note: "両方手動のあいだは、測った明るさとのずれを出します") {
+                ProStripButton(title: "自動に戻す") { autoExposure() }
+                    .accessibilityLabel("シャッター速度と ISO を自動に戻す")
+            } content: {
+                ProMeter(offset: off)
+            }
+        } else {
+            let all = stride(from: -6, through: 6, by: 1).map { Float($0) / 3 }
+            let steps = all.filter { $0 >= minBias - 0.01 && $0 <= maxBias + 0.01 }
+            let i = ProRuler.nearest(bias, in: steps)
+            ProStripCard(title: "明るさの補正", value: Self.evText(bias),
+                         note: "シャッター速度と ISO を両方手動にすると露出計になります") {
+                ProStripButton(title: "0 に戻す", on: abs(bias) < 0.01) { setBias(0) }
+                    .accessibilityLabel("明るさの補正を 0 に戻す")
+            } content: {
+                if !steps.isEmpty {
+                    ProRuler(name: "明るさの補正", count: steps.count, index: i,
+                             label: { abs(steps[$0] - steps[$0].rounded()) < 0.01 ? Self.evText(steps[$0].rounded()) : nil },
+                             major: { abs(steps[$0] - steps[$0].rounded()) < 0.01 },
+                             spoken: Self.evText(steps[i]),
+                             change: { setBias(steps[$0]) })
+                }
+            }
+        }
+    }
+
+    /// 「−0.3」「＋1.0」「0」
+    static func evText(_ v: Float) -> String {
+        let x = (Double(v) * 10).rounded() / 10
+        if x == 0 { return "0" }
+        return (x < 0 ? "−" : "＋") + String(format: "%.1f", abs(x))
     }
 }

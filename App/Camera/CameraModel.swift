@@ -171,7 +171,23 @@ final class CameraModel {
         focusPoint = nil
         settings.proLens = stop.lens
         applyConfig(zoom: stop.zoom)
+        // レンズを替えるとピントは自動に戻る（docs/06 §8.2）。2 秒で消える（design-spec §9）
+        show(notice: "\(stop.lens.name)（\(stop.zoom.zoomLabel) 倍）に替えました。ピントは自動です", seconds: 2)
     }
+
+    // MARK: - 手動の値（F22〜F24）。アプリでは覚えない（毎回自動から。docs/06 §8.1）
+
+    func setShutter(_ seconds: Double?) { engine.setManual { $0.duration = seconds } }
+    func setISO(_ iso: Float?) { engine.setManual { $0.iso = iso } }
+    /// シャッター速度と ISO を両方自動に戻す（露出計の「自動に戻す」）
+    func autoExposure() { engine.setManual { $0.duration = nil; $0.iso = nil } }
+    func setLensPosition(_ p: Float?) { engine.setManual { $0.lensPosition = p } }
+    func setWhiteBalance(kelvin: Float?, tint: Float) { engine.setManual { $0.kelvin = kelvin; $0.tint = kelvin == nil ? 0 : tint } }
+    func lockWhiteBalanceToCurrent() { engine.lockWhiteBalanceToCurrent() }
+    /// 明るさの補正（EV の帯。F22）
+    func setBias(_ bias: Float) { engine.setExposureBias(bias) }
+    /// シャッター速度と ISO が両方手動（EV の場所が露出計になる。design-spec §9）
+    var meterMode: Bool { proActive && cam.pro.manual.duration != nil && cam.pro.manual.iso != nil }
 
     // MARK: - 写り（F19）
 
@@ -1139,7 +1155,8 @@ final class CameraModel {
                 }
                 if tick % 4 == 0 { self.updateRemaining() }
                 tick += 1
-                try? await Task.sleep(for: .milliseconds(500))
+                // プロのあいだは露出計（F22）を追えるように速く読む
+                try? await Task.sleep(for: .milliseconds(self.proActive ? 250 : 500))
             }
         }
     }
@@ -1255,11 +1272,11 @@ final class CameraModel {
         takePhoto()
     }
 
-    func show(notice text: String) {
+    func show(notice text: String, seconds: Double = 4) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
         }
@@ -1297,6 +1314,8 @@ final class CameraModel {
         // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
         guard !dualRunning else { return }
         guard permission == .allowed else { return }
+        // シャッター速度と ISO が両方手動のあいだは明るさが決まっているので、なぞっても変えない（露出計。F22）
+        guard !meterMode else { return }
         if !dragging {
             dragging = true
             dragStartBias = cam.exposureBias

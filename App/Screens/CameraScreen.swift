@@ -16,6 +16,10 @@ struct CameraScreen: View {
     @State private var frameFlash = false
     /// LUT を選ぶ帯を開いているか（F15）
     @State private var lutOpen = false
+    /// プロの操作の帯・表示の帯（F22〜F25。LUT・写りの帯と同時に 1 つ）
+    @State private var proPanel: ProPanel?
+    /// ピントの目盛りに触れているあいだ、プレビューを 3 倍に拡大する（F23）
+    @State private var magnify = false
     /// 「写り」を選ぶ帯を開いているか（F19）。LUT の帯とは同時に開かない
     @State private var lookOpen = false
     @State private var importingLUT = false
@@ -36,6 +40,7 @@ struct CameraScreen: View {
                     Color.clear.frame(height: Self.topBarHeight)
                     ZStack {
                         preview
+                            .scaleEffect(magnify ? 3 : 1)
                         overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
                     }
                     .frame(width: width, height: previewHeight)
@@ -119,7 +124,13 @@ struct CameraScreen: View {
         .onChange(of: showFormat) { _, v in if v { closeStrips() } }
         .onChange(of: showSettings) { _, v in if v { closeStrips() } }
         .onChange(of: showViewer) { _, v in if v { closeStrips() } }
-        .onChange(of: model.cam.recording) { _, v in if v { closeStrips() } }
+        // 録画中もプロの操作の帯は開いたまま（明るさ・ピント・WB は変えられる。design-spec §9）
+        .onChange(of: model.cam.recording) { _, v in if v { lutOpen = false; lookOpen = false } }
+        // 手動の値を自動に戻したときなどの知らせ（docs/06 §8.2）
+        .onChange(of: model.cam.pro.noteCount) { _, _ in
+            if let n = model.cam.pro.note { model.show(notice: n) }
+        }
+        .onChange(of: model.proActive) { _, on in if !on { proPanel = nil; magnify = false } }
         .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             switch result {
             case .success(let url):
@@ -235,6 +246,8 @@ struct CameraScreen: View {
     private func closeStrips() {
         lutOpen = false
         lookOpen = false
+        proPanel = nil
+        magnify = false
     }
 
     /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
@@ -434,7 +447,7 @@ struct CameraScreen: View {
                     AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
                 // 構図の線と枠（F32）。書類では出さない。縦横比で切り抜くあいだ、線は切り抜きの内側に描き、枠は出さない
-                if !isDocument && (settings.grid || settings.guideFrame != .off) {
+                if !isDocument && !magnify && (settings.grid || settings.guideFrame != .off) {
                     let cropped = showsAspect && settings.aspect != .r4x3
                     GuideOverlay(line: settings.grid ? settings.guideLine : nil, turn: settings.guideTurn,
                                  frame: cropped || settings.guideFrame.isSocial ? .off : settings.guideFrame,
@@ -444,7 +457,7 @@ struct CameraScreen: View {
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
                 }
-                if settings.level && !level.flat && !isDocument {
+                if settings.level && !level.flat && !isDocument && !magnify {
                     LevelMark(angle: level.angle, isLevel: level.isLevel)
                         .position(x: size.width / 2, y: size.height / 2)
                         .allowsHitTesting(false)
@@ -463,8 +476,15 @@ struct CameraScreen: View {
                         // プロ（F21。案 A）：数値の帯を常に出し、左端にプロの切り替え
                         ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
                                    fps: isVideo ? model.cam.video?.fps : nil,
-                                   showsToggle: model.showsProToggle, open: nil,
-                                   toggle: { model.setPro(false) }, select: nil)
+                                   showsToggle: model.showsProToggle, showsView: false,
+                                   compact: size.width < 420, open: proPanel,
+                                   toggle: { model.setPro(false) },
+                                   select: { p in
+                                       lutOpen = false
+                                       lookOpen = false
+                                       magnify = false
+                                       proPanel = proPanel == p ? nil : p
+                                   })
                     } else {
                         if model.showsProToggle {
                             // おまかせ：プレビューの左上に「プロ」
@@ -497,12 +517,26 @@ struct CameraScreen: View {
                     if let n = model.notice {
                         chip(Text(n))
                     }
+                    if magnify {
+                        chip(Text("拡大 3×"))
+                    }
                     Spacer()
                     if !isVideo && !isDocument, let qr = model.qrText {
                         QRBanner(text: qr, canOpen: model.qrURL != nil, copy: model.copyQR, open: model.openQR)
                     }
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
+                    }
+                    if let panel = proPanel, model.proActive, model.cam.running {
+                        ProStrip(panel: panel, pro: model.cam.pro, reading: model.exposure,
+                                 fps: isVideo ? model.cam.video?.fps : nil,
+                                 bias: model.cam.exposureBias, minBias: model.cam.minBias, maxBias: model.cam.maxBias,
+                                 setShutter: { model.setShutter($0) }, setISO: { model.setISO($0) },
+                                 autoExposure: { model.autoExposure() }, setBias: { model.setBias($0) },
+                                 setFocus: { model.setLensPosition($0) },
+                                 setWB: { model.setWhiteBalance(kelvin: $0, tint: $1) },
+                                 lockWB: { model.lockWhiteBalanceToCurrent() },
+                                 focusEditing: { magnify = $0 })
                     }
                     if lutOpen && showsLUT {
                         LUTStrip(store: LUTStore.shared, selected: model.lutInfo?.id,
@@ -530,7 +564,7 @@ struct CameraScreen: View {
                             .padding(.bottom, 6)
                     }
                     ZStack {
-                        if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) {
+                        if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) && proPanel == nil {
                             ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom,
                                      captions: model.cam.pro.lens == nil ? nil : model.cam.pro.lenses.map(\.lens.name)) {
                                 model.selectZoom($0)
@@ -542,7 +576,7 @@ struct CameraScreen: View {
                             let maxWidth = max(72, (size.width - pillWidth) / 2 - 16 - 12)
                             LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth) {
                                 lutOpen.toggle()
-                                if lutOpen { lookOpen = false }
+                                if lutOpen { lookOpen = false; proPanel = nil }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 16)
@@ -550,7 +584,7 @@ struct CameraScreen: View {
                         if showsLook {
                             LookButton(look: model.lookSelection, open: lookOpen) {
                                 lookOpen.toggle()
-                                if lookOpen { lutOpen = false }
+                                if lookOpen { lutOpen = false; proPanel = nil }
                             }
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(.trailing, 16)
