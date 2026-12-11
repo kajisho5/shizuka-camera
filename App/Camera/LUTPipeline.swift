@@ -46,8 +46,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var eraStart: CMTime?
     /// 録画を始めた日の日付（日をまたいでも替えない）
     private var recordingDate: String?
-    /// 15fps 相当に見せるときに、2 回目に出す前のコマ（ガラケー風）
-    private var heldFrame: CIImage?
+    /// 15fps 相当に見せるときに、2 回目に出す前のコマ（ガラケー風）。記録するコマと画面に出すコマ（前面で日付の向きが違う）
+    private var heldFrame: (record: CIImage, shown: CIImage)?
 
     // プレビューの背景のボケ（F19。ポートレート）
     /// CaptureEngine が決める設定（lock で守る）
@@ -271,10 +271,15 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         // ガラケー風のビデオは同じコマを 2 回ずつ出して 15fps 相当に見せる（記録は 30fps のまま）
         let halfRate = aspect == nil && look.body?.era?.halfRate == true
         if !halfRate { heldFrame = nil }
+        // 前面カメラで画面だけ左右を反転して描くとき、日付（F20）は反転させずに右下に読める向きで出す（design-spec F20）。
+        // 記録・保存には反転しない日付を入れ、画面にはその分を別に重ねる
+        let previewMirrored = look.date && presenter.isMirrored
         var bokehShown = false
         var image: CIImage
+        var shown: CIImage
         if halfRate, clock.frame % 2 == 1, let held = heldFrame {
-            image = held
+            image = held.record
+            shown = held.shown
         } else {
             // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
             if !look.isEmpty, let k = LookKernels.shared {
@@ -295,29 +300,50 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                     }
                 }
             }
-            image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
+            let base = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
+            image = base
+            shown = base
             // 日付（F20）は LUT のあと。録画中は録画を始めた日の日付
-            if look.date, let stamped = LookRender.stampDate(image, text: recordingDate ?? EraDate.text(for: Date()), aspect: aspect, upright: upright) {
-                image = stamped
+            if look.date {
+                let text = recordingDate ?? EraDate.text(for: Date())
+                if let stamped = LookRender.stampDate(base, text: text, aspect: aspect, upright: upright) {
+                    image = stamped
+                    shown = stamped
+                }
+                // 画面が左右を反転するので、反転したコマに日付を入れてから戻す（画面で反転されると読める向きで右下に出る）
+                if previewMirrored, let stamped = LookRender.stampDate(Self.mirrorX(base), text: text, aspect: aspect, upright: upright) {
+                    shown = Self.mirrorX(stamped)
+                }
             }
-            if halfRate { heldFrame = image }
+            if halfRate { heldFrame = (image, shown) }
         }
         if let writer {
-            // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）
             if let written = writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts, context: context) {
                 lastWritten = written
-                presenter.present(CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace]))
+                if previewMirrored {
+                    // 記録したコマを画面に出すと日付が裏返るので、画面用のコマを描く
+                    presenter.present(shown)
+                } else {
+                    // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）
+                    presenter.present(CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace]))
+                }
                 return
             }
         }
         if bokehShown {
-            presenter.present(image) { [weak self] in
+            presenter.present(shown) { [weak self] in
                 let seconds = CACurrentMediaTime() - began
                 self?.queue.async { self?.liveMeasured(seconds) }
             }
         } else {
-            presenter.present(image)
+            presenter.present(shown)
         }
+    }
+
+    /// 左右を反転する（範囲は同じまま）
+    private static func mirrorX(_ image: CIImage) -> CIImage {
+        let e = image.extent
+        return image.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: e.minX + e.maxX, ty: 0))
     }
 
     // MARK: - 録画
@@ -602,6 +628,13 @@ final class FramePresenter: @unchecked Sendable {
         lock.lock()
         self.mirrored = mirrored
         lock.unlock()
+    }
+
+    /// 左右を反転して描いているか（どのスレッドからでもよい）
+    var isMirrored: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mirrored
     }
 
     /// 層の画素の大きさ（メインスレッドから）
