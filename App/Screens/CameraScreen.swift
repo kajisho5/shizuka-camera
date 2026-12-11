@@ -40,6 +40,9 @@ struct CameraScreen: View {
                     }
                     .frame(width: width, height: previewHeight)
                     .clipped()
+                    // 写真（4:3）とビデオ（16:9）の切り替えで、プレビューの枠をいきなり変えずに伸び縮みさせる
+                    // （そのあいだはカメラの組み直しをぼかしで隠している）
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isVideo)
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: 0) {
@@ -372,6 +375,19 @@ struct CameraScreen: View {
                         .accessibilityHidden(true)
                 }
             }
+            .overlay {
+                // LUT・写り・同時撮影の画面は下のプレビューの上に重なるので、切り替えのぼかしも上から掛ける
+                // （掛けないと、組み直しのあいだ止まったコマや黒いコマがそのまま見える）
+                if model.switching && (model.lutActive || model.lookActive || model.dualRunning) {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .environment(\.colorScheme, .dark)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: model.switching)
         }
     }
 
