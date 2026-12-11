@@ -31,6 +31,11 @@ final class AppSettings {
         static let lutStrengths = "camera.lutStrengths"
         static let dual = "camera.dual"
         static let dualCorner = "camera.dualCorner"
+        static let lookBody = "camera.lookBody"
+        static let lookLens = "camera.lookLens"
+        static let lookStrengths = "camera.lookStrengths"
+        static let lookSide = "camera.lookSide"
+        static let portrait = "camera.portrait"
         static let numbers = "settings.numbers"
         static let location = "settings.location"
     }
@@ -88,6 +93,18 @@ final class AppSettings {
     var lutStrengths: [String: Double] { didSet { defaults.set(lutStrengths, forKey: Key.lutStrengths) } }
 
     func lutStrength(_ id: String) -> Double { lutStrengths[id] ?? 1 }
+    /// 写り（F19）：選んでいる本体とレンズ。nil は「なし」。ロック中の拡張には渡さない（ロック画面では出さない）
+    var lookBody: BodyLook? { didSet { defaults.set(lookBody?.rawValue, forKey: Key.lookBody) } }
+    var lookLens: LensLook? { didSet { defaults.set(lookLens?.rawValue, forKey: Key.lookLens) } }
+    /// 本体・レンズの 1 つずつに覚える強さ（0〜1。LookSelection.key）。初めて選んだものは 1
+    var lookStrengths: [String: Double] { didSet { defaults.set(lookStrengths, forKey: Key.lookStrengths) } }
+    /// 写りの帯で最後に見ていた側（true＝レンズ）
+    var lookLensSide: Bool { didSet { defaults.set(lookLensSide, forKey: Key.lookSide) } }
+    /// 写真のモードの中のポートレート（F19。奥行きを取って背景のボケを計算する）。モードの列で選ぶ
+    var portrait: Bool { didSet { defaults.set(portrait, forKey: Key.portrait) } }
+
+    func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
+    func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
     /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
     /// 小窓の置き場所。既定は左上（design-spec §2）
@@ -131,6 +148,11 @@ final class AppSettings {
         lutStrengths = (defaults.dictionary(forKey: Key.lutStrengths) as? [String: Double]) ?? [:]
         dual = defaults.bool(forKey: Key.dual)
         dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
+        lookBody = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
+        lookLens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
+        lookStrengths = (defaults.dictionary(forKey: Key.lookStrengths) as? [String: Double]) ?? [:]
+        lookLensSide = defaults.bool(forKey: Key.lookSide)
+        portrait = defaults.bool(forKey: Key.portrait)
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ

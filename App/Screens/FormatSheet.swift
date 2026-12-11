@@ -42,7 +42,7 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if cam.front || cam.photoOptions.isEmpty {
+                if cam.front || cam.photoOptions.isEmpty || cam.portrait {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
@@ -57,7 +57,7 @@ struct FormatSheet: View {
                 Text(photoNote)
                     .foregroundStyle(Theme.secondaryText)
             }
-            if cam.rawAvailable || settings.raw {
+            if (cam.rawAvailable || settings.raw) && !cam.portrait {
                 Section {
                     Picker("形式", selection: $settings.raw) {
                         Text("HEIF").tag(false)
@@ -74,7 +74,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !settings.raw {
+            if !settings.raw || cam.portrait {
                 Section {
                     Picker("縦横比", selection: $settings.aspect) {
                         ForEach(AspectRatio.allCases) { Text($0.rawValue).tag($0) }
@@ -88,6 +88,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
+            if !cam.portrait {
             Section {
                 Picker("撮り方", selection: $settings.burst) {
                     Text("1 枚").tag(false)
@@ -101,6 +102,7 @@ struct FormatSheet: View {
                 Text(settings.burst ? "シャッターを押し続けているあいだ連写します。短く押すと 1 枚です。タイマーを使うときは 1 枚です。"
                                     : "連写にすると、シャッターを押し続けているあいだ続けて撮ります。")
                     .foregroundStyle(Theme.secondaryText)
+            }
             }
         }
     }
@@ -117,6 +119,9 @@ struct FormatSheet: View {
     }
 
     private var photoNote: String {
+        if cam.portrait {
+            return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
+        }
         if cam.front {
             return "前面カメラは \(megapixels)MP で記録します。24MP・48MP は背面カメラで選べます。"
         }

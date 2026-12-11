@@ -39,6 +39,12 @@ struct SettingsScreen: View {
                     } label: {
                         LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
                     }
+                    // 写りの一覧（F19、S-10）。見るだけ。選ぶのはカメラの「写り」のボタン
+                    NavigationLink {
+                        LookListScreen()
+                    } label: {
+                        LabeledContent("写り", value: "\(BodyLook.allCases.count + LensLook.allCases.count) 種類")
+                    }
                     Toggle("グリッド", isOn: $settings.grid)
                     Toggle("水準器", isOn: $settings.level)
                 }

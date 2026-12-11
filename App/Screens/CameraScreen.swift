@@ -16,6 +16,8 @@ struct CameraScreen: View {
     @State private var frameFlash = false
     /// LUT を選ぶ帯を開いているか（F15）
     @State private var lutOpen = false
+    /// 「写り」を選ぶ帯を開いているか（F19）。LUT の帯とは同時に開かない
+    @State private var lookOpen = false
     @State private var importingLUT = false
     @State private var lutError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,12 +103,14 @@ struct CameraScreen: View {
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
-        .onChange(of: settings.mode) { _, _ in lutOpen = false }
-        .onChange(of: settings.videoKind) { _, _ in lutOpen = false }
-        .onChange(of: showFormat) { _, v in if v { lutOpen = false } }
-        .onChange(of: showSettings) { _, v in if v { lutOpen = false } }
-        .onChange(of: showViewer) { _, v in if v { lutOpen = false } }
-        .onChange(of: model.cam.recording) { _, v in if v { lutOpen = false } }
+        // 「写り」の帯（F19）も同じときに閉じる
+        .onChange(of: settings.mode) { _, _ in closeStrips() }
+        .onChange(of: settings.videoKind) { _, _ in closeStrips() }
+        .onChange(of: settings.portrait) { _, _ in closeStrips() }
+        .onChange(of: showFormat) { _, v in if v { closeStrips() } }
+        .onChange(of: showSettings) { _, v in if v { closeStrips() } }
+        .onChange(of: showViewer) { _, v in if v { closeStrips() } }
+        .onChange(of: model.cam.recording) { _, v in if v { closeStrips() } }
         .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             switch result {
             case .success(let url):
@@ -217,6 +221,11 @@ struct CameraScreen: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func closeStrips() {
+        lutOpen = false
+        lookOpen = false
     }
 
     /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
@@ -424,8 +433,14 @@ struct CameraScreen: View {
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
+                    if model.cam.hot && model.lookActive {
+                        WarnBand(text: "端末が熱くなっています。写りを一時的に軽くしています")
+                    }
                     if model.cam.locked {
                         chip(Label("AE/AF ロック", systemImage: "lock.fill"))
+                    }
+                    if let t = portraitHint {
+                        chip(Text(t))
                     }
                     if isDocument && model.doc.quad == nil {
                         chip(Text("紙を画面に入れてください"))
@@ -447,8 +462,15 @@ struct CameraScreen: View {
                                  setStrength: { model.setLUTStrength($0) },
                                  importFile: model.host.locked ? nil : { importingLUT = true })
                     }
+                    if lookOpen && showsLook {
+                        LookStrip(lensSide: $settings.lookLensSide, look: model.lookSelection,
+                                  lensNote: lensNote, bokeh: model.cam.portrait && model.cam.depth,
+                                  chooseBody: { model.chooseBody($0) },
+                                  chooseLens: { model.chooseLens($0) },
+                                  setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) })
+                    }
                     ZStack {
-                        if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen {
+                        if model.cam.zoomPresets.count > 1 && !isDocument && !lutOpen && !(lookOpen && showsLook) {
                             ZoomPill(presets: model.cam.zoomPresets, active: model.activePreset, current: model.cam.displayZoom) {
                                 model.selectZoom($0)
                             }
@@ -459,9 +481,18 @@ struct CameraScreen: View {
                             let maxWidth = max(64, (size.width - pillWidth) / 2 - 16 - 12)
                             LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth) {
                                 lutOpen.toggle()
+                                if lutOpen { lookOpen = false }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 16)
+                        }
+                        if showsLook {
+                            LookButton(look: model.lookSelection, open: lookOpen) {
+                                lookOpen.toggle()
+                                if lookOpen { lutOpen = false }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.trailing, 16)
                         }
                     }
                     if showsNumbers {
@@ -493,6 +524,23 @@ struct CameraScreen: View {
 
     /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。録画中は出さない（F15・design-spec §2）
     private var showsLUT: Bool { model.lutAllowed && !model.cam.recording && model.cam.running }
+
+    /// 「写り」のボタンを出すか（F19）：写真（ProRAW 以外）とポートレート。ロック中の拡張では出さない
+    private var showsLook: Bool { model.lookAllowed && !model.cam.recording && model.cam.running }
+
+    /// ポートレートのあいだ、背景のボケがどうなるかを 1 行で伝える（プレビューにはボケを出さないため）
+    private var portraitHint: String? {
+        guard model.cam.portrait, model.cam.running, model.countdown == nil else { return nil }
+        if !model.cam.depth { return "奥行きを取れません。背景のボケなしで撮ります" }
+        if !model.lookAllowed || model.lookSelection.lens == nil { return "「写り」でレンズを選ぶと、背景がぼけます" }
+        return "撮ると背景がぼけます（画面には出ません）"
+    }
+
+    /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）
+    private var lensNote: String? {
+        if model.cam.portrait { return model.cam.depth ? nil : "奥行きを取れないので、背景のボケは付きません" }
+        return model.cam.portraitAvailable ? "背景のボケはポートレートで" : nil
+    }
 
     private func chip<Content: View>(_ content: Content) -> some View {
         content
@@ -534,7 +582,11 @@ struct CameraScreen: View {
         HStack(spacing: 8) {
             // 書類（PDF の共有）はロック中は使わない（F10）
             if !model.host.locked { modeButton("書類", .document) }
-            modeButton("写真", .photo)
+            // ポートレート（F19）は奥行きを取れる機種だけ。ロック中の拡張では出さない
+            if model.cam.portraitAvailable && !model.host.locked {
+                modeLabel("ポートレート", on: model.portraitOn) { model.setPortrait(true) }
+            }
+            modeLabel("写真", on: settings.mode == .photo && !model.portraitOn) { model.setPortrait(false) }
             kindButton("ビデオ", .normal)
             if model.cam.slowAvailable { kindButton("スロー", .slow) }
             if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
@@ -600,7 +652,7 @@ struct CameraScreen: View {
                 }
             } else {
                 ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
-                              burst: settings.burst && settings.timer == 0,
+                              burst: settings.burst && settings.timer == 0 && !model.portraitOn,
                               burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() }) {
                     model.shutterPressed()
                 }

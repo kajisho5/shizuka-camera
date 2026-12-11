@@ -93,13 +93,92 @@ final class CameraModel {
     var config: CaptureConfig {
         // 4:3 以外の縦横比では 24MP（後から仕上げる方式）を切り抜けないので 48MP で撮る（F14。仮の画像は写真アプリが仕上げるため）
         // LUT（F15）も同じ理由（仮の画像には当てられない）で 48MP にする
-        let needsPixels = settings.aspect != .r4x3 || lutActive
+        // 写り（F19）も同じ
+        let needsPixels = settings.aspect != .r4x3 || lutActive || lookActive
         let res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
-                             raw: settings.raw && settings.mode == .photo,
+                             raw: settings.raw && settings.mode == .photo && !portraitOn,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
-                             lut: lutActive)
+                             lut: lutActive, portrait: portraitOn, look: lookActive)
+    }
+
+    // MARK: - 写り（F19）
+
+    /// ポートレートを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
+    var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked }
+
+    /// 「写り」のボタンを出すか：写真（ProRAW 以外）とポートレート。ビデオは今回は出さない（段階 3）。
+    /// 書類・ロック中の拡張・計算のもと（カーネル）を読めない機種でも出さない
+    var lookAllowed: Bool {
+        guard !host.locked, settings.mode == .photo, LookKernels.shared != nil else { return false }
+        return portraitOn || !settings.raw
+    }
+
+    /// いま当てる写り（使えない撮り方では空）
+    var lookSelection: LookSelection {
+        guard lookAllowed else { return LookSelection() }
+        return LookSelection(body: settings.lookBody, bodyStrength: settings.lookBody.map(settings.lookStrength) ?? 1,
+                             lens: settings.lookLens, lensStrength: settings.lookLens.map(settings.lookStrength) ?? 1)
+    }
+
+    var lookActive: Bool { !lookSelection.isEmpty }
+
+    /// ポートレートで、背景のボケを当てられる状態か（レンズを選んでいて、奥行きを取れる）
+    var bokehReady: Bool { cam.portrait && cam.depth && lookSelection.lens != nil }
+
+    private func pushLook() {
+        engine.setLook(lookSelection, aspect: settings.aspect)
+    }
+
+    func chooseBody(_ b: BodyLook?) {
+        let wasActive = lookActive
+        settings.lookBody = b
+        pushLook()
+        if wasActive != lookActive { applyConfig() }
+    }
+
+    /// レンズを選ぶ。「mm」の付くレンズは、選んだときに 1 回だけ倍率を動かす（そのあとは自由に変えられる）
+    func chooseLens(_ l: LensLook?) {
+        let wasActive = lookActive
+        let changed = settings.lookLens != l
+        settings.lookLens = l
+        pushLook()
+        if wasActive != lookActive { applyConfig() }
+        if changed, let z = l?.spec.zoom, !cam.front {
+            if wasActive != lookActive {
+                // 組み直しのあとで倍率を当てる（組み直しは今の倍率で行われるため）
+                engine.setZoom(display: z, ramp: false)
+            } else {
+                selectZoom(z)
+            }
+        }
+    }
+
+    /// 帯で見ている側（本体／レンズ）の強さを変える。「なし」のときは何もしない
+    func setLookStrength(_ v: Double, lens: Bool) {
+        let value = min(max(v, 0), 1)
+        if lens {
+            guard let l = settings.lookLens else { return }
+            settings.lookStrengths[LookSelection.key(l)] = value
+        } else {
+            guard let b = settings.lookBody else { return }
+            settings.lookStrengths[LookSelection.key(b)] = value
+        }
+        pushLook()
+    }
+
+    /// モードの列の「ポートレート」／「写真」
+    func setPortrait(_ on: Bool) {
+        guard !cam.recording, !(settings.mode == .photo && settings.portrait == on) else { return }
+        settings.portrait = on
+        if settings.mode == .photo {
+            cancelCountdown()
+            focusPoint = nil
+            applyConfig()
+        } else {
+            setMode(.photo)
+        }
     }
 
     // MARK: - LUT（F15）
@@ -305,6 +384,11 @@ final class CameraModel {
             settings.videoKind = .normal
             applyConfig()
         }
+        // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
+        if s.running, settings.portrait, !s.portraitAvailable {
+            settings.portrait = false
+            if s.mode == .photo { applyConfig() }
+        }
         // スロー・空間ビデオは背面で録るので、前面の設定は書き換えない
         if !(s.mode == .video && settings.videoKind != .normal) {
             settings.front = s.front
@@ -333,6 +417,7 @@ final class CameraModel {
         restoreMic()
         validateLUT()
         pushLUT()
+        pushLook()
         if wantsDual {
             dualRunning = false
             syncBackend()
@@ -378,6 +463,7 @@ final class CameraModel {
             syncBackend()
         } else if m == .document {
             pushLUT()
+            pushLook()
             beginSwitch(flip: false)
             engine.apply(config: config, zoom: 1)
         } else {
@@ -389,6 +475,7 @@ final class CameraModel {
     func applyConfig() {
         guard permission == .allowed, !cam.recording else { return }
         pushLUT()
+        pushLook()
         if wantsDual || dualRunning {
             syncBackend()
             if dualRunning { return }
@@ -460,7 +547,8 @@ final class CameraModel {
 
     /// シャッターを押し続けたとき（連写がオンのとき）
     func burstBegin() {
-        guard settings.mode == .photo, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
+        guard settings.mode == .photo, !portraitOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -597,6 +685,22 @@ final class CameraModel {
 
     private func finish(_ original: CapturedPhoto) async {
         var photo = original
+        // 写り（F19）：レンズ → 本体 → LUT の順に当て、縦横比の切り抜きも一緒に行う。ProRAW と仮の画像（24MP）には当てない。
+        // 当てられなかったら、当てずに下の LUT・切り抜きへ進む（撮った写真は必ず残す）
+        let look = lookSelection
+        if !look.isEmpty && !photo.isRAW && !photo.isProxy && !photo.finished {
+            let cube = lutActive ? settings.lut.flatMap { LUTStore.shared.cube($0) } : nil
+            let job = LookJob(data: photo.data, look: look, aspect: settings.aspect, lut: cube, lutStrength: lutStrength,
+                              depth: photo.depth, wantsBokeh: cam.portrait && look.lens != nil, focus: photo.focus,
+                              fallbackFocal35: 24 * max(cam.displayZoom, 0.5))
+            switch await LookWorker.shared.run(job) {
+            case .done(let out, let note):
+                photo = CapturedPhoto(data: out, isProxy: false, finished: true)
+                if let note { show(notice: note) }
+            case .failed:
+                show(notice: "写りを当てられなかったので、そのまま保存します")
+            }
+        }
         // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない
         if lutActive && !photo.isRAW && !photo.isProxy && !photo.finished, let id = settings.lut, let cube = LUTStore.shared.cube(id) {
             let src = photo.data
