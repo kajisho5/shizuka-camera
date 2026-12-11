@@ -1,0 +1,23 @@
+# TestFlight で送られた「落ちた」報告から、落ちた場所だけを Actions のログに出す（Claude の作業用）。
+# crashlog-request.txt に 1 行足して push すると動く。リポは公開なので、個人に結びつく行は出さない（scripts/crashlogs.py）。
+name: crashlogs
+
+on:
+  push:
+    paths: [crashlog-request.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  crashlogs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: pip install --quiet pyjwt cryptography
+      - run: python3 scripts/crashlogs.py
