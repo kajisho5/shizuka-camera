@@ -236,12 +236,14 @@ enum EraRender {
         }
         let we = work.extent
         // 1 画素のノイズ（縮めたあとの画素で付けないと、縮めるときにならされて消えるため。docs/03 F20）
-        if (spec.pixelNoise + spec.colorNoise) * s > 0.0005 {
+        // ビデオは小さく縮めた画素を近い画素のまま広げるので、1 画素のノイズが大きな色の砂嵐に見える（ビルド 44 の実機）。3 割にする
+        let noiseScale = target.isVideo ? 0.3 : 1.0
+        if (spec.pixelNoise + spec.colorNoise) * s * noiseScale > 0.0005 {
             guard let n = CIFilter.randomGenerator().outputImage else { return nil }
             // ずらす量は整数の画素にする（半端にずらすと隣の画素と混ぜて読まれ、ノイズが弱く・粗くなる）
             let n1 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 0...512)), y: -CGFloat(Int.random(in: 0...512))))
             let n2 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 600...1100)), y: -CGFloat(Int.random(in: 600...1100))))
-            guard let out = k.eraNoise.apply(extent: we, arguments: [work, n1, n2, spec.pixelNoise * s, spec.colorNoise * s]) else { return nil }
+            guard let out = k.eraNoise.apply(extent: we, arguments: [work, n1, n2, spec.pixelNoise * s * noiseScale, spec.colorNoise * s * noiseScale]) else { return nil }
             work = out
         }
         if !light {
