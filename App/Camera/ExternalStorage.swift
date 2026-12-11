@@ -8,8 +8,8 @@ import Observation
 final class ExternalStorage {
     /// いまつながっていて、記録に使える機器（無ければ nil）
     private(set) var device: AVExternalStorageDevice?
-    /// つながっているが、記録に向かないとシステムが言っている（遅いなど）
-    private(set) var notRecommended = false
+    /// 記録に向かないとシステムが言っている理由（無ければ空）
+    private(set) var notRecommended: [String] = []
     @ObservationIgnored private var observation: NSKeyValueObservation?
 
     /// この機種で外部ストレージを使えるか
@@ -25,8 +25,18 @@ final class ExternalStorage {
 
     private func update(_ devices: [AVExternalStorageDevice]) {
         let connected = devices.filter(\.isConnected)
-        device = connected.first { !$0.isNotRecommendedForCaptureUse } ?? connected.first
-        notRecommended = device?.isNotRecommendedForCaptureUse ?? false
+        device = connected.first { $0.reasonsNotRecommendedForCaptureUse.isEmpty } ?? connected.first
+        notRecommended = (device?.reasonsNotRecommendedForCaptureUse ?? []).map(Self.reasonText).sorted()
+    }
+
+    private static func reasonText(_ r: AVExternalStorageDevice.ReasonNotRecommendedForCaptureUse) -> String {
+        switch r {
+        case .slowWritingSpeed: return "書き込みが遅い"
+        case .unknownWritingSpeed: return "書き込みの速さが分からない"
+        case .encrypted: return "暗号化されている"
+        case .unsupportedFileSystem: return "対応しないファイルの形式"
+        default: return "そのほかの理由"
+        }
     }
 
     /// 画面に出す名前

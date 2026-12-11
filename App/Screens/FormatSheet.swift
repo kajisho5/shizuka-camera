@@ -446,8 +446,8 @@ struct FormatSheet: View {
             return "LUT・写りを当てて録るあいだは、本体に記録します。"
         }
         var lines = ["外部ストレージに録ったビデオは、写真アプリには入りません。ファイルアプリなどで開けます。"]
-        if model.external.notRecommended {
-            lines.append("この機器は録画に向かないとシステムが知らせています（書き込みが遅いなど）。途中で止まることがあります。")
+        if !model.external.notRecommended.isEmpty {
+            lines.append("この機器は録画に向かないとシステムが知らせています（\(model.external.notRecommended.joined(separator: "・"))）。途中で止まることがあります。")
         }
         if current.log || current.resolution == .uhd {
             lines.append("ProRes の 4K 60 は毎秒 220MB 以上、4K 120 は 440MB 以上書ける機器が要ります。")
