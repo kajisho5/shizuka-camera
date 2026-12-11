@@ -236,8 +236,9 @@ enum EraRender {
         // 1 画素のノイズ（縮めたあとの画素で付けないと、縮めるときにならされて消えるため。docs/03 F20）
         if (spec.pixelNoise + spec.colorNoise) * s > 0.0005 {
             guard let n = CIFilter.randomGenerator().outputImage else { return nil }
-            let n1 = n.transformed(by: CGAffineTransform(translationX: -CGFloat.random(in: 0...512), y: -CGFloat.random(in: 0...512)))
-            let n2 = n.transformed(by: CGAffineTransform(translationX: -CGFloat.random(in: 600...1100), y: -CGFloat.random(in: 600...1100)))
+            // ずらす量は整数の画素にする（半端にずらすと隣の画素と混ぜて読まれ、ノイズが弱く・粗くなる）
+            let n1 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 0...512)), y: -CGFloat(Int.random(in: 0...512))))
+            let n2 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 600...1100)), y: -CGFloat(Int.random(in: 600...1100))))
             guard let out = k.eraNoise.apply(extent: we, arguments: [work, n1, n2, spec.pixelNoise * s, spec.colorNoise * s]) else { return nil }
             work = out
         }
@@ -272,7 +273,10 @@ enum EraRender {
 
     /// 細部を softness の割合の画素まで落としてから size にする（レンズとセンサーの甘さ。ガラケー風）。softness が 1 なら size に縮めるだけ
     private static func soften(_ image: CIImage, to size: CGSize, softness: Double) -> CIImage? {
-        guard softness < 0.99 else { return resize(image, to: size) }
+        guard softness < 0.99 else {
+            // 同じ大きさなら縮めない（平成デジカメ風のプレビューは画面のコマが保存より小さいので、コマごとに無駄な拡大縮小をしない）
+            return image.extent.size == size ? image : resize(image, to: size)
+        }
         let small = CGSize(width: max((size.width * softness).rounded(), 1), height: max((size.height * softness).rounded(), 1))
         guard let down = resize(image, to: small) else { return nil }
         return resize(down, to: size)
@@ -372,14 +376,21 @@ enum EraRender {
 /// 日付の写し込み（F20）。オレンジ色の 7 セグメント風の数字（文字の書体は使わず、7 本の線を自前で描く）。
 /// 書式は `'26 12 11`（年・月・日で固定。地域の設定では変えない）。撮った日付だけ（時刻・場所は入れない）
 enum EraDate {
+    /// 西暦で数える暦（端末の暦が和暦などでも、年は西暦の下 2 桁にする。docs/02 F20）。時間帯は端末の設定のまま
+    static var gregorian: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        return c
+    }
+
     /// その場所の日付（端末の日付と時刻の設定のまま）
-    static func text(for date: Date, calendar: Calendar = .current) -> String {
+    static func text(for date: Date, calendar: Calendar = EraDate.gregorian) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "'%02d %02d %02d", (c.year ?? 0) % 100, c.month ?? 1, c.day ?? 1)
     }
 
     /// VoiceOver で読む形（「26 年 12 月 11 日」。書式の記号は読ませない）
-    static func spoken(for date: Date, calendar: Calendar = .current) -> String {
+    static func spoken(for date: Date, calendar: Calendar = EraDate.gregorian) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return "\((c.year ?? 0) % 100) 年 \(c.month ?? 1) 月 \(c.day ?? 1) 日"
     }

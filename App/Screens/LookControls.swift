@@ -189,8 +189,12 @@ struct LookStrip: View {
                         .padding(.bottom, 6)
                         .accessibilityHidden(true)
                     ForEach(BodyLook.eras) { b in
-                        let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked ?? eraBlocked(b),
-                                            explain: sideBlocked == nil && eraBlocked(b) != nil, action: { pick(b) }) { BodyFigure(look: b) }
+                        // 平成デジカメ風・ガラケー風は 1080p の 24／30fps で録るので、解像度・フレームレートの上限（blocked）では止めない。
+                        // 4K 60 などを選んでいても選べて、選ぶと 1080p になる（docs/02 F20）
+                        let small = b.era?.isSmall == true
+                        let off = small ? eraBlocked(b) : sideBlocked
+                        let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
+                                            explain: small && off != nil, action: { pick(b) }) { BodyFigure(look: b) }
                         if b == BodyLook.eras.first {
                             VStack(alignment: .leading, spacing: 4) {
                                 header("年代", shift: eraShift) { scroll(proxy, to: b.rawValue) }
