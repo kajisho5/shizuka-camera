@@ -610,12 +610,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if usesPreset, session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo
         }
-        session.commitConfiguration()
-
-        guard let device else { return }
-        // カメラのプレビューは前面で鏡のように映る。受け取るコマが反転していなければ、重ねる画面のほうを反転して合わせる
-        let dataMirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
-        lut.presenter.set(mirrored: (device.position == .front) != dataMirrored)
+        // フォーマット（と fps・色）も同じ組み直しの中で変える。
+        // 組み直しを確定してからフォーマットを変えると、セッションがもう一度組み直され、
+        // 写真とビデオの切り替えでプレビューが 2 回止まる（かくつく）ため
+        guard let device else {
+            session.commitConfiguration()
+            return
+        }
         let isMain48 = c.mode == .photo && photoRes == .mp48
         in48 = isMain48
         zoomLocked = c.mode == .video && c.video.kind == .spatial
@@ -633,7 +634,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             } else {
                 portrait48 = false
                 photoRes = nil
-                // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの
+            }
+            session.commitConfiguration()
+            if photoDims == nil {
+                // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの。
+                // プリセットで決まるフォーマットは確定のあとで読む
                 let dims = device.activeFormat.supportedMaxPhotoDimensions
                 photoDims = dims.first { $0.width == 4032 && $0.height == 3024 }
                     ?? dims.filter { Int($0.width) * Int($0.height) <= 4032 * 3024 }.max { Self.pixels($0) < Self.pixels($1) }
@@ -643,6 +648,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.video = nil
         case .video:
             var spec: VideoSpec?
+            var normalOptions: [VideoSpec]?
             switch c.video.kind {
             case .slow:
                 if let fmt = Self.slowFormat(device) {
@@ -672,6 +678,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     let space: AVCaptureColorSpace = s.log ? .appleLog : s.hdr ? .HLG_BT2020 : Self.sdrSpace(fmt)
                     setActiveFormat(fmt, fps: s.fps, colorSpace: space)
                 }
+                normalOptions = options
+            }
+            session.commitConfiguration()
+            if let options = normalOptions {
+                // 記録できる形式は、フォーマットを確定したあとで読む
                 let hevc = movieOutput.availableVideoCodecTypes.contains(.hevc)
                 state.videoOptions = hevc ? options : options.filter { !$0.hdr }
             }
@@ -737,6 +748,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
 
+        // カメラのプレビューは前面で鏡のように映る。受け取るコマが反転していなければ、重ねる画面のほうを反転して合わせる
+        let dataMirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
+        lut.presenter.set(mirrored: (device.position == .front) != dataMirrored)
         photoOutput.maxPhotoQualityPrioritization = .quality
         if let photoDims, session.outputs.contains(photoOutput), device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
             photoOutput.maxPhotoDimensions = photoDims
