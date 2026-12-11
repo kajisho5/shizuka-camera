@@ -72,6 +72,8 @@ struct CameraState: Equatable {
     var portrait = false
     /// ポートレートで、奥行きを一緒に取れる状態か（取れなければ背景のボケは当てられない）
     var depth = false
+    /// ポートレートのプレビューに背景のボケ（軽い近似）を出しているか（F19）
+    var bokehPreview = BokehPreview.none
     /// 端末が熱い（写りのプレビューを軽くしている。F19）
     var hot = false
     /// 組み直した回数。画面は、切り替えの間のぼかしを外す合図に使う
@@ -148,6 +150,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// QR の読み取り（F8）。写真のモードのあいだだけつなぐ
     private let metadataOutput = AVCaptureMetadataOutput()
     private let qrReader = QRReader()
+    /// ポートレートのプレビューのボケに使う、粗い奥行き（F19）。写真の奥行き（AVCapturePhotoOutput）とは別の出力
+    private let depthOutput = AVCaptureDepthDataOutput()
+    /// プレビューのボケをやめた理由（重い・作れない）。アプリを開いているあいだは出し直さない
+    private var liveBokehStopped: BokehPreview?
     private var input: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?
@@ -186,6 +192,29 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 状態が変わったとき（メインスレッドで呼ぶ）
     var onState: (@MainActor (CameraState) -> Void)?
+
+    override init() {
+        super.init()
+        lut.onBokehPreview = { [weak self] s in
+            guard let self else { return }
+            self.queue.async { self.bokehPreviewChanged(s) }
+        }
+    }
+
+    /// プレビューのボケの状態が変わった（キューの上で）。重い・作れないと分かったら、粗い奥行きの出力を外してやめる
+    private func bokehPreviewChanged(_ s: BokehPreview) {
+        guard session.outputs.contains(depthOutput) else { return }
+        if s == .slow || s == .failed {
+            liveBokehStopped = s
+            session.beginConfiguration()
+            session.removeOutput(depthOutput)
+            session.commitConfiguration()
+            lut.setLive(on: false)
+        }
+        guard state.bokehPreview != s else { return }
+        state.bokehPreview = s
+        publish()
+    }
 
     /// QR を読み取ったとき（メインスレッドで呼ぶ）
     var onQR: (@MainActor (String) -> Void)? {
@@ -454,6 +483,33 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(lut.videoOutput) {
             session.removeOutput(lut.videoOutput)
         }
+        // ポートレートのプレビューのボケ（F19）：レンズを選んでいるあいだだけ、粗い奥行きの出力をつなぐ。
+        // つなげない機種・重くてやめたあとは、つながない（プレビューにはボケを出さず、画面の文でそう伝える）
+        var liveDepth = false
+        if c.previewDepth && portrait && wantsLUT && liveBokehStopped == nil {
+            if !session.outputs.contains(depthOutput), session.canAddOutput(depthOutput) {
+                depthOutput.isFilteringEnabled = true
+                depthOutput.alwaysDiscardsLateDepthData = true
+                depthOutput.setDelegate(lut, callbackQueue: lut.queue)
+                session.addOutput(depthOutput)
+            }
+            if let dc = depthOutput.connection(with: .depthData), session.outputs.contains(depthOutput) {
+                // コマと同じ向き・同じ左右で受け取る。回せないときは、読むときに回す
+                let vc = lut.videoOutput.connection(with: .video)
+                let rotated = dc.isVideoRotationAngleSupported(90)
+                if rotated { dc.videoRotationAngle = 90 }
+                if dc.isVideoMirroringSupported {
+                    dc.automaticallyAdjustsVideoMirroring = false
+                    dc.isVideoMirrored = vc?.isVideoMirrored ?? false
+                }
+                lut.setLive(on: true, rotate: !rotated)
+                liveDepth = true
+            }
+        } else if session.outputs.contains(depthOutput) {
+            session.removeOutput(depthOutput)
+        }
+        if !liveDepth { lut.setLive(on: false) }
+        state.bokehPreview = liveDepth ? .none : (c.previewDepth && portrait ? liveBokehStopped ?? .none : .none)
         if wantsLUT && c.mode == .video {
             if !session.outputs.contains(lut.audioOutput), session.canAddOutput(lut.audioOutput) {
                 session.addOutput(lut.audioOutput)
@@ -898,6 +954,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             device.unlockForConfiguration()
             state.displayZoom = clamped
+            // プレビューのボケの大きさは画角で変わる（写真は撮った画像の値を使う。無いときの式と同じ：24mm × 倍率）
+            lut.setLive(focal35: 24 * max(clamped, 0.5))
         } catch {
             // 設定できなかったときは今の倍率のまま（表示も変えない）
         }
@@ -934,6 +992,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 self.state.locked = lock
                 self.state.exposureBias = 0
                 self.focusPoint = point
+                self.pushLiveFocus()
                 self.publish()
             } catch {}
         }
@@ -962,7 +1021,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.locked = false
             state.exposureBias = 0
             focusPoint = nil
+            pushLiveFocus()
         } catch {}
+    }
+
+    /// プレビューのボケのピントの位置を伝える。カメラの座標（横向きの画の 0〜1）を、縦持ちの向きのコマの座標に直す
+    /// （時計回りに 90 度：(x, y) → (1 − y, x)。コマが左右反転で届くなら x を反転）
+    private func pushLiveFocus() {
+        guard let p = focusPoint else { return lut.setLive(focus: nil) }
+        let mirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
+        let x = 1 - p.y
+        lut.setLive(focus: CGPoint(x: mirrored ? 1 - x : x, y: p.x))
     }
 
     /// 明るさを変える（上下になぞる）。EV で ±2 まで。

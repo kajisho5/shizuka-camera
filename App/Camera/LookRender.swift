@@ -184,11 +184,13 @@ enum LookRender {
 
     // MARK: プレビュー
 
-    /// プレビュー・ビデオの 1 コマに当てる（背景のボケは当てない）。
+    /// プレビュー・ビデオの 1 コマに当てる。
     /// aspect は写真の縦横比（その枠に合わせて掛ける。ビデオは nil でコマの全体）。
-    /// upright はコマを見たときの向きにする回し方（光の筋が、見た向きの横に伸びるように。写真と同じ）
+    /// upright はコマを見たときの向きにする回し方（光の筋が、見た向きの横に伸びるように。写真と同じ）。
+    /// live はポートレートのプレビューの粗い奥行き（あれば背景のボケの軽い近似を当てる。無ければボケは当てない）。
+    /// 返す bokehFailed は、ボケを当てようとして作れなかったとき true（そのコマはボケなしで続ける。呼ぶ側が利用者に知らせる）
     static func preview(_ input: CIImage, look: LookSelection, aspect: AspectRatio?, upright: CGImagePropertyOrientation = .up,
-                        light: Bool, k: LookKernels) -> CIImage? {
+                        light: Bool, live: LookBokeh.Live? = nil, k: LookKernels) -> (image: CIImage, bokehFailed: Bool)? {
         let origin = input.extent.origin
         var image = LookPhoto.atOrigin(input.oriented(upright))
         let e = image.extent
@@ -197,10 +199,17 @@ enum LookRender {
             rect = c.offsetBy(dx: e.minX, dy: e.minY)
         }
         let frame = Frame(rect: rect)
+        var bokehFailed = false
         if let lens = look.lens {
             let spec = lens.spec
-            guard let d = distort(image, amount: spec.distortion * look.lensStrength, frame: frame, k: k),
-                  let o = optics(d, spec: spec, strength: look.lensStrength, frame: frame, light: light, k: k) else { return nil }
+            guard var d = distort(image, amount: spec.distortion * look.lensStrength, frame: frame, k: k) else { return nil }
+            if let live {
+                switch LookBokeh.live(d, spec: spec, strength: look.lensStrength, input: live, upright: upright, frame: frame, k: k) {
+                case .image(let out): d = out
+                case .noDepth, .failed: bokehFailed = true
+                }
+            }
+            guard let o = optics(d, spec: spec, strength: look.lensStrength, frame: frame, light: light, k: k) else { return nil }
             image = o
         }
         if let b = look.body {
@@ -209,7 +218,7 @@ enum LookRender {
         }
         // 向きと位置を元に戻す
         let back = LookPhoto.atOrigin(image.oriented(LookPhoto.inverse(upright)))
-        return origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+        return (origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)), bokehFailed)
     }
 }
 

@@ -100,7 +100,8 @@ final class CameraModel {
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
                              raw: settings.raw && settings.mode == .photo && !portraitOn,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
-                             lut: lutActive, portrait: portraitOn, look: lookActive)
+                             lut: lutActive, portrait: portraitOn, look: lookActive,
+                             previewDepth: portraitOn && lookSelection.lens != nil)
     }
 
     // MARK: - 写り（F19）
@@ -174,13 +175,15 @@ final class CameraModel {
     /// レンズを選ぶ。「mm」の付くレンズは、選んだときに 1 回だけ倍率を動かす（そのあとは自由に変えられる）
     func chooseLens(_ l: LensLook?) {
         guard !cam.recording, lensBlockedNote == nil else { return }
-        let wasActive = lookActive
+        let before = config
         let changed = settings.lookLens != l
         settings.lookLens = l
         pushLook()
-        if wasActive != lookActive { applyConfig() }
+        // 写りを当て始める・やめるときと、ポートレートで粗い奥行き（プレビューのボケ）をつなぐ・外すときに組み直す
+        let reconfigured = before != config
+        if reconfigured { applyConfig() }
         if changed, let z = l?.spec.zoom, !cam.front {
-            if wasActive != lookActive {
+            if reconfigured {
                 // 組み直しのあとで倍率を当てる（組み直しは今の倍率で行われるため）
                 engine.setZoom(display: z, ramp: false)
             } else {
@@ -414,6 +417,14 @@ final class CameraModel {
     }
 
     private func apply(_ s: CameraState) {
+        // プレビューのボケをやめたときは、理由を知らせる（黙ってやめない）。撮った写真には今までどおり付く
+        if s.bokehPreview != cam.bokehPreview {
+            if s.bokehPreview == .slow {
+                show(notice: "処理が重いので、背景のボケを画面に出すのをやめました。撮った写真には付きます")
+            } else if s.bokehPreview == .failed {
+                show(notice: "背景のボケを画面に出せませんでした。撮った写真には付きます")
+            }
+        }
         cam = s
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
         // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）

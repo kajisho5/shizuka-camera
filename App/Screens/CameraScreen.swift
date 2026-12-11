@@ -531,12 +531,19 @@ struct CameraScreen: View {
     /// 「写り」のボタンを出すか（F19）：写真（ProRAW 以外）・ポートレート・ふつうのビデオ・前後同時撮影。録画中とロック中の拡張では出さない
     private var showsLook: Bool { model.lookAllowed && !model.cam.recording && model.cam.running }
 
-    /// ポートレートのあいだ、背景のボケがどうなるかを 1 行で伝える（プレビューにはボケを出さないため）
+    /// ポートレートのあいだ、背景のボケがどうなるかを 1 行で伝える。
+    /// 画面のボケは粗い奥行きで計算した目安で、撮った写真とは境目が少し違う（docs/02 F19）。出せないときは理由を添える
     private var portraitHint: String? {
         guard model.cam.portrait, model.cam.running, model.countdown == nil else { return nil }
         if !model.cam.depth { return "奥行きを取れません。背景のボケなしで撮ります" }
         if !model.lookAllowed || model.lookSelection.lens == nil { return "「写り」でレンズを選ぶと、背景がぼけます" }
-        return "撮ると背景がぼけます（画面には出ません）"
+        switch model.cam.bokehPreview {
+        case .on: return "画面のボケは目安です。写真では境目が細かくなります"
+        case .hot: return "撮ると背景がぼけます（熱いので画面には出しません）"
+        case .slow: return "撮ると背景がぼけます（重いので画面には出しません）"
+        case .noDepth: return "撮ると背景がぼけます（画面には、奥行きが届くと出ます）"
+        case .none, .failed: return "撮ると背景がぼけます（画面には出ません）"
+        }
     }
 
     /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）

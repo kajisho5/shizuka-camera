@@ -146,6 +146,24 @@ struct CaptureConfig: Equatable {
     var portrait = false
     /// 写り（F19）を当てる。中身と強さは CaptureEngine.setLook で渡す（強さを変えても組み直さない）
     var look = false
+    /// ポートレートのプレビューに背景のボケを出したい（F19。レンズを選んでいる）。粗い奥行きの出力をつなぐ
+    var previewDepth = false
+}
+
+/// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）
+enum BokehPreview: Equatable, Sendable {
+    /// 出していない（ポートレートでない・レンズを選んでいない・奥行きの出力をつなげない機種）
+    case none
+    /// 出している
+    case on
+    /// 奥行きが届いていないので出せない
+    case noDepth
+    /// 端末が熱いので止めている
+    case hot
+    /// 処理が重い（コマが画面に出るまでの時間が上限を超えた）のでやめた
+    case slow
+    /// 計算に続けて失敗したのでやめた
+    case failed
 }
 
 /// 写真の縦横比（F14）。名前は「長い辺:短い辺」ではなく一般の呼び方。縦持ちでは縦長、横持ちでは横長になる。

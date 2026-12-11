@@ -32,15 +32,23 @@ enum LookBokeh {
         var photo: Data
     }
 
-    /// ボケを作る画像の長い辺
-    static let workLong = 2016.0
+    /// 計算の細かさ。写真は細かく、プレビューは同じ式・同じ形のまま粗く（軽く）する
+    struct Quality {
+        /// ボケを作る画像の長い辺
+        var workLong: Double
+        /// 隣の層との半径の比と、片側の層の数の上限
+        var ratio: Double
+        var maxLayers: Int
+        /// 1 回に集める半径の上限（画素）。これより大きい層は縮めてから集める
+        var kernelRadius: Double
+
+        static let photo = Quality(workLong: 2016, ratio: 1.33, maxLayers: 12, kernelRadius: 10)
+        /// プレビュー用（仮の値。実機の速さを見て決め直す）
+        static let live = Quality(workLong: 384, ratio: 1.6, maxLayers: 4, kernelRadius: 5)
+    }
+
     /// いちばん小さい層の半径（作業用の画素）。ここまでは元の画素とぼかした画素を混ぜる
     static let firstRadius = 1.25
-    /// 隣の層との半径の比と、片側の層の数の上限
-    static let ratio = 1.33
-    static let maxLayers = 12
-    /// 1 回に集める半径の上限（画素）。これより大きい層は縮めてから集める
-    static let kernelRadius = 10.0
     /// ボケの半径の上限（対角に対する割合）
     static let maxRadius = 0.04
     /// 明るい所の持ち上げ：線形の光で 0.8 より上を、飛んだ所（1.0）で 6 倍になるように増やす
@@ -50,7 +58,7 @@ enum LookBokeh {
     static let filmDiagonal = 43.27
 
     /// 奥行きを読んで分かったこと
-    private struct Analysis {
+    struct Analysis {
         /// 視差（1/m）の画像。撮ったままの向き
         var disparity: CIImage
         /// ピントを合わせた所の視差
@@ -71,16 +79,53 @@ enum LookBokeh {
     static func render(_ image: CIImage, request: Request, frame: LookRender.Frame, context: CIContext, k: LookKernels) -> Outcome {
         guard request.strength > 0.01 else { return .image(image) }
         guard let a = analyze(request) else { return .noDepth }
-        guard let out = render(image, request: request, analysis: a, frame: frame, context: context, k: k) else { return .failed }
+        let place = Placement(orientation: request.orientation, fullSize: request.fullSize, crop: request.crop)
+        guard let out = compose(image, spec: request.spec, strength: request.strength, focal35: request.focal35, place: place,
+                                analysis: a, frame: frame, quality: .photo, stage: { Stage(size: $0, context: context) }, k: k) else { return .failed }
         return .image(out)
     }
 
-    private static func render(_ image: CIImage, request: Request, analysis a: Analysis, frame: LookRender.Frame,
-                               context: CIContext, k: LookKernels) -> CIImage? {
+    /// プレビューの 1 コマに背景のボケを当てる（写真と同じ式・同じ形を、粗い奥行きと小さい画像で計算する軽い近似）。
+    /// image は見たときの向きに直して、ゆがみを掛けたあとのコマ（左下が原点）。upright はコマから見たときの向きへの回し方
+    static func live(_ image: CIImage, spec: LensSpec, strength: Double, input: Live, upright: CGImagePropertyOrientation,
+                     frame: LookRender.Frame, k: LookKernels) -> Outcome {
+        guard strength > 0.01 else { return .image(image) }
+        let a = Analysis(disparity: input.depth.image, focus: input.focus,
+                         far: min(input.depth.far, input.focus), near: max(input.depth.near, input.focus))
+        let place = Placement(orientation: upright, fullSize: image.extent.size, crop: image.extent)
+        guard let out = compose(image, spec: spec, strength: strength, focal35: input.focal35, place: place,
+                                analysis: a, frame: frame, quality: .live, stage: input.stage, k: k) else { return .failed }
+        return .image(out)
+    }
+
+    /// プレビューのボケに要るもの（LUTPipeline が 1 コマごとに作る）
+    struct Live {
+        /// コマと同じ向きの、粗い奥行き
+        var depth: DepthMap
+        /// ピントを合わせた所の視差
+        var focus: Double
+        /// 35mm 判に換算した、いまの画角の焦点距離（mm）
+        var focal35: Double
+        /// 途中の画像を描くバッファ（大きさごとに使い回す）
+        var stage: (CGSize) -> Stage?
+    }
+
+    /// 奥行きの画像を写真（コマ）に重ねるための情報
+    struct Placement {
+        /// 奥行きの向きを写真に合わせる回し方
+        var orientation: CGImagePropertyOrientation
+        /// 向きを直した写真の全体の大きさと、縦横比で切り抜いた範囲
+        var fullSize: CGSize
+        var crop: CGRect
+    }
+
+    private static func compose(_ image: CIImage, spec: LensSpec, strength: Double, focal35: Double, place: Placement,
+                                analysis a: Analysis, frame: LookRender.Frame, quality q: Quality,
+                                stage makeStage: (CGSize) -> Stage?, k: LookKernels) -> CIImage? {
         let full = image.extent
-        let f = min(1, workLong / Double(max(full.width, full.height)))
+        let f = min(1, q.workLong / Double(max(full.width, full.height)))
         let work = CGRect(x: 0, y: 0, width: (Double(full.width) * f).rounded(.down), height: (Double(full.height) * f).rounded(.down))
-        guard work.width >= 16, work.height >= 16, let stage = Stage(size: work.size, context: context) else { return nil }
+        guard work.width >= 16, work.height >= 16, let stage = makeStage(work.size) else { return nil }
         let down = CGAffineTransform(scaleX: work.width / full.width, y: work.height / full.height)
         let up = down.inverted()
         let workFrame = LookRender.Frame(rect: frame.rect.applying(down))
@@ -89,12 +134,12 @@ enum LookBokeh {
         guard let small = LookRender.scaled(image, by: f), let sharp = stage.render(small.cropped(to: work)) else { return nil }
 
         // 奥行き：写真と同じ向き・同じ切り抜き・同じゆがみにして、作業用の大きさにする
-        var disp = LookPhoto.atOrigin(a.disparity.oriented(request.orientation))
+        var disp = LookPhoto.atOrigin(a.disparity.oriented(place.orientation))
         disp = disp.clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: request.fullSize.width / disp.extent.width, y: request.fullSize.height / disp.extent.height))
-            .cropped(to: request.crop)
+            .transformed(by: CGAffineTransform(scaleX: place.fullSize.width / disp.extent.width, y: place.fullSize.height / disp.extent.height))
+            .cropped(to: place.crop)
         disp = LookPhoto.atOrigin(disp)
-        guard let warped = LookRender.distort(disp, amount: request.spec.distortion * request.strength, frame: frame, k: k) else { return nil }
+        guard let warped = LookRender.distort(disp, amount: spec.distortion * strength, frame: frame, k: k) else { return nil }
         let dispWork = warped.clampedToExtent().transformed(by: down).cropped(to: work)
         // 奥行きの境目（粗い）を写真の境目に合わせる
         let step = max(Double(max(work.width, work.height)) / 800, 1)
@@ -103,11 +148,11 @@ enum LookBokeh {
                                            arguments: [dispWork.clampedToExtent(), sharp.clampedToExtent(), step, 0.1]) else { return nil }
 
         // 薄いレンズの式 → 視差 1（1/m）あたりのボケの半径（作業用の画素）
-        let focal = request.focal35
+        let focal = focal35
         let magnification = 1 / (1 - min(focal / 1000 * a.focus, 0.5))
-        let diameterMM = focal * focal / (request.spec.fNumber * 1000) * magnification
-        let fullDiagonal = Double(hypot(request.fullSize.width, request.fullSize.height))
-        let scale = 0.5 * diameterMM / filmDiagonal * fullDiagonal * f * request.strength
+        let diameterMM = focal * focal / (spec.fNumber * 1000) * magnification
+        let fullDiagonal = Double(hypot(place.fullSize.width, place.fullSize.height))
+        let scale = 0.5 * diameterMM / filmDiagonal * fullDiagonal * f * strength
         let cap = maxRadius * fullDiagonal * f
         let maxBack = min(cap, scale * max(a.focus - a.far, 0))
         let maxFront = min(cap, scale * max(a.near - a.focus, 0))
@@ -119,12 +164,12 @@ enum LookBokeh {
         let boostA = boostGain / ((1 - boostStart) * (1 - boostStart))
         guard let boosted = k.boost.apply(extent: work, arguments: [sharp, boostStart, boostA]) else { return nil }
 
-        let shape = CIVector(x: request.spec.catEye, y: request.spec.squeeze)
-        let profile = CIVector(x: request.spec.ring, y: request.spec.soft)
+        let shape = CIVector(x: spec.catEye, y: spec.squeeze)
+        let profile = CIVector(x: spec.ring, y: spec.soft)
 
         /// 1 つの層をボケの形で集める
         func blurred(_ layer: CIImage, radius: Double) -> CIImage? {
-            let s = max(1, radius / kernelRadius)
+            let s = max(1, radius / q.kernelRadius)
             var src = layer.clampedToExtent()
             var extent = work
             if s > 1.01 {
@@ -146,7 +191,7 @@ enum LookBokeh {
         /// 片側（奥 +1、手前 −1）の層を、カメラから遠い順に重ねる。層が無ければ透明
         func side(_ sign: Double, maxR: Double) -> CIImage? {
             var acc = CIImage(color: .clear).cropped(to: work)
-            let rs = radii(upTo: maxR)
+            let rs = radii(upTo: maxR, quality: q)
             // 奥は半径の大きい層がいちばん遠い。手前は半径の小さい層がいちばん遠い
             let order = sign > 0 ? Array(rs.indices.reversed()) : Array(rs.indices)
             for i in order {
@@ -183,13 +228,13 @@ enum LookBokeh {
     }
 
     /// 層の半径（小さい順）。上限まで ratio 倍ずつ。多すぎるときは比を広げて maxLayers に収める
-    static func radii(upTo maxR: Double) -> [Double] {
+    static func radii(upTo maxR: Double, quality: Quality = .photo) -> [Double] {
         guard maxR >= firstRadius * 0.6 else { return [] }
-        var q = ratio
+        var q = quality.ratio
         let count = Int((log(max(maxR / firstRadius, 1)) / log(q)).rounded(.up)) + 1
         var n = count
-        if count > maxLayers {
-            n = maxLayers
+        if count > quality.maxLayers {
+            n = quality.maxLayers
             q = pow(maxR / firstRadius, 1 / Double(n - 1))
         }
         return (0..<n).map { firstRadius * pow(q, Double($0)) }
@@ -198,46 +243,97 @@ enum LookBokeh {
     // MARK: 奥行きを読む
 
     private static func analyze(_ request: Request) -> Analysis? {
-        var depth = request.depth
-        if depth.depthDataType != kCVPixelFormatType_DisparityFloat32 {
-            depth = depth.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32)
+        guard let map = DepthMap(request.depth) else { return nil }
+        // ピントの位置：タップした点 → いちばん大きい顔 → 中央
+        var focus: Double?
+        if let p = request.focus {
+            focus = map.median(around: p, half: 0.03)
         }
-        let map = depth.depthDataMap
-        let w = CVPixelBufferGetWidth(map), h = CVPixelBufferGetHeight(map)
-        guard w > 1, h > 1 else { return nil }
+        if focus == nil, let face = largestFace(in: request.photo, orientation: request.orientation) {
+            let center = native(CGPoint(x: face.midX, y: 1 - face.midY), request.orientation)
+            focus = map.median(around: center, half: Double(min(face.width, face.height)) * 0.25)
+        }
+        if focus == nil {
+            focus = map.median(around: CGPoint(x: 0.5, y: 0.5), half: 0.05)
+        }
+        guard let focus else { return nil }
+        return Analysis(disparity: map.image, focus: focus, far: min(map.far, focus), near: max(map.near, focus))
+    }
 
-        // 値を読み出して、数でない値（測れなかった所）を「遠い」に置き換えた写しを作る
-        var copy: CVPixelBuffer?
-        let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]]
-        guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_OneComponent32Float, attrs as CFDictionary, &copy) == kCVReturnSuccess,
-              let copy else { return nil }
-        var values = [Float](repeating: 0, count: w * h)
-        CVPixelBufferLockBaseAddress(map, .readOnly)
-        CVPixelBufferLockBaseAddress(copy, [])
-        defer {
-            CVPixelBufferUnlockBaseAddress(copy, [])
-            CVPixelBufferUnlockBaseAddress(map, .readOnly)
-        }
-        guard let srcBase = CVPixelBufferGetBaseAddress(map), let dstBase = CVPixelBufferGetBaseAddress(copy) else { return nil }
-        let srcRow = CVPixelBufferGetBytesPerRow(map), dstRow = CVPixelBufferGetBytesPerRow(copy)
-        var valid = 0
-        for y in 0..<h {
-            let s = (srcBase + y * srcRow).assumingMemoryBound(to: Float.self)
-            let d = (dstBase + y * dstRow).assumingMemoryBound(to: Float.self)
-            for x in 0..<w {
-                let v = s[x]
-                let good = v.isFinite && v >= 0
-                if good { valid += 1 }
-                let out = good ? v : 0
-                d[x] = out
-                values[y * w + x] = good ? v : .nan
+    /// 奥行き（AVDepthData）を、視差（1/m）の画像と数値にしたもの。写真の奥行きと、プレビューの粗い奥行きの両方で使う
+    struct DepthMap {
+        /// 視差の画像（数でない値＝測れなかった所は 0＝遠い、に置き換えてある）
+        let image: CIImage
+        let width: Int
+        let height: Int
+        /// 画面の中の視差の範囲（遠い側・近い側。下と上の 1% は外れ値として除く）
+        let far: Double
+        let near: Double
+        /// 視差の値（左上から行ごと。測れなかった所は数でない値）
+        private let values: [Float]
+
+        /// rotate は、地図を時計回りに 90 度回して読む（横向きで届いた奥行きを、縦持ちの向きのコマに合わせる）。
+        /// 測れた所が半分に満たなければ nil
+        init?(_ data: AVDepthData, rotate: Bool = false) {
+            var depth = data
+            if depth.depthDataType != kCVPixelFormatType_DisparityFloat32 {
+                depth = depth.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32)
             }
-        }
-        // 測れた所が少なすぎるときは使わない
-        guard valid * 2 >= w * h else { return nil }
+            let map = depth.depthDataMap
+            let sw = CVPixelBufferGetWidth(map), sh = CVPixelBufferGetHeight(map)
+            guard sw > 1, sh > 1 else { return nil }
+            let w = rotate ? sh : sw, h = rotate ? sw : sh
 
-        /// 窓（撮ったままの向きの 0〜1 の座標、左上が原点）の中の視差の中央値
+            // 値を読み出して、数でない値（測れなかった所）を「遠い」に置き換えた写しを作る
+            // （届いた奥行きは持ち続けない。Apple の説明：持ち続けると次の奥行きが届かなくなる）
+            var copy: CVPixelBuffer?
+            let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]]
+            guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_OneComponent32Float, attrs as CFDictionary, &copy) == kCVReturnSuccess,
+                  let copy else { return nil }
+            var values = [Float](repeating: 0, count: w * h)
+            CVPixelBufferLockBaseAddress(map, .readOnly)
+            CVPixelBufferLockBaseAddress(copy, [])
+            defer {
+                CVPixelBufferUnlockBaseAddress(copy, [])
+                CVPixelBufferUnlockBaseAddress(map, .readOnly)
+            }
+            guard let srcBase = CVPixelBufferGetBaseAddress(map), let dstBase = CVPixelBufferGetBaseAddress(copy) else { return nil }
+            let srcRow = CVPixelBufferGetBytesPerRow(map), dstRow = CVPixelBufferGetBytesPerRow(copy)
+            var valid = 0
+            for sy in 0..<sh {
+                let src = (srcBase + sy * srcRow).assumingMemoryBound(to: Float.self)
+                for sx in 0..<sw {
+                    let v = src[sx]
+                    let good = v.isFinite && v >= 0
+                    if good { valid += 1 }
+                    // 時計回りに 90 度：元の (sx, sy) は (高さ − 1 − sy, sx) へ
+                    let x = rotate ? sh - 1 - sy : sx
+                    let y = rotate ? sx : sy
+                    (dstBase + y * dstRow).assumingMemoryBound(to: Float.self)[x] = good ? v : 0
+                    values[y * w + x] = good ? v : .nan
+                }
+            }
+            // 測れた所が少なすぎるときは使わない
+            guard valid * 2 >= w * h else { return nil }
+
+            // 視差の範囲（下と上の 1% は外れ値として除く）。数千点を拾って並べる
+            let step = max(4, values.count / 4096)
+            var sample: [Float] = []
+            sample.reserveCapacity(values.count / step + 1)
+            for i in stride(from: 0, to: values.count, by: step) where !values[i].isNaN { sample.append(values[i]) }
+            guard !sample.isEmpty else { return nil }
+            sample.sort()
+            far = Double(sample[sample.count / 100])
+            near = Double(sample[sample.count - 1 - sample.count / 100])
+            width = w
+            height = h
+            self.values = values
+            image = CIImage(cvPixelBuffer: copy, options: [.colorSpace: NSNull()])
+        }
+
+        /// 窓（地図の 0〜1 の座標、左上が原点）の中の視差の中央値。測れた所が無ければ nil
         func median(around p: CGPoint, half: Double) -> Double? {
+            let w = width, h = height
             let x0 = max(Int(((Double(p.x) - half) * Double(w)).rounded(.down)), 0), x1 = min(Int(((Double(p.x) + half) * Double(w)).rounded(.up)), w - 1)
             let y0 = max(Int(((Double(p.y) - half) * Double(h)).rounded(.down)), 0), y1 = min(Int(((Double(p.y) + half) * Double(h)).rounded(.up)), h - 1)
             guard x0 <= x1, y0 <= y1 else { return nil }
@@ -249,32 +345,16 @@ enum LookBokeh {
             window.sort()
             return Double(window[window.count / 2])
         }
+    }
 
-        // ピントの位置：タップした点 → いちばん大きい顔 → 中央
-        var focus: Double?
-        if let p = request.focus {
-            focus = median(around: p, half: 0.03)
-        }
-        if focus == nil, let face = largestFace(in: request.photo, orientation: request.orientation) {
-            let center = native(CGPoint(x: face.midX, y: 1 - face.midY), request.orientation)
-            focus = median(around: center, half: Double(min(face.width, face.height)) * 0.25)
-        }
-        if focus == nil {
-            focus = median(around: CGPoint(x: 0.5, y: 0.5), half: 0.05)
-        }
-        guard let focus else { return nil }
-
-        // 画面の中の視差の範囲（下と上の 1% は外れ値として除く）
-        var sample: [Float] = []
-        sample.reserveCapacity(values.count / 4 + 1)
-        for i in stride(from: 0, to: values.count, by: 4) where !values[i].isNaN { sample.append(values[i]) }
-        guard !sample.isEmpty else { return nil }
-        sample.sort()
-        let far = Double(sample[sample.count / 100])
-        let near = Double(sample[sample.count - 1 - sample.count / 100])
-
-        let image = CIImage(cvPixelBuffer: copy, options: [.colorSpace: NSNull()])
-        return Analysis(disparity: image, focus: focus, far: min(far, focus), near: max(near, focus))
+    /// プレビューのコマから、いちばん大きい顔の中心を探す（コマの 0〜1 の座標、左上が原点）。見つからなければ nil。
+    /// upright はコマから見たときの向きへの回し方（顔は見たときの向きで探す）
+    static func faceCenter(in frame: CVPixelBuffer, upright: CGImagePropertyOrientation) -> CGPoint? {
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cvPixelBuffer: frame, orientation: upright, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let face = request.results?.map(\.boundingBox).max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
+        return native(CGPoint(x: face.midX, y: 1 - face.midY), upright)
     }
 
     /// いちばん大きい顔の範囲（向きを直した写真の 0〜1 の座標、左下が原点）。見つからなければ nil
@@ -302,10 +382,11 @@ enum LookBokeh {
     }
 
     /// 途中の画像を作業用の大きさのバッファに描いて、次の計算の入力にする（計算のつながりを短く保ち、同じ計算を繰り返させない）
-    private final class Stage {
+    final class Stage {
         private let pool: CVPixelBufferPool
         private let context: CIContext
         private let bounds: CGRect
+        var size: CGSize { bounds.size }
 
         init?(size: CGSize, context: CIContext) {
             let attrs: [String: Any] = [

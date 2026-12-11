@@ -10,7 +10,8 @@ import UIKit
 /// ・プレビュー：Metal の層に Core Image で描く（カメラのプレビューの上に同じ大きさで重ねる）
 /// ・録画：AVAssetWriter で 1 コマずつ書く（MovieFileOutput は色を加工できないため。AVAssetWriter の録画が無音なのは Phase 0 の T4b）
 /// フレームは縦持ちの向き（回転 90 度）で受け取る。
-final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
+                         AVCaptureDepthDataOutputDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "shizuka.lut", qos: .userInitiated)
     let videoOutput = AVCaptureVideoDataOutput()
     let audioOutput = AVCaptureAudioDataOutput()
@@ -36,6 +37,44 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var recordingUpright = CGImagePropertyOrientation.up
     /// 録画中に最後に書いたコマ（録画中の静止画に使う。画面のまま撮る）
     private var lastWritten: CVPixelBuffer?
+
+    // プレビューの背景のボケ（F19。ポートレート）
+    /// CaptureEngine が決める設定（lock で守る）
+    private struct LiveSettings {
+        /// 粗い奥行き（AVCaptureDepthDataOutput）をつないでいる
+        var on = false
+        /// 奥行きが横向きのまま届く（時計回りに 90 度回して読む）
+        var rotate = false
+        /// タップで合わせたピントの点（コマの 0〜1 の座標、左上が原点）。無ければ顔、顔も無ければ中央
+        var focus: CGPoint?
+        /// 35mm 判に換算した、いまの画角の焦点距離（mm）
+        var focal35 = 24.0
+    }
+    private var liveSettings = LiveSettings()
+    /// 状態が変わったとき（このキューの上で呼ぶ）
+    var onBokehPreview: ((BokehPreview) -> Void)?
+    // ここから下は、このキューの上だけで触る
+    private var liveDepth: (map: LookBokeh.DepthMap, time: CMTime)?
+    private var liveFocus: Double?
+    private var liveStage: LookBokeh.Stage?
+    private var liveState = BokehPreview.none
+    private var liveFrames = 0
+    private var liveLatency = 0.0
+    private var liveFailures = 0
+    /// ボケを出したいのに使える奥行きが無い状態が始まった時刻
+    private var liveWaiting: CMTime?
+    private var faceFocus: CGPoint?
+    private var faceChecked = CMTime.invalid
+
+    /// コマを受け取ってから画面に出るまでの平均がこれを超えたら、プレビューのボケをやめる（秒。仮の値：1 秒に 10 コマを下回る）
+    static let liveSlowLimit = 0.1
+    /// 最初のコマは準備で遅いので数えない。そのあと、この数だけ測ってから判定する
+    static let liveWarmup = 15
+    static let liveSamples = 30
+    /// 奥行きが届かないまま、この秒数たったら「奥行きを取れていない」とする
+    static let liveDepthWait = 1.0
+    /// 顔を探し直す間隔（秒）
+    static let faceInterval = 0.5
 
     override init() {
         super.init()
@@ -89,6 +128,111 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         return (cube, strength, look, aspect, light, upright)
     }
 
+    // MARK: - プレビューの背景のボケ（F19。ポートレート）
+
+    /// 粗い奥行きをつないだ・外した（CaptureEngine から）。rotate は、奥行きが横向きのまま届くとき true
+    func setLive(on: Bool, rotate: Bool = false) {
+        lock.lock()
+        liveSettings.on = on
+        liveSettings.rotate = rotate
+        lock.unlock()
+        queue.async {
+            self.liveDepth = nil
+            self.liveFocus = nil
+            self.liveState = .none
+            self.liveFrames = 0
+            self.liveFailures = 0
+            self.liveWaiting = nil
+            self.faceFocus = nil
+            self.faceChecked = .invalid
+            if !on { self.liveStage = nil }
+        }
+    }
+
+    /// タップで合わせたピントの点（コマの 0〜1 の座標、左上が原点。中央の自動に戻ったら nil）と、いまの画角
+    func setLive(focus: CGPoint?) {
+        lock.lock()
+        liveSettings.focus = focus
+        lock.unlock()
+    }
+
+    func setLive(focal35: Double) {
+        lock.lock()
+        liveSettings.focal35 = focal35
+        lock.unlock()
+    }
+
+    func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
+        lock.lock()
+        let s = liveSettings
+        lock.unlock()
+        guard s.on else { return }
+        // 写しを作って持つ（届いた奥行きそのものは持ち続けない）。測れた所が少ない奥行きは使わない
+        liveDepth = LookBokeh.DepthMap(depthData, rotate: s.rotate).map { (map: $0, time: timestamp) }
+    }
+
+    private func report(_ state: BokehPreview) {
+        guard liveState != state else { return }
+        liveState = state
+        onBokehPreview?(state)
+    }
+
+    private func stage(_ size: CGSize) -> LookBokeh.Stage? {
+        if let s = liveStage, s.size == size { return s }
+        liveStage = LookBokeh.Stage(size: size, context: LookPhoto.context)
+        return liveStage
+    }
+
+    /// このコマに当てる、プレビューのボケの材料。出さない・出せないときは nil（理由は状態で知らせる）
+    private func liveInput(for pb: CVPixelBuffer, at pts: CMTime, upright: CGImagePropertyOrientation, light: Bool) -> LookBokeh.Live? {
+        lock.lock()
+        let s = liveSettings
+        lock.unlock()
+        // 重くてやめた・作れなくてやめたあとは、つなぎ直すまで出さない
+        guard s.on, liveState != .slow, liveState != .failed else { return nil }
+        if light {
+            // 熱いあいだは出さない（重いので）。注意の帯が出ている
+            report(.hot)
+            return nil
+        }
+        guard let d = liveDepth, abs((pts - d.time).seconds) < 0.5 else {
+            let since = liveWaiting ?? pts
+            liveWaiting = since
+            if (pts - since).seconds > Self.liveDepthWait { report(.noDepth) }
+            return nil
+        }
+        liveWaiting = nil
+        // ピントの位置：タップした点 → いちばん大きい顔（ときどき探し直す）→ 中央。写真と同じ順
+        var point = s.focus
+        if point == nil {
+            if !faceChecked.isValid || abs((pts - faceChecked).seconds) > Self.faceInterval {
+                faceChecked = pts
+                faceFocus = LookBokeh.faceCenter(in: pb, upright: upright)
+            }
+            point = faceFocus
+        }
+        guard let target = point.flatMap({ d.map.median(around: $0, half: 0.04) })
+                ?? d.map.median(around: CGPoint(x: 0.5, y: 0.5), half: 0.05) else {
+            report(.noDepth)
+            return nil
+        }
+        // ピントの位置が奥行きの揺れでちらつかないよう、少しずつ寄せる
+        let focus = liveFocus.map { $0 + (target - $0) * 0.35 } ?? target
+        liveFocus = focus
+        return LookBokeh.Live(depth: d.map, focus: focus, focal35: s.focal35, stage: { [weak self] in self?.stage($0) })
+    }
+
+    /// ボケを当てたコマが画面に出るまでにかかった時間（秒）。平均が上限を超えたら、重すぎるとしてやめる
+    private func liveMeasured(_ seconds: Double) {
+        guard liveState == .on else { return }
+        liveFrames += 1
+        guard liveFrames > Self.liveWarmup else { return }
+        liveLatency = liveFrames == Self.liveWarmup + 1 ? seconds : liveLatency * 0.9 + seconds * 0.1
+        if liveFrames >= Self.liveWarmup + Self.liveSamples, liveLatency > Self.liveSlowLimit {
+            report(.slow)
+        }
+    }
+
     // MARK: - フレーム
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -97,6 +241,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let began = CACurrentMediaTime()
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let (cube, strength, look, aspect, liveLight, liveUpright) = current()
         let light = writer != nil ? recordingLight : liveLight
@@ -108,9 +253,24 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             if s < 1 { input = input.transformed(by: CGAffineTransform(scaleX: s, y: s)) }
         }
         // 写り（F19）：レンズ → 本体 → LUT の順。このコマに当てられなかったら、当てる前のコマを出す
-        if !look.isEmpty, let k = LookKernels.shared,
-           let out = LookRender.preview(input, look: look, aspect: aspect, upright: upright, light: light, k: k) {
-            input = out
+        var bokehShown = false
+        if !look.isEmpty, let k = LookKernels.shared {
+            // ポートレートでレンズを選んでいるとき、粗い奥行きで背景のボケの軽い近似を出す
+            let live = look.lens != nil && writer == nil ? liveInput(for: pb, at: pts, upright: upright, light: light) : nil
+            if let out = LookRender.preview(input, look: look, aspect: aspect, upright: upright, light: light, live: live, k: k) {
+                input = out.image
+                if live != nil {
+                    if out.bokehFailed {
+                        // 続けて作れないときは、黙って続けずにやめて知らせる
+                        liveFailures += 1
+                        if liveFailures >= 5 { report(.failed) }
+                    } else {
+                        liveFailures = 0
+                        bokehShown = true
+                        report(.on)
+                    }
+                }
+            }
         }
         let image = cube.map { LUTApply.apply($0, strength: strength, to: input) } ?? input
         if let writer {
@@ -121,7 +281,14 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                 return
             }
         }
-        presenter.present(image)
+        if bokehShown {
+            presenter.present(image) { [weak self] in
+                let seconds = CACurrentMediaTime() - began
+                self?.queue.async { self?.liveMeasured(seconds) }
+            }
+        } else {
+            presenter.present(image)
+        }
     }
 
     // MARK: - 録画
@@ -405,8 +572,8 @@ final class FramePresenter: @unchecked Sendable {
         return max(size.width / ext.width, size.height / ext.height)
     }
 
-    /// 1 コマ描く（どのスレッドからでもよい）
-    func present(_ image: CIImage) {
+    /// 1 コマ描く（どのスレッドからでもよい）。done は、描き終わったとき（描かなかったコマでは呼ばない）
+    func present(_ image: CIImage, done: (@Sendable () -> Void)? = nil) {
         lock.lock()
         let layer = self.layer
         let size = self.size
@@ -419,7 +586,10 @@ final class FramePresenter: @unchecked Sendable {
             return
         }
         let sem = inFlight
-        cb.addCompletedHandler { _ in sem.signal() }
+        cb.addCompletedHandler { _ in
+            sem.signal()
+            done?()
+        }
         let ext = image.extent
         let scale = max(size.width / ext.width, size.height / ext.height)
         let tx = (size.width - ext.width * scale) / 2 - ext.minX * scale
