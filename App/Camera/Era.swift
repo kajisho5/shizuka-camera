@@ -74,7 +74,7 @@ struct EraSpec: Sendable, Equatable {
         case .keitai:
             return EraSpec(edge: 0.6, sharpenRadius: 1.0, vignetteStops: 0.5, pixelNoise: 0.10, colorNoise: 0.09, whiteShift: 0.03,
                            saveLong: 640, jpegQuality: 0.1, softness: 0.6, videoLong: 256, photoBlock: 8, videoBlock: 8,
-                           blockAmount: 1.0, blockChroma: 0.7, halfRate: true)
+                           blockAmount: 1.0, blockChroma: 0.7)
         }
     }
 
