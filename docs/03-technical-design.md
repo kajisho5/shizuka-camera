@@ -718,3 +718,9 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
   CIRandomGenerator（ノイズ）、CIColorMatrix（白の揺れ）、CIMultiplyCompositing（2 乗の平均のもと）。
 - ImageIO の kCGImageDestinationLossyCompressionQuality（JPEG の品質）と UTType.jpeg。CGContext の setShadow（日付のにじみ）。
 - ScrollView の onScrollGeometryChange（帯の見出しを左端に残す）、ScrollViewReader（見出しを押して送る）、ViewThatFits（日付の行の省き方）。
+
+### F20 の実機確認（2026-12-11、ビルド 35、利用者の報告）
+
+- ガラケー風の写真：保存の大きさは 480×640（縦向きの 640×480）で設計どおり。撮るときに音は鳴らなかった（利用者の返事「なってない」）。
+- 写りは狙いより控えめ：8 画素のブロックがほとんど見えず、色の浅さ・ざらつきも弱い。強さの設定（100% か）は未確認。
+- 未確認：平成デジカメ風の写真、年代の写りを当てた録画の開始・停止の音、日付の写し込み。
