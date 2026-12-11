@@ -99,6 +99,7 @@ struct CameraScreen: View {
             if event.phase == .ended { model.hardwareShutter() }
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
+        .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }

@@ -42,7 +42,17 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if cam.front || cam.photoOptions.isEmpty || cam.portrait {
+                if cam.portrait && cam.portrait48Available {
+                    // ポートレート：奥行きつきで 48MP を撮れるカメラでは、標準の大きさと 48MP を選べる（F19）
+                    row(title: "HEIF 標準", detail: cam.portrait48 ? "奥行きを確実に取れる大きさ" : "\(cam.photoWidth) × \(cam.photoHeight)",
+                        selected: !cam.portrait48) {
+                        settings.portrait48 = false
+                    }
+                    let d = PhotoResolution.mp48.dimensions
+                    row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
+                        settings.portrait48 = true
+                    }
+                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
@@ -120,6 +130,9 @@ struct FormatSheet: View {
 
     private var photoNote: String {
         if cam.portrait {
+            if cam.portrait48Available {
+                return "ポートレートは奥行きを一緒に取ります。48MP は 1 枚の保存に時間がかかります。ProRAW と連写は使えません。\n変えた形式は、次に撮る写真から使います。"
+            }
             return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
         }
         if cam.front {

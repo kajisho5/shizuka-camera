@@ -36,6 +36,7 @@ final class AppSettings {
         static let lookStrengths = "camera.lookStrengths"
         static let lookSide = "camera.lookSide"
         static let portrait = "camera.portrait"
+        static let portrait48 = "camera.portrait48"
         static let numbers = "settings.numbers"
         static let location = "settings.location"
     }
@@ -102,6 +103,8 @@ final class AppSettings {
     var lookLensSide: Bool { didSet { defaults.set(lookLensSide, forKey: Key.lookSide) } }
     /// 写真のモードの中のポートレート（F19。奥行きを取って背景のボケを計算する）。モードの列で選ぶ
     var portrait: Bool { didSet { defaults.set(portrait, forKey: Key.portrait) } }
+    /// ポートレートを 48MP で撮る（F19）。奥行きつきで 48MP を撮れる機種・カメラでだけ効く。既定はオフ（機種の標準の大きさ）
+    var portrait48: Bool { didSet { defaults.set(portrait48, forKey: Key.portrait48) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -153,6 +156,7 @@ final class AppSettings {
         lookStrengths = (defaults.dictionary(forKey: Key.lookStrengths) as? [String: Double]) ?? [:]
         lookLensSide = defaults.bool(forKey: Key.lookSide)
         portrait = defaults.bool(forKey: Key.portrait)
+        portrait48 = defaults.bool(forKey: Key.portrait48)
     }
 
     /// 保存した値からふつうのビデオの記録形式を作る。Log は HDR と同時に使わず、24／30fps だけ

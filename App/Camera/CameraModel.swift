@@ -101,7 +101,8 @@ final class CameraModel {
                              raw: settings.raw && settings.mode == .photo && !portraitOn,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
-                             previewDepth: portraitOn && lookSelection.lens != nil)
+                             previewDepth: portraitOn && lookSelection.lens != nil,
+                             portrait48: portraitOn && settings.portrait48)
     }
 
     // MARK: - 写り（F19）

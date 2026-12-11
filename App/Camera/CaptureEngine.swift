@@ -70,6 +70,10 @@ struct CameraState: Equatable {
     var portraitAvailable = false
     /// ポートレートで動いている
     var portrait = false
+    /// いまのポートレートのカメラで、奥行きつきの 48MP を選べるか（フォーマットを調べた結果。F19）
+    var portrait48Available = false
+    /// ポートレートを 48MP で撮っている
+    var portrait48 = false
     /// ポートレートで、奥行きを一緒に取れる状態か（取れなければ背景のボケは当てられない）
     var depth = false
     /// ポートレートのプレビューに背景のボケ（軽い近似）を出しているか（F19）
@@ -98,6 +102,7 @@ struct CameraState: Equatable {
         case .photo:
             let mp = (Double(photoWidth) * Double(photoHeight) / 1_000_000).rounded()
             if raw { return photoWidth > 0 ? "RAW \(Int(mp))MP" : "RAW" }
+            if portrait48 { return PhotoResolution.mp48.label }
             if let photoResolution { return photoResolution.label }
             return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
         }
@@ -174,6 +179,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var zoomLocked = false
     /// 24MP（後から仕上げる方式）がこの機種で使えないと分かった
     private var deferredUnsupported = false
+    /// 奥行きつきの 48MP のフォーマットにしてみたら、奥行きか 48MP が使えなかったカメラ（uniqueID）。以後は選べなくする
+    private var portrait48Unsupported: Set<String> = []
     /// Log のフォーマットはあるのに ProRes で記録できなかった（保存先などの条件）。以後 Log を選べなくする
     private var proResUnsupported = false
     /// 空間ビデオのフォーマットを使っても、記録の側で空間ビデオにできなかった。以後出さない
@@ -338,7 +345,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    /// 背面で選べる写真の解像度
+    /// 奥行きつきで 48MP を撮れるフォーマット（F19 のポートレートの 48MP）。
+    /// 48MP の寸法を出せて（supportedMaxPhotoDimensions）、奥行きのフォーマットを持つ（supportedDepthDataFormats）もの。
+    /// どの機種のどのカメラにあるかは Apple の文書に書かれていないので、フォーマットを調べて決める
+    private static func portrait48Format(_ d: AVCaptureDevice) -> AVCaptureDevice.Format? {
+        let dims = PhotoResolution.mp48.dimensions
+        return d.formats.last { f in
+            !f.supportedDepthDataFormats.isEmpty
+                && f.supportedMaxPhotoDimensions.contains { $0.width == dims.width && $0.height == dims.height }
+        }
+    }
+
     /// スローと空間ビデオを録れるか（モードの列に出すか）
     private func computeVideoKinds() {
         state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
@@ -378,6 +395,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let portraitTarget: AVCaptureDevice? = c.mode == .photo && c.portrait
             ? (c.front ? depthFront() ?? depthBack() : depthBack() ?? depthFront()) : nil
         let portrait = portraitTarget != nil
+        let format48: AVCaptureDevice.Format? = portraitTarget.flatMap {
+            portrait48Unsupported.contains($0.uniqueID) ? nil : Self.portrait48Format($0)
+        }
+        state.portrait48Available = format48 != nil
+        var portrait48 = c.portrait48 && format48 != nil
         switch c.mode {
         case .photo:
             if let portraitTarget {
@@ -528,7 +550,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         // ビデオは色（SDR／HDR）をこちらで決める。写真はセッションに任せる
         session.automaticallyConfiguresCaptureDeviceForWideColor = c.mode == .photo
-        let usesPreset = (c.mode == .photo && photoRes == nil) || c.mode == .document
+        let usesPreset = (c.mode == .photo && photoRes == nil && !portrait48) || c.mode == .document
         if usesPreset, session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo
         }
@@ -549,7 +571,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if c.mode == .photo, let r = photoRes, let fmt = Self.format(of: device, photo: r.dimensions) {
                 setActiveFormat(fmt, fps: nil, colorSpace: nil)
                 photoDims = r.dimensions
+            } else if portrait48, let format48, device == portraitTarget {
+                setActiveFormat(format48, fps: nil, colorSpace: nil)
+                photoDims = PhotoResolution.mp48.dimensions
             } else {
+                portrait48 = false
                 photoRes = nil
                 // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの
                 let dims = device.activeFormat.supportedMaxPhotoDimensions
@@ -655,6 +681,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         }
 
+        // ポートレートの 48MP：フォーマットを決めたあとで、48MP の寸法と奥行きの両方が本当に使えるかを確かめる。
+        // どちらかが使えないなら、このカメラでは 48MP を選べなくして標準の大きさで組み直す（奥行きなしの 48MP をポートレートと偽らない）
+        if portrait48 {
+            let got = photoOutput.maxPhotoDimensions
+            let dims = PhotoResolution.mp48.dimensions
+            if !photoOutput.isDepthDataDeliverySupported || got.width != dims.width || got.height != dims.height {
+                portrait48Unsupported.insert(device.uniqueID)
+                reconfigure(c, zoom: zoom)
+                return
+            }
+        }
         // ポートレート（F19）：奥行きを一緒に取る。使える倍率が決まっているので、先に倍率をその中に入れてから有効にする
         depthZoom = []
         if portrait, photoOutput.isDepthDataDeliverySupported {
@@ -674,6 +711,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if photoOutput.isDepthDataDeliveryEnabled { depthZoom = ranges }
         }
         state.portrait = portrait
+        state.portrait48 = portrait && portrait48
         state.depth = portrait && photoOutput.isDepthDataDeliveryEnabled
 
         if c.mode == .document, let conn = dataOutput.connection(with: .video) {

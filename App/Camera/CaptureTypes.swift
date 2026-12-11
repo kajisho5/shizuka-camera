@@ -148,6 +148,8 @@ struct CaptureConfig: Equatable {
     var look = false
     /// ポートレートのプレビューに背景のボケを出したい（F19。レンズを選んでいる）。粗い奥行きの出力をつなぐ
     var previewDepth = false
+    /// ポートレートを 48MP で撮りたい（F19）。奥行きつきで 48MP を撮れるフォーマットがあるときだけ効く
+    var portrait48 = false
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）
