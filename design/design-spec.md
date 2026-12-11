@@ -360,7 +360,7 @@
 | iphone-large-S-02／-hud | ビデオ待機（帯オフ／オン） | 同上 | |
 | iphone-large-S-02-rec／-rec-hud／-warn | 録画中（帯オフ／オン）、録画中の注意（空き容量） | 同上 | |
 | iphone-large-S-02-slow／-spatial | スロー、空間ビデオ | 同上 | |
-| iphone-large-S-01-lut／-luton、S-02-luton | LUT を選ぶ帯、LUT を当てた写真・ビデオ（F15） | 同上 | |
+| iphone-large-S-01-lut／-luton、S-02-luton | LUT を選ぶ帯、LUT を当てた写真・ビデオ（F15）。LUT はプロのときだけなので、プロのオンの形（§9） | 同上 | |
 | iphone-large-S-03-mic | マイクを選ぶ（記録形式のシートの中で進む画面、F17）。S-03-video の下に「マイク」の行 | 同上 | |
 | iphone-large-S-02-dual／-dual-rec | 前と後ろを同時に撮る：待機、録画中（F16）。Duo・iPad も小窓を同じ形で角に置く（モックなし） | 同上 | |
 | iphone-large-S-03-photo／-video | 記録形式のシート | 同上 | |
@@ -1064,11 +1064,14 @@ F16 のループ 2（同日、48fbe83 のあと。V-01 から使い直し）：�
   iphone-large-S-02-pro-a（角度の帯と音声のレベル）、-log、-log-lut、-rec、-zebra。iphone-large-S-07-pro／-pro-ax5（ライト・ダーク）。
   iphone-small-S-01-pro-a／-wb（393×852）。iphone-duo-inner-landscape-S-01-pro-a／-folded。
 - まとめ：design/overview/pro-a-detail-1.png（写真）、-2.png（ビデオ）、-3.png（設定・狭い画面・Duo）。画面の大きさのまま（1pt＝1px）並べた。
+  確認用の一覧（1-camera・2-screens・3-duo-ipad・4-sns-safezone・f20-overview）も、LUT がプロのときだけの形で `python3 design/build.py overview` から作り直した（4-sns-safezone は見本の決まりに合わせてサービス名を「SNS の目安 A・B・C」にした）。
 - 比べた記録：iphone-large-S-01-pro-{b,c}-off／-pro-{b,c}／-ss／-view と design/overview/pro-options-1.png・-2.png（案 A の列は決定後の形で描き直されている）。
 - F32：iphone-large-S-01-guide-golden・-spiral・-radial・-r45、iphone-large-S-12・-frames・-ax5（ライト・ダーク）。まとめは f32-guides.png。作り方は `python3 design/build.py overview`（PNG を書き出したあと）。
 - カメラ画面はシステムの外観にかかわらず暗い（§3）ので 1 枚（-light／-dark を付けない）。設定はライトとダーク。
-- 既存の見本との差：S-01・S-01-lut・-luton・S-02・-luton・Duo・iPad などの既存の見本には、プロの切り替えを描く前のまま LUT のボタンが出ている。
-  これらは「プロのときの LUT の形」として読む（おまかせの形は S-01-pro-a-off）。描き直しは実装に合わせて後でする。
+- 既存の見本の描き直し（2026-12-11）：おまかせのカメラ画面（S-01 とその状態、S-02・-hud・-lookon・-look-limit・-dual・-dual-look・-slow、写り・年代の写り・構図の線の見本、
+  Duo の外側・内側・iPad）から LUT のボタンを外し、左上に「プロ」（オフ）、右下に「写り」を置いた（S-01-pro-a-off の形）。
+  ポートレート・空間ビデオ・前後同時・録画中は「プロ」も出さない。数値の帯（見るだけ）がオンのときは「プロ」を帯の左に並べる（S-01-hud・S-02-hud）。
+  LUT の帯と LUT を当てた形（S-01-lut・-luton・S-02-luton）は**プロのときの形**（左上の「プロ」が白地、数値の帯、レンズのカプセル、残りと水平の行）で描き直した。
 - 描いていないもの：スローのプロ、iPad・Duo の外側と内側の縦のプロ、録画中に操作の帯を開いた形（形は待機中と同じ）、数値の帯を 3 つに減らした形、設定の各プルダウンを開いた形。
 
 ### 比べた案（2026-12-11。記録）

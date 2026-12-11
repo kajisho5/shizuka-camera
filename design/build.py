@@ -678,9 +678,10 @@ def camera_era(state):
     if state in ("era", "era-heisei"):
         H_ = ERA_BASE_H + ERA_DATE_H
         pk, _ = era_picker(zy - 38 - H_, sel, scroll=500 if sel == "80年代風" else 768, date_on=date_on, uid=state)
-        b += pk + lut_chip(zy) + look_chip(zy, on=True)
+        b += pk + look_chip(zy, on=True)
     else:
-        b += zoom_pill(zoom_cx(zooms, None), zy, zooms, "1") + lut_chip(zy) + look_chip(zy, on=True)
+        b += zoom_pill(220, zy, zooms, "1") + look_chip(zy, on=True)
+    b += pro_toggle(16, PY + 30, False, w=54)   # おまかせ（LUT は出さない）
     b += mode_row(760, "写真")
     b += thumb(40, 812, uid="a") + shutter(220, 836) + round_btn(376, 836, ic_flip(376, 836), r=24)
     return b
@@ -849,19 +850,20 @@ def camera_photo(state=""):
             if mw > 0.5 and mh > 0.5:
                 b += f'<rect x="{mx:.1f}" y="{my:.1f}" width="{mw:.1f}" height="{mh:.1f}" fill="#000" fill-opacity="0.7"/>'
         b += f'<rect x="{cx0:.1f}" y="{cy0:.1f}" width="{cw:.1f}" height="{ch:.1f}" fill="none" stroke="{INK}" stroke-opacity="0.6" stroke-width="1"/>'
-    lut = "しずか" if state in ("lut", "luton") else None
-    if lut:
-        b += lut_tint(0, PY, 440, PH, lut)
     if looks:
         b += look_fx(0, PY, 440, PH, "p")
-    if state not in ("portrait", "portrait-look", "qr", "lock", "lut", "look", "look-lens"):
+    if state not in ("portrait", "portrait-look", "qr", "lock", "look", "look-lens"):
         b += grid(cx0, cy0, cw, ch)
-    if state not in ("qr", "lut", "look", "look-lens"):
+    if state not in ("qr", "look", "look-lens"):
         b += ic_level(220, 405)
     b += top_row(fmt, timer_on=(state == "timer"), ratio=None if state == "look-raw" else ratio)
     hud = state in ("hud", "hud24")
-    if hud:
-        b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")])
+    # おまかせ：プレビューの左上に「プロ」の切り替え（LUT は出さない。2026-12-11 決定）。ポートレートでは出さない
+    lx = max(16, cx0 + 8)   # 切り抜く枠の内側に置く
+    if state not in ("portrait", "portrait-look"):
+        b += pro_toggle(lx, cy0 + (23 if hud else 30), False, w=54)
+    if hud:   # 数値の帯（見るだけ）は「プロ」の右に並べる
+        b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")], x0=78)
     zy = min(660, cy0 + ch - 34)   # 倍率のカプセルは切り抜く枠の内側に置く
     if state == "portrait":
         # 被写体の枠（四隅のかぎ）と、ぼかしの状態
@@ -898,23 +900,18 @@ def camera_photo(state=""):
         b += chip(220, 150, "タイマー 3 秒", fill=PILL, size=13, w=126)
     if state == "burst":
         b += chip(220, 150, "連写 12 枚", fill=PILL, size=15, w=120)
-    if state == "lut":
-        # 帯は LUT ボタンの上に出す。LUT ボタンは見えたまま残り、もう一度押すと帯が閉じる
-        b += lut_picker(486) + lut_chip(zy, lut)
-    elif state in ("look", "look-lens"):
-        # 「写り」の帯も LUT の帯と同じく、ボタンの行の上に出す。倍率は隠し、LUT と写りのボタンは残す
+    lxr = min(424, cx0 + cw - 8)
+    if state in ("look", "look-lens"):
+        # 「写り」の帯はボタンの行の上に出す。倍率は隠し、写りのボタンは残す
         if state == "look":
             b += look_picker(zy - 38 - LOOK_H, "本体")
         else:
             b += look_picker(zy - 38 - LOOK_H, "レンズ", note="倍率を 2 倍に。背景のボケはポートレートで")
-        b += lut_chip(zy, lut) + look_chip(zy, on=True)
+        b += look_chip(zy, on=True)
     else:
-        lx = max(16, cx0 + 8)   # 切り抜く枠の内側に置く
-        b += zoom_pill(zoom_cx(zooms, lut, lx), zy, zooms, zsel)
-        if state not in ("noperm", "look-raw"):
-            b += lut_chip(zy, lut, x=lx)
-        if state in ("lookon", "portrait-look"):
-            b += look_chip(zy, on=True)
+        b += zoom_pill(cx0 + cw / 2, zy, zooms, zsel)
+        if state != "look-raw":   # ProRAW のあいだは写りを出さない
+            b += look_chip(zy, on=state in ("lookon", "portrait-look"), xr=lxr)
     if hud:
         b += hud_bottom(724, "残り 2,418 枚" if state == "hud" else "残り 4,960 枚", "水平 0.3°")
     if state == "ax5":
@@ -988,24 +985,24 @@ def camera_video(state=""):
     if dual:
         # 小窓は左上が既定。押すと置き場所のメニュー（4 隅）。録画中も動かせ、動かした位置がそのまま記録される
         b += front_inset(24, VY + 20)   # 待機中と録画中で同じ位置（跳ばない）
+    pro_ok = not rec and not dual and state != "spatial"   # プロはビデオ・スローだけ（前後同時・空間ビデオ・録画中は出さない）
     if hud:
-        b += hud_top(VY if not state == "warn" else 160, [("ISO", "200"), ("SS", "1/120"), ("WB", "4200K"), ("記録", "HEVC")])
+        b += hud_top(VY if not state == "warn" else 160, [("ISO", "200"), ("SS", "1/120"), ("WB", "4200K"), ("記録", "HEVC")],
+                     x0=78 if pro_ok else 16)
     if state == "warn":
         b += f'<rect x="16" y="114" width="408" height="44" rx="22" fill="{WARN_BG}"/>'
         b += ic_warn(34, 128) + T(60, 142, "空き容量が少なくなっています　残り約 14 分", 15, WARN, 600, bg=WARN_BG)
     if state == "spatial":
         b += chip(220, 150, "2 つのカメラで記録します", fill=PILL, size=13, w=196)
     zy = 680 if hud else 700
-    if state == "luton":
-        b += lut_tint(0, VY, 440, 782, "しずか")
     if state == "lookon":
         b += look_fx(0, VY, 440, 782, "v")
-    vl = "しずか" if state == "luton" else None
+    if pro_ok:   # 写りの膜より手前に描く
+        b += pro_toggle(16, VY + (23 if hud else 30), False, w=54)
     vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
     if dual:
         vz = ["0.5", "1", "2"]   # 後ろのカメラだけ倍率を変える。選べる倍率は実機で確かめてから決める（F16）
-    if not rec and state not in ("slow", "spatial"):   # スロー・空間ビデオでは LUT を使わない（2026-12-10 決定）。録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
-        b += lut_chip(zy, vl)
+    # LUT はプロのときだけ（2026-12-11 決定）。おまかせのビデオには出さない（プロの形は S-02-luton・S-02-pro-a）
     if state == "dual-look":   # 帯を開いているあいだ倍率は隠す（LUT の帯と同じ）
         b += look_picker(zy - 38 - LOOK_H, "レンズ", lens_off=True,
                          note="同時撮影のあいだ、レンズの写りは使えません。") + look_chip(zy, on=True)
@@ -1013,9 +1010,9 @@ def camera_video(state=""):
         b += look_picker(zy - 38 - LOOK_H, "レンズ", lens_off=True, uid="lim",
                          note="4K 60 では使えません（4K 30 まで）。") + look_chip(zy, on=True)
     else:
-        b += zoom_pill(zoom_cx(vz, vl) if not rec and state not in ("slow", "spatial") else 220, zy, vz, "1")
-    if state == "lookon":
-        b += look_chip(zy, on=True)
+        b += zoom_pill(220, zy, vz, "1")
+    if not rec and state not in ("slow", "spatial", "dual-look", "look-limit"):   # 写りはスロー・空間ビデオ・録画中は出さない
+        b += look_chip(zy, on=state == "lookon")
     if hud:
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
@@ -1522,7 +1519,7 @@ def duo_outer(look=False):
     b = scene(0, 60, 380, 507, "do") + grid(0, 60, 380, 507) + ic_level(190, 314)
     b += ic_silent(16, 22) + T(44, 37, "無音", 15, INK, 600)
     b += chip(160, 31, "HEIF 48MP") + chip(250, 31, "4:3", w=56)
-    b += zoom_pill(190, 530, ["0.5", "1", "2"], "1") + lut_chip(530, x=16)
+    b += zoom_pill(190, 530, ["0.5", "1", "2"], "1") + pro_toggle(16, 90, False, w=54)   # おまかせ：LUT は出さない
     b += T(190, 610, "書類　ポートレート", 15, DIM, 500, "end", bg=GROUND)
     b += T(222, 610, "写真", 15, INK, 700, "middle") + f'<circle cx="222" cy="622" r="2.5" fill="{INK}"/>'
     b += T(254, 610, "ビデオ　スロー", 15, DIM, 500, bg=GROUND)
@@ -1533,8 +1530,7 @@ def duo_outer(look=False):
     b += shutter(cx, 330, r=36)
     b += round_btn(cx, 420, ic_flip(cx, 420), r=22)
     b += thumb(cx - 22, 560, s=44, uid="duo")
-    if look:   # F19：「写り」は LUT と対にしてプレビューの右下（縦の列とは重ねない）
-        b += look_chip(530, on=True, xr=364)
+    b += look_chip(530, on=look, xr=364)   # F19：「写り」はプレビューの右下（縦の列とは重ねない）
     return doc(w, h, GROUND, b, "iPhone Duo 外側 S-01" + (" 写り" if look else ""), home=True)
 
 
@@ -1546,19 +1542,17 @@ def duo_inner_portrait(folded=False, look=False):
     b += round_btn(525, 35, ic_timer(525, 34)) + round_btn(577, 35, ic_torch(577, 35)) + round_btn(629, 35, ic_gear(629, 35))
     if not folded:
         b += scene(64.5, 70, 540, 720, "dip") + grid(64.5, 70, 540, 720) + ic_level(334.5, 430)
-        b += zoom_pill(334.5, 750, ["0.5", "1", "2"], "1") + lut_chip(750, x=80)
+        b += zoom_pill(334.5, 750, ["0.5", "1", "2"], "1") + pro_toggle(80.5, 100, False, w=54)
         b += mode_row(824, "写真", cx=334.5, width=669)
         b += thumb(80, 862, uid="dip") + shutter(334.5, 886) + round_btn(589, 886, ic_flip(589, 886), r=24)
-        if look:
-            b += look_chip(750, on=True, xr=588.5)
+        b += look_chip(750, on=look, xr=588.5)
         return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 S-01" + (" 写り" if look else ""), home=True)
     b += scene(192, 72, 285, 380, "dipf") + grid(192, 72, 285, 380) + ic_level(334.5, 262)
     b += f'<line x1="0" y1="475.5" x2="{w}" y2="475.5" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
-    b += zoom_pill(334.5, 540, ["0.5", "1", "2"], "1") + lut_chip(540, x=150)
+    b += zoom_pill(334.5, 540, ["0.5", "1", "2"], "1") + pro_toggle(200, 102, False, w=54)
     b += mode_row(616, "写真", cx=334.5, width=669)
     b += thumb(96, 712, s=48, uid="dipf") + shutter(334.5, 736, r=44) + round_btn(573, 736, ic_flip(573, 736), r=24)
-    if look:   # 半分折り：倍率と同じ行（折り目の下の半分）の右。LUT と左右対称
-        b += look_chip(540, on=True, xr=519)
+    b += look_chip(540, on=look, xr=519)   # 半分折り：倍率と同じ行（折り目の下の半分）の右
     return doc(w, h, GROUND, b, "iPhone Duo 内側 縦 半分折り S-01" + (" 写り" if look else ""), home=True)
 
 
@@ -1570,16 +1564,15 @@ def duo_inner(folded=False, look=False):
         b += f'<rect x="22" y="31" width="96" height="34" rx="17" fill="{PILL}"/>'
         b += ic_silent(34, 39) + T(62, 54, "無音", 15, INK, 600, bg=PILL)
         b += chip(396, 48, "HEIF 48MP") + chip(486, 48, "4:3", w=56)
-        b += zoom_pill(426, 600, ["0.5", "1", "2"], "1") + lut_chip(600, x=26)
+        b += zoom_pill(426, 600, ["0.5", "1", "2"], "1") + pro_toggle(22, 102, False, w=54)
         b += side_column(898, 60, 640)
-        if look:
-            b += look_chip(600, on=True, xr=826)
+        b += look_chip(600, on=look, xr=826)
         return doc(w, h, GROUND, b, "iPhone Duo 内側 横 S-01" + (" 写り" if look else ""), home=False)
     # 半分折った：中央（x 475.5 ±13）に何も置かない。左はプレビュー、右は操作。
     b = scene(14, 162, 448, 336, "dif") + grid(14, 162, 448, 336) + ic_level(238, 330)
     b += ic_silent(24, 117) + T(52, 132, "無音", 15, INK, 600)
     b += chip(300, 126, "HEIF 48MP") + chip(394, 126, "4:3", w=56)
-    b += zoom_pill(238, 560, ["0.5", "1", "2"], "1") + lut_chip(560, x=30)
+    b += zoom_pill(238, 560, ["0.5", "1", "2"], "1") + pro_toggle(28, 192, False, w=54)
     b += f'<line x1="475.5" y1="0" x2="475.5" y2="{h}" stroke="{FAINT}" stroke-dasharray="4 6"/>'  # 折り目（説明用の線）
     rx = 489
     b += round_btn(rx + 40, 60, ic_gear(rx + 40, 60)) + round_btn(rx + 90, 60, ic_torch(rx + 90, 60)) + round_btn(rx + 140, 60, ic_timer(rx + 140, 59))
@@ -1587,8 +1580,7 @@ def duo_inner(folded=False, look=False):
         T(rx + 120, 330, "ポートレート", 15, DIM, 500, "middle") + T(rx + 230, 330, "写真", 15, INK, 700, "middle")
         + T(rx + 320, 330, "ビデオ", 15, DIM, 500, "middle") + f'<circle cx="{rx+230}" cy="342" r="2.5" fill="{INK}"/>')
     b += thumb(rx + 60, 456, s=48, uid="dfo") + shutter(rx + 230, 480, r=44) + round_btn(rx + 400, 480, ic_flip(rx + 400, 480), r=24)
-    if look:   # 半分折り：倍率と同じ行の右（プレビューのある左半分の中。折り目にかけない）
-        b += look_chip(560, on=True, xr=446)
+    b += look_chip(560, on=look, xr=446)   # 半分折り：倍率と同じ行の右（プレビューのある左半分の中。折り目にかけない）
     return doc(w, h, GROUND, b, "iPhone Duo 内側 横 半分折り S-01" + (" 写り" if look else ""), home=False)
 
 
@@ -1598,7 +1590,7 @@ def ipad_landscape(look=False):
     b += f'<rect x="1250" y="24" width="112" height="{h-48}" rx="56" fill="{PILL}"/>'
     b += f'<rect x="20" y="29" width="96" height="34" rx="17" fill="{PILL}"/>'
     b += ic_silent(32, 37) + T(60, 52, "無音", 15, INK, 600, bg=PILL) + chip(588, 46, "HEIF 48MP", fill=PILL) + chip(678, 46, "4:3", fill=PILL, w=56)
-    b += zoom_pill(618, 980, ["0.5", "1", "2"], "1") + lut_chip(980, x=20)
+    b += zoom_pill(618, 980, ["0.5", "1", "2"], "1") + pro_toggle(20, 100, False, w=54)
     cx = 1306
     b += round_btn(cx, 60, ic_gear(cx, 60)) + round_btn(cx, 110, ic_torch(cx, 110)) + round_btn(cx, 160, ic_timer(cx, 159))
     for i, m in enumerate(["書類", "ポートレート", "写真", "ビデオ", "スロー"]):
@@ -1607,8 +1599,7 @@ def ipad_landscape(look=False):
     b += shutter(cx, 620, r=40)
     b += round_btn(cx, 730, ic_flip(cx, 730), r=24)
     b += thumb(cx - 24, 930, s=48, uid="ipl")
-    if look:
-        b += look_chip(980, on=True, xr=1234)
+    b += look_chip(980, on=look, xr=1234)
     return doc(w, h, GROUND, b, "iPad 横 S-01" + (" 写り" if look else ""), home=False)
 
 
@@ -1618,11 +1609,10 @@ def ipad_narrow(look=False):
     b += ic_silent(22, 33) + T(50, 48, "無音", 15, INK, 600)
     b += chip(250, 42, "HEIF 48MP") + chip(340, 42, "4:3", w=56)
     b += round_btn(560, 42, ic_gear(560, 42)) + round_btn(508, 42, ic_torch(508, 42)) + round_btn(456, 42, ic_timer(456, 41))
-    b += zoom_pill(300, 840, ["0.5", "1", "2"], "1") + lut_chip(840, x=16)
+    b += zoom_pill(300, 840, ["0.5", "1", "2"], "1") + pro_toggle(16, 110, False, w=54)
     b += mode_row(912, "写真", cx=300, width=600, modes=["書類", "ポートレート", "写真", "ビデオ", "スロー"])
     b += thumb(60, 942, uid="ipn") + shutter(300, 966, r=34) + round_btn(540, 966, ic_flip(540, 966), r=22)
-    if look:
-        b += look_chip(840, on=True, xr=584)
+    b += look_chip(840, on=look, xr=584)
     return doc(w, h, GROUND, b, "iPad 細いウィンドウ S-01" + (" 写り" if look else ""), home=True)
 
 
@@ -1805,7 +1795,8 @@ def camera_guides(state):
     b += ic_level(220, 405)
     b += top_row("HEIF 48MP", ratio="4:5" if state == "r45" else "4:3")
     zy = 660 if state != "r45" else min(660, PY + 18.5 + 550 - 34)
-    b += zoom_pill(zoom_cx(["0.5", "1", "2"], None), zy, ["0.5", "1", "2"], "1") + lut_chip(zy)
+    b += zoom_pill(220, zy, ["0.5", "1", "2"], "1") + look_chip(zy)
+    b += pro_toggle(16, (PY + 18.5 if state == "r45" else PY) + 30, False, w=54)   # おまかせ（LUT は出さない）
     b += mode_row(760, "写真")
     b += thumb(40, 812, uid="g" + state) + shutter(220, 836) + round_btn(376, 836, ic_flip(376, 836), r=24)
     return b
@@ -2125,7 +2116,8 @@ def camera_pro(opt, state):
     if not hide_mode:
         if state in ("off", "on") or opt == "b":
             b += zoom_pill(zoom_cx(zooms, None), 660, zooms, "1")
-        b += lut_chip(660)
+        if pro:   # LUT はプロのときだけ（2026-12-11 決定）
+            b += lut_chip(660)
         if pro:
             b += hud_bottom(724, "残り 2,418 枚", "水平 0.3°")
         if opt == "c":
@@ -2387,10 +2379,12 @@ def info_row(G, left, right):
 
 
 def camera_pro_a(G, state):
-    """案 A の写真の画面。state: off（おまかせ）/ on / lens / ss / iso / wb / focus / ev / meter / view"""
+    """案 A の写真の画面。state: off（おまかせ）/ on / lens / ss / iso / wb / focus / ev / meter / view
+    / lut（LUT の帯を開いた。プロのときだけ）/ luton（LUT を当てた）"""
     W_, PY_, PH_, zy = G["W"], G["PY"], G["PH"], G["zy"]
     pro = state != "off"
     uid = f"pa{state}{W_}"
+    lut = "しずか" if state in ("lut", "luton") else None
     b = ""
     if state == "lens":   # 望遠に替えた（もとの絵を中央で 2 倍にした近似）
         k = 2.2
@@ -2403,9 +2397,12 @@ def camera_pro_a(G, state):
         b += scene_zoom(G, k, tx, ty, uid, peaking(G, 0.55))
     else:
         b += scene(0, PY_, W_, PH_, uid)
+    if lut:
+        b += lut_tint(0, PY_, W_, PH_, lut)
     if state != "focus":
         b += guide_lines("golden" if state == "view" else "thirds", 0, PY_, W_, PH_)
-        b += ic_level(W_ / 2, PY_ + PH_ / 2)
+        if state != "lut":
+            b += ic_level(W_ / 2, PY_ + PH_ / 2)
     b += top_row_g(G, "HEIF 48MP")
     if not pro:   # おまかせ：切り替えだけがプレビューの左上に残る。LUT は出さない（写りは出す）
         b += pro_toggle(16, PY_ + 30, False, w=54)
@@ -2415,16 +2412,19 @@ def camera_pro_a(G, state):
         b += chip(W_ / 2, PY_ + 86, "拡大 3×", fill=PILL, size=13, w=86)
     if state == "lens":
         b += chip(W_ / 2, PY_ + 86, "望遠（4 倍）に替えました。ピントは自動です", fill=PILL, size=13, w=min(W_ - 40, 300))
-    band = state in ("ss", "iso", "wb", "focus", "ev", "meter", "view")
-    if state == "view":
+    band = state in ("ss", "iso", "wb", "focus", "ev", "meter", "view", "lut")
+    if state == "lut":   # LUT の帯はボタンの行の上（操作の帯・写りの帯と同じ場所）。LUT のボタンは残り、もう一度押すと閉じる
+        b += lut_picker(zy - 38 - 150)
+    elif state == "view":
         vb, vy = view_band("a")
         b += histogram(16, PY_ + 64) + vb   # 波形と同じく左上（右上の明かりを隠さない）
     elif band:
         b += ctrl_a(G, state)
     if not band:   # 帯を開いているあいだは倍率（レンズ）を隠す。LUT と写りは残す
-        b += lens_pill(W_ / 2, zy, "4" if state == "lens" else "1") if pro else zoom_pill(W_ / 2, zy, ["0.5", "1", "2"], "1")
+        lcx = max(W_ / 2, 16 + lut_chip_w(lut) + 12 + 106) if lut else W_ / 2   # 名前の入った LUT と 12pt 以上空ける
+        b += lens_pill(lcx, zy, "4" if state == "lens" else "1") if pro else zoom_pill(W_ / 2, zy, ["0.5", "1", "2"], "1")
     if pro:
-        b += lut_chip(zy)
+        b += lut_chip(zy, lut)
     b += look_chip(zy, xr=W_ - 16)
     if pro:
         b += info_row(G, "残り 2,418 枚", "水平 0.3°")
@@ -2502,12 +2502,12 @@ def camera_pro_video(state):
     log = state in ("log", "log-lut", "rec")
     rec = state == "rec"
     b = scene(0, VY, 440, 782, f"pv{state}")
-    if log:
+    if log or state == "luton":
         b += lut_tint(0, VY, 440, 782, "しずか")
     b += ic_level(220, 497)
     if state == "zebra":
         b += zebra(352, VY + 0.18 * 782, 34, state)
-    fmt = "ProRes Log 4K 30" if log else "4K 24 HDR"
+    fmt = "ProRes Log 4K 30" if log else "4K 60 SDR" if state == "luton" else "4K 24 HDR"
     if rec:
         b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
         b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
@@ -2540,8 +2540,9 @@ def camera_pro_video(state):
         b += lut_picker(y)
     if not rec:
         if state not in ("angle", "log-lut"):
-            b += lens_pill(262 if log else 220, zy, "1")   # Log のあいだは LUT ボタンが広いので右へずらす
-        b += lut_view_chip(zy) if log else lut_chip(zy)
+            # Log のあいだ・LUT を当てているあいだは LUT ボタンが広いので右へずらす
+            b += lens_pill(262 if log else 232 if state == "luton" else 220, zy, "1")
+        b += lut_view_chip(zy) if log else lut_chip(zy, "しずか" if state == "luton" else None)
         if not log:   # 写りは 8 ビットの SDR に書き直すので、ProRes と Log のあいだは出さない
             b += look_chip(zy, xr=424)
     # 下の情報の行（カプセル）：残り時間・音声のレベル・水平
@@ -2779,6 +2780,69 @@ def overview():
          ("iphone-small-S-01-pro-a-wb", "狭い画面\nいちばん高い帯（WB）も収まる")],
         [("iphone-duo-inner-landscape-S-01-pro-a", "Duo 内側・開いた\n帯はプレビューの下寄りの中央"),
          ("iphone-duo-inner-landscape-S-01-pro-a-folded", "Duo 内側・半分折り\n操作の帯は右半分（操作の側）")]])
+    # 確認用の一覧（暗い地に並べる。2026-12-11、LUT はプロのときだけの形に作り直した）
+    def dark_grid(fname, rows, w=330, gap=16, mx=16, overlay=None):
+        y, body, wmax = 16, "", 0
+        for row in rows:
+            x, hmax = mx, 0
+            for name, cap in row:
+                im, h = img(name, x, y, w)
+                body += im
+                if overlay:
+                    body += overlay(name, x, y, w / 440)
+                if cap:
+                    body += (f'<text x="{x}" y="{y+h+42:.1f}" font-family="{FT}" font-size="24" font-weight="400" '
+                             f'fill="#F2F2F7">{escape(cap)}</text>')
+                x += w + gap
+                hmax = max(hmax, h)
+            wmax = max(wmax, x - gap + mx)
+            y += hmax + (70 if any(c for _, c in row) else gap)
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{wmax:.0f}" height="{y:.0f}" viewBox="0 0 {wmax:.0f} {y:.0f}">'
+               f'<rect width="100%" height="100%" fill="#2C2C2E"/>{body}</svg>')
+        cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OV / fname))
+        print("overview", fname)
+
+    M = "iphone-large-"
+    dark_grid("1-camera.png", [
+        [(M + "S-01", "写真（おまかせ）"), (M + "S-01-r45", "縦横比 4:5"), (M + "S-01-lut", "LUT を選ぶ（プロ）"), (M + "S-01-hud", "数値の帯オン")],
+        [(M + "S-02", "ビデオ（おまかせ）"), (M + "S-02-rec", "録画中"), (M + "S-02-dual", "前後同時"), (M + "S-02-warn", "注意（空き容量）")]])
+    dark_grid("2-screens.png", [
+        [(M + "S-03-photo", "記録形式"), (M + "S-04", "書類"), (M + "S-06-light", "ビューア"), (M + "S-07-dark", "設定")],
+        [(M + "S-09-dark", "LUT の管理"), (M + "S-08-light", "初回案内"), (M + "S-01-noperm", "カメラの許可なし"), (M + "S-01-ax5", "最大文字")]])
+
+    def duo_row():   # 高さをそろえて並べる
+        names = ["iphone-duo-outer-S-01", "iphone-duo-inner-landscape-S-01-folded", "ipad-landscape-S-01"]
+        H0, x, body = 700, 16, ""
+        for n in names:
+            im = Image.open(MOCKS / f"{n}.png")
+            w_ = H0 * im.size[0] / im.size[1]
+            body += img(n, x, 16, w_)[0]
+            x += w_ + 16
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{x:.0f}" height="{H0+32}" viewBox="0 0 {x:.0f} {H0+32}">'
+               f'<rect width="100%" height="100%" fill="#2C2C2E"/>{body}</svg>')
+        cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OV / "3-duo-ipad.png"))
+        print("overview", "3-duo-ipad.png")
+    duo_row()
+
+    # F18 SNS の目安（ビデオのプレビューに重ねる）。見本は製品名を書かない決まりなので A・B・C
+    SNS = {"A": [(48, 203), (391, 203), (391, 448), (317, 448), (317, 619), (48, 619)],
+           "B": [(19, 223), (361, 223), (361, 614), (19, 614)],
+           "C": [(26, 215), (413, 215), (413, 614), (26, 614)]}
+    order = iter("ABC")
+
+    def sns(name, x, y, k):
+        key = next(order)
+        pts = " ".join(f"{x+px*k:.1f},{y+py*k:.1f}" for px, py in SNS[key])
+        x0, y0 = SNS[key][0]
+        return (f'<polygon points="{pts}" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>'
+                f'<text x="{x+(x0+7)*k:.1f}" y="{y+(y0-4)*k:.1f}" font-family="{FT}" font-size="{11*k:.1f}" fill="#FFFFFF">'
+                f'SNS の目安 {key}</text>')
+    dark_grid("4-sns-safezone.png", [[(M + "S-02", None)] * 3], w=440, gap=10, mx=0, overlay=sns)
+
+    sheet("f20-overview.png", "F20 年代の写り（2026-12-11 承認済み）",
+          [[M + "S-01-era", M + "S-01-era-heisei", M + "S-01-era-heisei-on"]], 3,
+          [[("本体の帯に「年代」の並び（80年代風・日付オフ）",), ("平成デジカメ風・日付オン（帯を開いた）",),
+            ("同じ選び方で帯を閉じた（HEIF 3MP）",)]], sw=554)
     sheet("f32-guides.png", "F32 構図の線と枠（しずかカメラ・2026-12-11）",
           [["iphone-large-S-01-guide-golden", "iphone-large-S-01-guide-spiral", "iphone-large-S-01-guide-radial", "iphone-large-S-01-guide-r45"],
            ["iphone-large-S-12-light", "iphone-large-S-12-frames-dark", "iphone-large-S-12-ax5-light", "iphone-large-S-12-dark"]],
@@ -2815,10 +2879,14 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.svg"):
         f.unlink()
-    for st in ["", "r45", "r11", "r169", "lut", "luton", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
+    for st in ["", "r45", "r11", "r169", "hud", "hud24", "portrait", "lock", "qr", "timer", "burst", "empty", "ax5", "noperm"]:
         cam("S-01" + (f"-{st}" if st else ""), camera_photo(st))
-    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial", "luton", "dual", "dual-rec"]:
+    for st in ["", "hud", "rec", "rec-hud", "warn", "slow", "spatial", "dual", "dual-rec"]:
         cam("S-02" + (f"-{st}" if st else ""), camera_video(st))
+    # LUT はプロのときだけ（2026-12-11 決定）。LUT の帯・当てた形はプロのオン（案 A）で描く
+    for st in ["lut", "luton"]:
+        cam(f"S-01-{st}", camera_pro_a(GL, st))
+    cam("S-02-luton", camera_pro_video("luton"))
     cam("S-03-photo", format_sheet("photo"))
     cam("S-03-video", format_sheet("video"))
     cam("S-03-mic", mic_sheet())
