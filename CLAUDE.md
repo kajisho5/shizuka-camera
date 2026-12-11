@@ -29,7 +29,7 @@
   - ビルド 21：ProRAW・縦横比（F14）・連写。ビルド 22：4K 120・スロー・ProRes Log・空間ビデオ・マイクの選択（F17）。
   - ビルド 23：LUT（F15。App/Camera/LUT.swift・LUTPipeline.swift）と前後同時撮影（F16。App/Camera/DualCamera.swift）。
   - LUT のプレビューと同時撮影のプレビューは FramePresenter（Metal）、記録は LUTMovieWriter（AVAssetWriter、iOS 27 の受け口）。
-- F19 写り（カメラ本体とレンズの写り・疑似）：写真の部分（段階 1・2）を実装した（TestFlight にはまだ送っていない）。
+- F19 写り（カメラ本体とレンズの写り・疑似）：写真の部分（段階 1・2）を実装して TestFlight に送った（ビルド 27）。実機での確認待ち。
   プレビュー右下の「写り」、モードの列の「ポートレート」（奥行きから背景のボケを計算）。作りと確かめることは docs/03「F19 写り（写真）」。ビデオ（段階 3・4）はまだ。
 - アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
 
