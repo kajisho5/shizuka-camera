@@ -427,6 +427,307 @@ def look_picker(y, tab="本体", body="ふんわり肌色", lens="50mm F1.4 風"
 
 
 # ============================================================
+# 年代の写り（F20：本体の一覧に「年代」の並びを足す）
+# ============================================================
+# 名前は「〜年代風」「〜風」まで。メーカー・製品・フィルムの銘柄を思わせる色の組み合わせや形は使わない（docs/02 F20）。
+# (名前, 説明, 見本の地の色, 日付を写し込めるか)
+ERAS = [("60年代風", "あせた暖色、強い粒、四隅を暗く", "#B39572", False),
+        ("70年代風", "黄から橙のかぶり、黒が浮く、中くらいの粒", "#C98E3C", False),
+        ("80年代風", "こってりした色、強い赤", "#B8303E", True),
+        ("90年代風", "使い捨てカメラ風。緑のかぶり、硬い明暗", "#6F8F5E", True),
+        ("平成デジカメ風", "約 3MP で保存。輪郭が強く、青寄り", "#7FA7CF", True),
+        ("ガラケー風", "0.3MP で保存。ざらつき、浅い色", "#878C82", False)]
+DATE_ORANGE = "#FF8A1F"
+
+
+def era_swatch(x, y, name, uid, s=52, r=12):
+    """年代の見本（色の四角に、その年代の特徴を図で重ねる：粒・四隅の暗さ・画素のます目）。"""
+    col = dict((n, c) for n, _, c, _ in ERAS)[name]
+    k = s / 52
+    b = (f'<defs><clipPath id="ec{uid}"><rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{r}"/></clipPath>'
+         f'<radialGradient id="ev{uid}" cx="50%" cy="50%" r="70%"><stop offset="0.45" stop-color="#000" stop-opacity="0"/>'
+         f'<stop offset="1" stop-color="#000" stop-opacity="0.75"/></radialGradient></defs>'
+         f'<g clip-path="url(#ec{uid})"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="{col}"/>')
+    if name == "80年代風":   # こってりした色：赤と濃い青緑の 2 色
+        b += f'<path d="M{x} {y+s} L{x+s} {y+s*0.35} V{y+s} Z" fill="#1F5C6B"/>'
+    if name == "90年代風":   # 中央だけ明るい（フラッシュの硬さ）
+        b += f'<circle cx="{x+s/2}" cy="{y+s/2}" r="{s*0.22}" fill="#E8F0D8" fill-opacity="0.55"/>'
+    if name in ("平成デジカメ風", "ガラケー風"):   # 画素のます目
+        n = 4 if name == "平成デジカメ風" else 3
+        c = s / n
+        for i in range(n):
+            for j in range(n):
+                if (i * 3 + j * 5) % 4 in (0, 1):
+                    op = 0.10 + ((i + j) % 3) * 0.08
+                    b += f'<rect x="{x+j*c:.1f}" y="{y+i*c:.1f}" width="{c:.1f}" height="{c:.1f}" fill="#FFF" fill-opacity="{op:.2f}"/>'
+    grain = {"60年代風": 26, "70年代風": 18, "80年代風": 8, "90年代風": 14, "ガラケー風": 22}.get(name, 0)
+    for i in range(grain):
+        b += f'<circle cx="{x + ((i*17) % 47 + 3)*k:.1f}" cy="{y + ((i*29) % 47 + 3)*k:.1f}" r="{1.1*k:.1f}" fill="#000" fill-opacity="0.38"/>'
+    if name in ("60年代風", "90年代風", "70年代風"):
+        b += f'<rect x="{x}" y="{y}" width="{s}" height="{s}" fill="url(#ev{uid})"/>'
+    return b + '</g>'
+
+
+def seg7(xr, yb, text, h, color=DATE_ORANGE):
+    """7 セグメント風の数字（右端 xr、下端 yb、高さ h）。数字の形は自前の線（書体を使わない）。"""
+    w, t, gap = h * 0.55, h * 0.13, h * 0.28
+    segs = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd",
+            "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
+    # 幅を先に測って右寄せにする
+    widths = [(t * 1.2 if ch == "'" else gap if ch == " " else w) for ch in text]
+    x = xr - sum(widths) - h * 0.12 * (len(text) - 1)
+    out = []
+    for ch, cw in zip(text, widths):
+        if ch == "'":
+            out.append(f'M{x+t*0.6:.1f} {yb-h:.1f} L{x:.1f} {yb-h*0.72:.1f}')
+        elif ch in segs:
+            top, mid, bot, l, r = yb - h, yb - h / 2, yb, x, x + w
+            P = {"a": (l, top, r, top), "b": (r, top, r, mid), "c": (r, mid, r, bot), "d": (l, bot, r, bot),
+                 "e": (l, mid, l, bot), "f": (l, top, l, mid), "g": (l, mid, r, mid)}
+            for sg in segs[ch]:
+                x1, y1, x2, y2 = P[sg]
+                # 角を少し空けて 7 本の線に見せる
+                if x1 == x2:
+                    out.append(f'M{x1:.1f} {y1 + t*0.7:.1f} L{x2:.1f} {y2 - t*0.7:.1f}')
+                else:
+                    out.append(f'M{x1 + t*0.7:.1f} {y1:.1f} L{x2 - t*0.7:.1f} {y2:.1f}')
+        x += cw + h * 0.12
+    d = " ".join(out)
+    # 数字の周りのわずかなにじみ（光が漏れたような縁）＋本体の線
+    return (f'<path d="{d}" fill="none" stroke="{color}" stroke-opacity="0.28" stroke-width="{t*2.6:.1f}" stroke-linecap="round"/>'
+            f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{t:.1f}" stroke-linecap="round"/>')
+
+
+DATE_TEXT = "'26 12 11"   # 書式：'年(下 2 桁) 月 日（2 桁）。架空ではなく今日の日付の形の見本
+
+
+def era_raster(kind, x, y, w, h, uid):
+    """年代の写りを当てたプレビューの近似。場面の絵をいったん画像にして、色・粒・四隅・画素を落とす処理を当てて埋め込む。
+    粒と画素のます目は、モックの大きさで見えるように誇張している（実際の効果の大きさではない）。"""
+    import base64
+    import io
+    import cairosvg
+    import numpy as np
+    from PIL import Image, ImageFilter
+    sc = 2
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{x} {y} {w} {h}">'
+           f'{scene(x, y, w, h, "r" + uid)}</svg>')
+    im = Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(), scale=sc))).convert("RGB")
+    W_, H_ = im.size
+    rng = np.random.default_rng(7)
+    if kind == "60年代風":
+        im = im.filter(ImageFilter.GaussianBlur(1.2))
+    a = np.asarray(im).astype(np.float32) / 255
+    lum = (a * [0.299, 0.587, 0.114]).sum(2, keepdims=True)
+
+    def sat(a, f):
+        l = (a * [0.299, 0.587, 0.114]).sum(2, keepdims=True)
+        return l + (a - l) * f
+
+    def vign(a, stops, center=0.0):
+        yy, xx = np.mgrid[0:H_, 0:W_]
+        r = np.sqrt(((xx - W_ / 2) / (W_ / 2)) ** 2 + ((yy - H_ / 2) / (H_ / 2)) ** 2) / 1.414
+        m = 1 - stops * np.clip((r - 0.35) / 0.65, 0, 1) ** 1.6 + center * np.clip(1 - r / 0.4, 0, 1)
+        return a * m[..., None]
+
+    def grain(a, amt, size):
+        n = rng.normal(0, 1, (H_ // size + 1, W_ // size + 1)).astype(np.float32)
+        n = np.kron(n, np.ones((size, size), np.float32))[:H_, :W_]
+        return a + amt * n[..., None]
+
+    if kind == "60年代風":
+        a = a * [1.10, 1.0, 0.80]
+        a = sat(a, 0.72)
+        a = 0.08 + a * 0.86
+        a = vign(a, 0.75)
+        a = grain(a, 0.07, 3)
+    elif kind == "70年代風":
+        a = a + (1 - lum) * [0.07, 0.05, -0.03] + lum * [0.12, 0.04, -0.08]
+        a = sat(a, 0.9)
+        a = 0.11 + a * 0.86
+        a = vign(a, 0.35)
+        a = grain(a, 0.045, 2)
+    elif kind == "80年代風":
+        a = sat(a * [1.12, 0.97, 0.98], 1.55)
+        a = (a - 0.5) * 1.12 + 0.48
+        a = grain(a, 0.02, 2)
+    elif kind == "90年代風":
+        a = a + (1 - lum) * [-0.02, 0.06, -0.01]
+        a = (a - 0.5) * 1.18 + 0.5
+        a = vign(a, 0.85, center=0.25)
+        a = grain(a, 0.035, 2)
+    elif kind in ("平成デジカメ風", "ガラケー風"):
+        if kind == "平成デジカメ風":
+            a = sat(a * [0.84, 0.98, 1.22], 1.12) + [0.0, 0.01, 0.05]
+            a = np.clip(a * 1.25, 0, 1)        # 明るい所を丸めずに飛ばす
+            block = 2 * sc                      # 誇張：1 画素を 2pt で描く
+        else:
+            a = sat(a, 0.68)
+            a = 0.06 + a * 0.92
+            block = 4 * sc
+        sw, sh = W_ // block, H_ // block
+        small = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).resize((sw, sh), Image.LANCZOS)
+        if kind == "平成デジカメ風":
+            small = small.filter(ImageFilter.UnsharpMask(radius=1.2, percent=260, threshold=0))
+            q = 30
+        else:
+            s = np.asarray(small).astype(np.float32) / 255
+            s = s + rng.normal(0, 0.07, s.shape).astype(np.float32)
+            small = Image.fromarray((np.clip(s, 0, 1) * 255).astype(np.uint8))
+            small = small.filter(ImageFilter.UnsharpMask(radius=1, percent=120, threshold=0))
+            q = 12
+        buf = io.BytesIO()
+        small.save(buf, "JPEG", quality=q)     # ブロック状の圧縮のあと
+        small = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+        im = small.resize((W_, H_), Image.NEAREST)
+        a = np.asarray(im).astype(np.float32) / 255
+    out = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    buf = io.BytesIO()
+    out.save(buf, "JPEG", quality=88)
+    data = base64.b64encode(buf.getvalue()).decode()
+    return f'<image x="{x}" y="{y}" width="{w}" height="{h}" href="data:image/jpeg;base64,{data}"/>'
+
+
+ERA_ITEMS = [("なし", None, None)] + [(n, "いま", c) for n, _, c in BODIES] + [(n, "年代", None) for n, *_ in ERAS]
+ERA_BASE_H = 224   # 本体の帯（「いま」「年代」の見出しの行を足した高さ）
+ERA_DATE_H = 40    # 日付の行（80年代風・90年代風・平成デジカメ風のときだけ）
+
+
+def era_picker(y, sel, scroll, date_on=None, strength=100, uid="er"):
+    """「写り」の帯の「本体」側に、「いま」と「年代」の並びを 1 つの横の列で並べた形（F20）。
+    列の上に小さな見出し（いま／年代）。見出しは列といっしょに動き、今見えている並びの見出しは左端に残る（押し出される）。
+    date_on：None なら日付の行を出さない。True／False でスイッチを描く。"""
+    has_date = date_on is not None
+    H_ = ERA_BASE_H + (ERA_DATE_H if has_date else 0)
+    b = f'<rect x="12" y="{y}" width="416" height="{H_}" rx="24" fill="{PILL}"/>'
+    b += seg(y + 12, ["本体", "レンズ"], "本体", x=24, w=392, bg=SURF)
+    b += (f'<defs><clipPath id="eclip{uid}"><rect x="12" y="{y+52}" width="416" height="112"/></clipPath></defs>'
+          f'<g clip-path="url(#eclip{uid})">')
+    xs = [56 + i * 96 - scroll for i in range(len(ERA_ITEMS))]
+    first_era = 1 + len(BODIES)
+    # 並びの境目の細い縦線
+    dx = xs[first_era] - 48
+    b += f'<line x1="{dx}" y1="{y+80}" x2="{dx}" y2="{y+132}" stroke="{FAINT}" stroke-width="1"/>'
+    sy = y + 80
+    for i, (n, grp, col) in enumerate(ERA_ITEMS):
+        cx = xs[i]
+        if cx + 30 < 12 or cx - 30 > 428:
+            continue
+        if grp is None:
+            g = (f'<defs><linearGradient id="ern{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/>'
+                 f'<stop offset="1" stop-color="#2E2520"/></linearGradient></defs>'
+                 f'<rect x="{cx-26}" y="{sy}" width="52" height="52" rx="12" fill="url(#ern{uid})"/>')
+        elif grp == "いま":
+            g = f'<rect x="{cx-26}" y="{sy}" width="52" height="52" rx="12" fill="{col}"/>'
+            if n == "粒のフィルム":   # 粒の見本（点。F19 の帯と同じ）
+                for k in range(14):
+                    g += f'<circle cx="{cx-20 + (k*17) % 41}" cy="{sy+6 + (k*29) % 41}" r="1.1" fill="#000" fill-opacity="0.35"/>'
+        else:
+            g = era_swatch(cx - 26, sy, n, f"{uid}{i}")
+        b += g
+        if n == sel:
+            b += f'<rect x="{cx-30}" y="{sy-4}" width="60" height="60" rx="15" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        if cx - 30 >= 12 and cx + 30 <= 428:   # 端で切れる見本は名前を出さない
+            on = n == sel
+            b += T(cx, sy + 74, n, 12, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+    b += '</g>'
+    # 見出し（いま／年代）：並びの頭に付き、左端（x 32）に残る。次の見出しが来ると押し出される
+    era_x = xs[first_era] - 26
+    now_x = min(max(xs[1] - 26, 32), era_x - 12 - 26)
+    if now_x >= 24:
+        b += T(now_x, y + 70, "いま", 11, DIM, 600, bg=PILL)
+    b += T(max(era_x, 32), y + 70, "年代", 11, DIM, 600, bg=PILL)
+    desc = dict((n, d) for n, d, *_ in ERAS)
+    desc.update((n, d) for n, d, _ in BODIES)
+    b += T(32, y + 180, desc.get(sel, ""), 13, DIM, 500, bg=PILL)
+    yy = y + 210
+    if has_date:
+        b += T(32, yy, "日付を写し込む", 15, INK, 500, bg=PILL)
+        b += T(152, yy, "'26 12 11", 13, DIM, 500, bg=PILL, font=NUM)
+        b += toggle(345, yy - 19, date_on, dict(ON="#30D158", OFFT="#39393D"))
+        yy += ERA_DATE_H
+    b += T(32, yy, "強さ", 13, DIM, 600, bg=PILL)
+    b += T(408, yy, f"{strength}%", 13, INK, 600, "end", bg=PILL, font=NUM)
+    x0, x1 = 72, 344
+    xk = x0 + (x1 - x0) * strength / 100
+    b += f'<line x1="{x0}" y1="{yy-4}" x2="{x1}" y2="{yy-4}" stroke="{FAINT}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<line x1="{x0}" y1="{yy-4}" x2="{xk}" y2="{yy-4}" stroke="{INK}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<circle cx="{xk}" cy="{yy-4}" r="12" fill="{INK}"/>'
+    return b, H_
+
+
+DATE_LIFT = 26   # 日付がオンのあいだ、プレビューの下の行（LUT・倍率・写り）を上げて日付を隠さない
+
+
+def camera_era(state):
+    """F20 年代の写り。state:
+    era：「写り」の帯の本体で、年代の並びに送って 80年代風を選んだ（日付の行が出る。最初はオフ）
+    era-heisei：平成デジカメ風を選び、日付をオンにした（帯を開いたまま）
+    era-heisei-on：同じ選び方で帯を閉じた（プレビューに日付、記録形式は HEIF 3MP）"""
+    sel = "80年代風" if state == "era" else "平成デジカメ風"
+    date_on = state != "era"
+    fmt = "HEIF 3MP" if sel == "平成デジカメ風" else "HEIF 48MP"
+    zooms = ["0.5", "1", "2", "4"] if sel == "平成デジカメ風" else ["0.5", "1", "2"]
+    b = era_raster(sel, 0, PY, 440, PH, state)
+    if state == "era-heisei-on":
+        b += grid(0, PY, 440, PH) + ic_level(220, 405)
+    if date_on:   # 保存と同じ位置・大きさ（短い辺の 3.2%、端から 4%）
+        b += seg7(440 - 440 * 0.04, PY + PH - 440 * 0.04, DATE_TEXT, 440 * 0.032)
+    b += top_row(fmt, ratio="4:3")
+    zy = 660 - (DATE_LIFT if date_on else 0)
+    if state in ("era", "era-heisei"):
+        H_ = ERA_BASE_H + ERA_DATE_H
+        pk, _ = era_picker(zy - 38 - H_, sel, scroll=500 if sel == "80年代風" else 768, date_on=date_on, uid=state)
+        b += pk + lut_chip(zy) + look_chip(zy, on=True)
+    else:
+        b += zoom_pill(zoom_cx(zooms, None), zy, zooms, "1") + lut_chip(zy) + look_chip(zy, on=True)
+    b += mode_row(760, "写真")
+    b += thumb(40, 812, uid="a") + shutter(220, 836) + round_btn(376, 836, ic_flip(376, 836), r=24)
+    return b
+
+
+def era_list(mode):
+    """S-10 写りの一覧を下へ送り、「年代」の節を出した形（F20）。上にレンズの最後の行が少し見える。"""
+    p = sheet_pal(mode)
+    b = ""
+    # レンズの節の最後の行（上はナビゲーションの下に隠れている）
+    b += f'<rect x="16" y="60" width="408" height="116" rx="14" fill="{p["CELL"]}"/>'
+    n, sub, key = LENSES[-1]
+    b += lens_swatch(32, 128, key, f"s10e{mode}", s=36, r=8)
+    b += T(84, 143, n, 17, p["LABEL"], 400, bg=p["CELL"])
+    b += T(84, 163, sub, 13, p["SUB"], 400, bg=p["CELL"])
+    # ナビゲーション（下に送ったので、内容の上に重なる）
+    b += f'<rect x="0" y="0" width="440" height="112" fill="{p["BG"]}"/>'
+    b += f'<line x1="0" y1="112" x2="440" y2="112" stroke="{p["SEP"]}" stroke-width="0.6"/>'
+    b += status_bar(p)
+    b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+    b += T(220, 90, "写り", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    y = 188
+    b += T(32, y + 18, "年代（色・粒・画質・日付）", 13, p["SUB"], 600, bg=p["BG"])
+    y += 28
+    b += f'<rect x="16" y="{y}" width="408" height="{len(ERAS)*60}" rx="14" fill="{p["CELL"]}"/>'
+    for i, (n, sub, _, _) in enumerate(ERAS):
+        ry = y + i * 60
+        if i:
+            b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+        b += era_swatch(32, ry + 12, n, f"s10{mode}{i}", s=36, r=8)
+        b += T(84, ry + 27, n, 17, p["LABEL"], 400, bg=p["CELL"])
+        b += T(84, ry + 47, sub, 13, p["SUB"], 400, bg=p["CELL"])
+    y += len(ERAS) * 60 + 12
+    for k, ln in enumerate(["年代の写りは「本体」の 1 つです。いまの本体とは同時に",
+                            "選べません。レンズと LUT とは重ねられます。",
+                            "平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で",
+                            "保存します。ビデオは 1080p で記録し、見た目だけを",
+                            "当時の画質にします。",
+                            "80年代風・90年代風・平成デジカメ風では、撮った日付を",
+                            "右下に写し込めます（カメラ画面の「写り」で選びます）。",
+                            "平成デジカメ風とガラケー風は、ポートレートと",
+                            "シネマティックでは使えません。"]):
+        b += T(32, y + 14 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+    return b
+
+
+# ============================================================
 # 場面：書類（机の上の紙。架空の見本の文書）
 # ============================================================
 
@@ -1383,6 +1684,10 @@ if __name__ == "__main__":
     write("iphone-duo-inner-S-01-folded-look.svg", duo_inner_portrait(True, look=True))
     write("ipad-landscape-S-01-look.svg", ipad_landscape(look=True))
     write("ipad-narrow-S-01-look.svg", ipad_narrow(look=True))
+    # F20 年代の写り（設計。承認待ち）。もとのモック（S-01-look・S-10 など）は変えない
+    for st in ["era", "era-heisei", "era-heisei-on"]:
+        cam(f"S-01-{st}", camera_era(st))
+    sys_screen("S-10-era", era_list)
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
     write("iphone-duo-inner-S-01.svg", duo_inner_portrait())
