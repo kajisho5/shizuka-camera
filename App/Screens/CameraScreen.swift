@@ -86,12 +86,10 @@ struct CameraScreen: View {
         // カメラ画面だけ常に暗くする（シートとビューアはシステムの外観に従う）
         .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
+        // プロ（F21〜F30）の変化を受ける（本体の式が長くなりすぎないよう、見えない部品にまとめた）
+        .background(proObservers)
         .sheet(isPresented: $showSettings) {
-            SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
-                           openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
-                           proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
-                           setPro: model.host.locked ? nil : { model.setPro($0, fromSettings: true) },
-                           controlsSupported: model.cam.pro.controlsSupported)
+            settingsSheet
         }
         .sheet(isPresented: $showFormat) {
             FormatSheet(model: model, settings: settings)
@@ -119,14 +117,9 @@ struct CameraScreen: View {
         }
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
-        .onChange(of: settings.proPhoto48) { _, _ in model.applyConfig() }
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
-        .onChange(of: settings.proBayer) { _, _ in model.applyConfig() }
-        .onChange(of: settings.controlAssignment) { _, _ in model.applyConfig() }
-        // カメラコントロールのつまみが全画面で出たら、操作の帯を閉じる（重ねない）
-        .onChange(of: model.cam.pro.controlsFullscreen) { _, v in if v { proPanel = nil; magnify = false } }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
@@ -139,17 +132,6 @@ struct CameraScreen: View {
         .onChange(of: showViewer) { _, v in if v { closeStrips() } }
         // 録画中もプロの操作の帯は開いたまま（明るさ・ピント・WB は変えられる。design-spec §9）
         .onChange(of: model.cam.recording) { _, v in if v { lutOpen = false; lookOpen = false } }
-        // 手動の値を自動に戻したときなどの知らせ（docs/06 §8.2）
-        .onChange(of: model.cam.pro.noteCount) { _, _ in
-            if let n = model.cam.pro.note { model.show(notice: n) }
-        }
-        .onChange(of: model.proActive) { _, on in if !on { proPanel = nil; magnify = false } }
-        .onChange(of: settings.peakingColor) { _, _ in model.pushAssist() }
-        .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
-        .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
-        .onChange(of: settings.lutLogMode) { _, _ in model.applyConfig() }
-        // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
-        .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
         .fileImporter(isPresented: $importingLUT, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             switch result {
             case .success(let url):
@@ -207,6 +189,35 @@ struct CameraScreen: View {
         .onChange(of: level.isLevel) { _, now in
             if now && settings.haptic { UISelectionFeedbackGenerator().selectionChanged() }
         }
+    }
+
+    private var settingsSheet: some View {
+        SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
+                       openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
+                       proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
+                       setPro: model.host.locked ? nil : { model.setPro($0, fromSettings: true) },
+                       controlsSupported: model.cam.pro.controlsSupported)
+    }
+
+    /// プロの設定と状態が変わったとき
+    private var proObservers: some View {
+        Color.clear
+            .onChange(of: settings.proPhoto48) { _, _ in model.applyConfig() }
+            .onChange(of: settings.proBayer) { _, _ in model.applyConfig() }
+            .onChange(of: settings.controlAssignment) { _, _ in model.applyConfig() }
+            // カメラコントロールのつまみが全画面で出たら、操作の帯を閉じる（重ねない）
+            .onChange(of: model.cam.pro.controlsFullscreen) { _, v in if v { proPanel = nil; magnify = false } }
+            // 手動の値を自動に戻したときなどの知らせ（docs/06 §8.2）
+            .onChange(of: model.cam.pro.noteCount) { _, _ in
+                if let n = model.cam.pro.note { model.show(notice: n) }
+            }
+            .onChange(of: model.proActive) { _, on in if !on { proPanel = nil; magnify = false } }
+            .onChange(of: settings.peakingColor) { _, _ in model.pushAssist() }
+            .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
+            .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
+            .onChange(of: settings.lutLogMode) { _, _ in model.applyConfig() }
+            // 録画を止めたら、録画中に選んだ確認の表示をつなぐ
+            .onChange(of: model.cam.recording) { _, v in if !v { model.assistChanged() } }
     }
 
     private static let topBarHeight: CGFloat = 56
