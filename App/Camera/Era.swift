@@ -219,17 +219,19 @@ enum EraRender {
             work = out
         case .photoPreview(let fullLong, _):
             guard let saveLong = spec.saveLong else { return nil }
-            // 画面のコマが当時の大きさより小さければ縮めない（画面では細かさが見えないので、輪郭とブロックの大きさだけ合わせる）
-            let goal = min(fullLong, Double(saveLong)) * long / fullLong
-            perSmall = min(fullLong, Double(saveLong)) / Double(saveLong)
-            guard let shrunk = goal < long - 0.5 ? scaled(full, long: goal) : full else { return nil }
-            guard let out = soften(shrunk, to: shrunk.extent.size, softness: spec.softness + (1 - spec.softness) * (1 - s)) else { return nil }
+            // 画面のコマが当時の大きさより小さければ縮めない（画面では細かさが見えないので、輪郭とブロックの大きさだけ合わせる）。
+            // コマごとに動くので、画面に要る大きさ（previewCap）より大きくは扱わない。縮めるのも広げるのも軽い方法にする（ビルド 42 の実機で重かった）
+            let small = min(fullLong, Double(saveLong), Self.previewCap)
+            let goal = small * long / fullLong
+            perSmall = small / Double(saveLong)
+            guard let shrunk = goal < long - 0.5 ? fastScaled(full, long: goal) : full else { return nil }
+            guard let out = soften(shrunk, to: shrunk.extent.size, softness: spec.softness + (1 - spec.softness) * (1 - s), fast: true) else { return nil }
             work = out
         case .video:
             guard let videoLong = spec.videoLong else { return nil }
             block = spec.videoBlock
             let goal = min(Double(videoLong), long)
-            guard let out = goal < long - 0.5 ? scaled(full, long: goal) : full else { return nil }
+            guard let out = goal < long - 0.5 ? fastScaled(full, long: goal) : full else { return nil }
             work = out
         }
         let we = work.extent
@@ -255,6 +257,7 @@ enum EraRender {
             return out
         }
         guard let blocked = blocks(work, size: block * max(perSmall, 0.25), amount: spec.blockAmount * s, chroma: spec.blockChroma * s, k: k) else { return nil }
+        // ここから先はプレビューとビデオだけ（保存は上で返している）
         // 元の大きさへ戻す
         let sx = e.width / we.width, sy = e.height / we.height
         let back: CIImage
@@ -264,22 +267,50 @@ enum EraRender {
             // ビデオはブロックが見えるように、近い画素をそのまま広げる（docs/02 F20）
             back = blocked.samplingNearest().transformed(by: CGAffineTransform(scaleX: sx, y: sy)).cropped(to: e)
         } else {
-            // 写真のプレビューは、写真アプリで小さい写真を見たときと同じく、なめらかに広げる
-            guard let up = resize(blocked, to: e.size) else { return nil }
-            back = up
+            // 写真のプレビューは、写真アプリで小さい写真を見たときと同じく、なめらかに広げる（線形の補間。コマごとなので軽くする）
+            back = blocked.clampedToExtent().transformed(by: CGAffineTransform(scaleX: sx, y: sy)).cropped(to: e)
         }
         return origin == .zero ? back : back.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
     }
 
-    /// 細部を softness の割合の画素まで落としてから size にする（レンズとセンサーの甘さ。ガラケー風）。softness が 1 なら size に縮めるだけ
-    private static func soften(_ image: CIImage, to size: CGSize, softness: Double) -> CIImage? {
+    /// プレビューで扱う長い辺の上限（画素）。画面の幅（大きい iPhone で約 1,290 画素）に近い大きさ
+    private static let previewCap = 1280.0
+
+    /// 細部を softness の割合の画素まで落としてから size にする（レンズとセンサーの甘さ。ガラケー風）。softness が 1 なら size に縮めるだけ。
+    /// fast のときは軽い方法で縮めて広げる（プレビュー）。保存は Lanczos
+    private static func soften(_ image: CIImage, to size: CGSize, softness: Double, fast: Bool = false) -> CIImage? {
+        let scale: (CIImage, CGSize) -> CIImage? = fast ? { fastResize($0, to: $1) } : { resize($0, to: $1) }
         guard softness < 0.99 else {
             // 同じ大きさなら縮めない（平成デジカメ風のプレビューは画面のコマが保存より小さいので、コマごとに無駄な拡大縮小をしない）
-            return image.extent.size == size ? image : resize(image, to: size)
+            return image.extent.size == size ? image : scale(image, size)
         }
         let small = CGSize(width: max((size.width * softness).rounded(), 1), height: max((size.height * softness).rounded(), 1))
-        guard let down = resize(image, to: small) else { return nil }
-        return resize(down, to: size)
+        guard let down = scale(image, small) else { return nil }
+        return scale(down, size)
+    }
+
+    /// 長い辺が long になるように、軽い方法で縮める（プレビューとビデオ。コマごとに動くので Lanczos を使わない）
+    private static func fastScaled(_ image: CIImage, long: Double) -> CIImage? {
+        let e = image.extent
+        let f = long / Double(max(e.width, e.height))
+        let size = CGSize(width: max((Double(e.width) * f).rounded(), 1), height: max((Double(e.height) * f).rounded(), 1))
+        return fastResize(image, to: size)
+    }
+
+    /// 軽い拡大・縮小。縮めるときは半分ずつ（線形の補間で 2×2 の平均になる）縮めてから寸法に合わせるので、
+    /// 一度に大きく縮めたときのちらつきが出にくい。左下が原点の画像を受け取り、左下が原点の画像を返す
+    static func fastResize(_ image: CIImage, to size: CGSize) -> CIImage? {
+        guard image.extent.width > 0, image.extent.height > 0, size.width >= 1, size.height >= 1 else { return nil }
+        var img = LookPhoto.atOrigin(image)
+        while img.extent.width >= size.width * 2 && img.extent.height >= size.height * 2 {
+            let half = CGRect(x: 0, y: 0, width: (img.extent.width / 2).rounded(.down), height: (img.extent.height / 2).rounded(.down))
+            img = img.clampedToExtent().transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5)).cropped(to: half)
+        }
+        let e = img.extent
+        let sx = size.width / e.width, sy = size.height / e.height
+        if abs(sx - 1) < 0.0001 && abs(sy - 1) < 0.0001 { return img }
+        return img.clampedToExtent().transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .cropped(to: CGRect(origin: .zero, size: size))
     }
 
     /// 長い辺が long になるように縮める（縦横の比は保つ）
@@ -317,9 +348,11 @@ enum EraRender {
         let sq = CIFilter.multiplyCompositing()
         sq.inputImage = input
         sq.backgroundImage = input
+        // ブロックの平均（コマごとに動くので軽い方法で縮める）
+        let blockSize = CGSize(width: max((e.width / size).rounded(.up), 1), height: max((e.height / size).rounded(.up), 1))
         guard let squared = sq.outputImage,
-              let mean = LookRender.scaled(input, by: 1 / size),
-              let meanSq = LookRender.scaled(squared, by: 1 / size) else { return nil }
+              let mean = fastResize(input, to: blockSize),
+              let meanSq = fastResize(squared, to: blockSize) else { return nil }
         func up(_ img: CIImage) -> CIImage {
             img.samplingNearest().transformed(by: CGAffineTransform(scaleX: size, y: size)).clampedToExtent().cropped(to: e)
         }
