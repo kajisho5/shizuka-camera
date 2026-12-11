@@ -323,6 +323,110 @@ def lut_picker(y, sel="しずか", strength=80):
 
 
 # ============================================================
+# 写り（F19：カメラ本体とレンズの写り・疑似）
+# ============================================================
+# 名前は写りの特徴だけで付ける。メーカー名・製品名・型番・それを思わせる色や形は使わない（docs/02 F19）。
+BODIES = [("ふんわり肌色", "肌を明るく、影をやわらかく", "#C9A08A"), ("硬めの報道", "明暗をはっきり、輪郭をくっきり", "#5A5F66"),
+          ("澄んだ青空", "青と緑をあざやかに、少し涼しく", "#4F86B8"), ("深みの色", "暗い所を締めて、色を濃く", "#6A4038"),
+          ("粒のフィルム", "細かい粒と、少しあせた色", "#8C8170")]
+LENSES = [("35mm 街角風", "少し広め。四隅をわずかに暗く", "35"), ("50mm F1.4 風", "背景を大きくぼかす。四隅を少し暗く", "50"),
+          ("やわらか人物風", "光をふわっとにじませ、背景をぼかす", "soft"), ("昔のレンズ風", "四隅を暗く、光のにじみと色のずれ", "old"),
+          ("映画風ボケ", "縦長の楕円のボケと、横に伸びる光", "cine")]
+
+
+def look_chip(cy, on=False, xr=424):
+    """プレビュー右下の「写り」ボタン。本体かレンズを選んでいるあいだは白地に黒（ほかの切り替えと同じ）。"""
+    w = 58
+    return chip(xr - w / 2, cy, "写り", fill=INK if on else PILL, size=13, w=w, fg="#000" if on else INK)
+
+
+def look_fx(x, y, w, h, uid):
+    """写りを当てたプレビューの近似（四隅を暗く＋暖かい色の薄い膜）。実装では Core Image で 1 コマずつ当てる。"""
+    return (f'<defs><radialGradient id="vg{uid}" cx="50%" cy="50%" r="72%"><stop offset="0.5" stop-color="#000" stop-opacity="0"/>'
+            f'<stop offset="1" stop-color="#000" stop-opacity="0.72"/></radialGradient></defs>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#D9A070" fill-opacity="0.13"/>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#vg{uid})"/>')
+
+
+def lens_swatch(x, y, kind, uid, s=52, r=12):
+    """レンズの見本（暗い面に、ボケの形と四隅の暗さを図で示す。写真や製品の絵は使わない）。"""
+    k = s / 52
+    b = (f'<defs><clipPath id="lc{uid}"><rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{r}"/></clipPath>'
+         f'<radialGradient id="lg{uid}" cx="50%" cy="50%" r="70%"><stop offset="{0.75 if kind == "35" else 0.45}" stop-color="#000" stop-opacity="0"/>'
+         f'<stop offset="1" stop-color="#000" stop-opacity="{0.95 if kind == "old" else 0.7}"/></radialGradient></defs>'
+         f'<g clip-path="url(#lc{uid})"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="#4A4038"/>')
+    discs = {"35": [(16, 18, 5), (34, 30, 4), (22, 38, 3)], "50": [(17, 19, 9), (35, 31, 8), (20, 39, 6)],
+             "soft": [(19, 21, 11), (35, 34, 10)], "old": [(17, 19, 8), (35, 31, 7), (21, 39, 5)],
+             "cine": [(16, 22, 6), (30, 30, 6), (42, 20, 5)]}[kind]
+    for dx, dy, rr in discs:
+        if kind == "cine":
+            b += f'<ellipse cx="{x+dx*k}" cy="{y+dy*k}" rx="{rr*k*0.62}" ry="{rr*k*1.5}" fill="#E8C9A0" fill-opacity="0.6"/>'
+        elif kind == "old":
+            b += f'<circle cx="{x+dx*k}" cy="{y+dy*k}" r="{rr*k}" fill="#E8C9A0" fill-opacity="0.2" stroke="#E8C9A0" stroke-opacity="0.75" stroke-width="{1.6*k}"/>'
+        else:
+            b += f'<circle cx="{x+dx*k}" cy="{y+dy*k}" r="{rr*k}" fill="#E8C9A0" fill-opacity="{0.35 if kind == "soft" else 0.6}"/>'
+    if kind == "cine":
+        b += f'<rect x="{x}" y="{y+37*k}" width="{s}" height="{2.4*k}" fill="#9CC4E8" fill-opacity="0.8"/>'
+    if kind == "soft":
+        b += f'<rect x="{x}" y="{y}" width="{s}" height="{s}" fill="#FFFFFF" fill-opacity="0.12"/>'
+    b += f'<rect x="{x}" y="{y}" width="{s}" height="{s}" fill="url(#lg{uid})"/></g>'
+    return b
+
+
+LOOK_H = 206   # 「写り」の帯の高さ
+
+
+def look_picker(y, tab="本体", body="ふんわり肌色", lens="50mm F1.4 風", strength=100, note=None, lens_off=False, uid="lk"):
+    """「写り」を選ぶ帯。上の切り替えで「本体／レンズ」を選び、見本の列・説明の 1 行・強さ。形は LUT の帯にそろえる。
+    lens_off：レンズの写りを使えない撮り方（同時撮影）のとき。見本を薄くし、理由を文で出す。"""
+    b = f'<rect x="12" y="{y}" width="416" height="{LOOK_H}" rx="24" fill="{PILL}"/>'
+    b += seg(y + 12, ["本体", "レンズ"], tab, x=24, w=392, bg=SURF)
+    b += f'<defs><clipPath id="lkclip{uid}"><rect x="12" y="{y+52}" width="416" height="92"/></clipPath></defs><g clip-path="url(#lkclip{uid})">'
+    off = lens_off and tab == "レンズ"
+    rows = [("なし", None, None)] + (BODIES if tab == "本体" else LENSES)
+    sel = None if off else (body if tab == "本体" else lens)
+    for i, (n, _, key) in enumerate(rows):
+        cx = 56 + i * 96
+        if cx - 26 > 428:
+            break
+        g = ""
+        if key is None:   # なし（当てない）：今の景色の見本
+            g += (f'<defs><linearGradient id="lkn{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B6656"/>'
+                  f'<stop offset="1" stop-color="#2E2520"/></linearGradient></defs>'
+                  f'<rect x="{cx-26}" y="{y+60}" width="52" height="52" rx="12" fill="url(#lkn{uid})"/>')
+        elif tab == "本体":
+            g += f'<rect x="{cx-26}" y="{y+60}" width="52" height="52" rx="12" fill="{key}"/>'
+            if n == "粒のフィルム":   # 粒の見本（点）
+                for k in range(14):
+                    g += f'<circle cx="{cx-20 + (k*17) % 41}" cy="{y+66 + (k*29) % 41}" r="1.1" fill="#000" fill-opacity="0.35"/>'
+        else:
+            g += lens_swatch(cx - 26, y + 60, key, f"{uid}{i}")
+        b += f'<g opacity="0.35">{g}</g>' if off and key is not None else g
+        on = (n == sel) or (off and key is None)
+        if on:
+            b += f'<rect x="{cx-30}" y="{y+56}" width="60" height="60" rx="15" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+        if cx + 30 <= 428:   # 右端で切れる見本は名前を出さない（スクロールすると出る）
+            b += T(cx, y + 134, n, 12, INK if on else DIM, 700 if on else 500, "middle", bg=PILL)
+    b += '</g>'
+    if note is None:
+        note = dict((n, d) for n, d, _ in BODIES + LENSES).get(body if tab == "本体" else lens, "")
+    b += T(32, y + 160, note, 13, INK if off else DIM, 500, bg=PILL)
+    # 強さ（本体・レンズそれぞれに持つ。今の切り替えの側の強さ）
+    b += T(32, y + 190, "強さ", 13, DIM, 600, bg=PILL)
+    if off:
+        b += T(408, y + 190, "―", 13, DIM, 600, "end", bg=PILL, font=NUM)
+        b += f'<line x1="72" y1="{y+186}" x2="344" y2="{y+186}" stroke="{FAINT}" stroke-width="4" stroke-linecap="round"/>'
+        return b
+    b += T(408, y + 190, f"{strength}%", 13, INK, 600, "end", bg=PILL, font=NUM)
+    x0, x1 = 72, 344
+    xk = x0 + (x1 - x0) * strength / 100
+    b += f'<line x1="{x0}" y1="{y+186}" x2="{x1}" y2="{y+186}" stroke="{FAINT}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<line x1="{x0}" y1="{y+186}" x2="{xk}" y2="{y+186}" stroke="{INK}" stroke-width="4" stroke-linecap="round"/>'
+    b += f'<circle cx="{xk}" cy="{y+186}" r="12" fill="{INK}"/>'
+    return b
+
+
+# ============================================================
 # 場面：書類（机の上の紙。架空の見本の文書）
 # ============================================================
 
@@ -408,7 +512,8 @@ def hud_bottom(y, left, right, bg=GROUND, right_fill=DIM):
 
 
 def camera_photo(state=""):
-    """S-01。state: '' / hud / portrait / lock / qr / timer / burst / empty / ax5 / noperm / front24"""
+    """S-01。state: '' / hud / portrait / lock / qr / timer / burst / empty / ax5 / noperm / front24
+    F19：look（「写り」の帯・本体）/ look-lens（帯・レンズ）/ lookon（当てている）/ look-raw（ProRAW。LUT と写りのボタンが出ない）"""
     if state == "noperm":
         return camera_noperm()
     b = ""
@@ -419,6 +524,9 @@ def camera_photo(state=""):
     if state == "hud24":
         fmt, zooms = "HEIF 24MP", ["0.5", "1", "2", "4"]
     ratio = {"r45": "4:5", "r11": "1:1", "r169": "16:9"}.get(state, "4:3")
+    looks = state in ("look", "look-lens", "lookon")
+    if state == "look-raw":
+        fmt = "ProRAW 48MP"
     b += scene(0, PY, 440, PH, "p")
     # 縦横比の切り抜き枠（縦持ち）。枠の外は暗くして、写らない範囲だと分かるようにする
     cx0, cy0, cw, ch = {"4:3": (0, PY, 440, PH), "4:5": (0, PY + 18.5, 440, 550), "1:1": (0, PY + 73.5, 440, 440),
@@ -432,11 +540,13 @@ def camera_photo(state=""):
     lut = "しずか" if state in ("lut", "luton") else None
     if lut:
         b += lut_tint(0, PY, 440, PH, lut)
-    if state not in ("portrait", "qr", "lock", "lut"):
+    if looks:
+        b += look_fx(0, PY, 440, PH, "p")
+    if state not in ("portrait", "qr", "lock", "lut", "look", "look-lens"):
         b += grid(cx0, cy0, cw, ch)
-    if state not in ("qr", "lut"):
+    if state not in ("qr", "lut", "look", "look-lens"):
         b += ic_level(220, 405)
-    b += top_row(fmt, timer_on=(state == "timer"), ratio=ratio)
+    b += top_row(fmt, timer_on=(state == "timer"), ratio=None if state == "look-raw" else ratio)
     hud = state in ("hud", "hud24")
     if hud:
         b += hud_top(PY, [("ISO", "125"), ("SS", "1/60"), ("WB", "4200K"), ("EV", "±0.0")])
@@ -479,11 +589,20 @@ def camera_photo(state=""):
     if state == "lut":
         # 帯は LUT ボタンの上に出す。LUT ボタンは見えたまま残り、もう一度押すと帯が閉じる
         b += lut_picker(486) + lut_chip(zy, lut)
+    elif state in ("look", "look-lens"):
+        # 「写り」の帯も LUT の帯と同じく、ボタンの行の上に出す。倍率は隠し、LUT と写りのボタンは残す
+        if state == "look":
+            b += look_picker(zy - 38 - LOOK_H, "本体")
+        else:
+            b += look_picker(zy - 38 - LOOK_H, "レンズ", note="四隅を少し暗く。背景のボケはポートレートで")
+        b += lut_chip(zy, lut) + look_chip(zy, on=True)
     else:
         lx = max(16, cx0 + 8)   # 切り抜く枠の内側に置く
         b += zoom_pill(zoom_cx(zooms, lut, lx), zy, zooms, zsel)
-        if state not in ("noperm",):
+        if state not in ("noperm", "look-raw"):
             b += lut_chip(zy, lut, x=lx)
+        if state == "lookon":
+            b += look_chip(zy, on=True)
     if hud:
         b += hud_bottom(724, "残り 2,418 枚" if state == "hud" else "残り 4,960 枚", "水平 0.3°")
     if state == "ax5":
@@ -536,13 +655,15 @@ def ic_swap(cx, cy, c=INK):  # rectangle.2.swap の近似（2 つの枠と入れ
 
 
 def camera_video(state=""):
-    """S-02。state: '' / hud / rec / rec-hud / warn / slow / spatial"""
+    """S-02。state: '' / hud / rec / rec-hud / warn / slow / spatial
+    F19：lookon（写りを当てたビデオ）/ dual-look（同時撮影で帯のレンズを開いた。レンズは使えない）"""
     dual = state.startswith("dual")
     rec = state.startswith("rec") or state == "warn" or state == "dual-rec"
     hud = state.endswith("hud") or state == "hud"
     b = scene(0, VY, 440, 782, "v")
     b += ic_level(220, 497)
-    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30", "luton": "4K 60 SDR", "dual": "同時 1080p 30"}.get(state, "4K 60 HDR")
+    fmt = {"slow": "1080p 240", "spatial": "空間 1080p 30", "luton": "4K 60 SDR", "dual": "同時 1080p 30",
+           "lookon": "4K 30 SDR", "dual-look": "同時 1080p 30"}.get(state, "4K 60 HDR")
     if rec:
         b += ic_silent(22, 70) + T(50, 85, "無音", 15, INK, 600)
         b += f'<rect x="160" y="62" width="120" height="34" rx="17" fill="{REC}"/>'
@@ -565,13 +686,21 @@ def camera_video(state=""):
     zy = 680 if hud else 700
     if state == "luton":
         b += lut_tint(0, VY, 440, 782, "しずか")
+    if state == "lookon":
+        b += look_fx(0, VY, 440, 782, "v")
     vl = "しずか" if state == "luton" else None
     vz = ["0.5", "1", "2", "4"] if state not in ("spatial", "slow") else (["1"] if state == "spatial" else ["0.5", "1"])
     if dual:
         vz = ["0.5", "1", "2"]   # 後ろのカメラだけ倍率を変える。選べる倍率は実機で確かめてから決める（F16）
     if not rec and state not in ("slow", "spatial"):   # スロー・空間ビデオでは LUT を使わない（2026-12-10 決定）。録画中は記録形式と同じく出さない（LUT を当てて録っているときは名前を押せない表示で残す。S-02-rec は LUT なし）
         b += lut_chip(zy, vl)
-    b += zoom_pill(zoom_cx(vz, vl) if not rec and state not in ("slow", "spatial") else 220, zy, vz, "1")
+    if state == "dual-look":   # 帯を開いているあいだ倍率は隠す（LUT の帯と同じ）
+        b += look_picker(zy - 38 - LOOK_H, "レンズ", lens_off=True,
+                         note="同時撮影のあいだ、レンズの写りは使えません。") + look_chip(zy, on=True)
+    else:
+        b += zoom_pill(zoom_cx(vz, vl) if not rec and state not in ("slow", "spatial") else 220, zy, vz, "1")
+    if state == "lookon":
+        b += look_chip(zy, on=True)
     if hud:
         b += hud_bottom(738, "残り 1 時間 52 分" if not rec else "残り 1 時間 39 分", "水平 0.3°", bg=PILL)
     if not rec:
@@ -855,8 +984,9 @@ def sheet_pal(mode):
     return p
 
 
-def settings(mode, ax5=False):
-    """S-07 設定（カメラから開くシート。閉じるボタンだけ。変えた設定はすぐに効く）"""
+def settings(mode, ax5=False, look=False):
+    """S-07 設定（カメラから開くシート。閉じるボタンだけ。変えた設定はすぐに効く）
+    look：F19 の「写り」の行を足した形（F19 が決まるまで、もとの S-07 は変えない）"""
     p = sheet_pal(mode)
     b = status_bar(p)
     b += glass_btn(40, 84, ic_xmark(40, 84, p["LABEL"]), p)
@@ -900,8 +1030,12 @@ def settings(mode, ax5=False):
          ["オンにすると、位置情報の使用を許可するかを尋ねます。"]),
         ("このアプリについて", [("使うときの注意", "", "chev"), ("バージョン", "1.0", "val")], None),
     ]
+    if look:
+        groups[0][1].insert(2, ("写り", "10 種類", "chev"))
     y = 128
     for title, rows, foot in groups:
+        if look and y > 860:   # 「写り」の行を足した分、最後のグループはスクロールの先（切れた文字を描かない）
+            break
         b += T(32, y + 18, title, 13, p["SUB"], 600, bg=p["BG"])
         y += 28
         b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*52}" rx="14" fill="{p["CELL"]}"/>'
@@ -958,6 +1092,34 @@ def lut_list(mode):
     for k, ln in enumerate(["読み込めるのは .cube 形式の 3D LUT です。", "LUT はこの端末の中だけに保存します。",
                             "写真とビデオ（SDR）に当てて保存します。", "ProRAW のあいだは使えません。"]):
         b += T(32, y + 84 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
+    return b
+
+
+def look_list(mode):
+    """S-10 写りの一覧（設定のシートの中で進む画面。F19）。内蔵だけなので、見るだけ（読み込み・削除はない）。"""
+    p = sheet_pal(mode)
+    b = status_bar(p)
+    b += glass_btn(40, 84, ic_chev_left(36, 84, p["LABEL"]), p)
+    b += T(220, 90, "写り", 17, p["LABEL"], 600, "middle", bg=p["BG"])
+    y = 116
+    for title, rows in (("本体（色・明暗・粒・輪郭）", BODIES), ("レンズ（ボケ・四隅の暗さ・ゆがみ・にじみ）", LENSES)):
+        b += T(32, y + 18, title, 13, p["SUB"], 600, bg=p["BG"])
+        y += 28
+        b += f'<rect x="16" y="{y}" width="408" height="{len(rows)*60}" rx="14" fill="{p["CELL"]}"/>'
+        for i, (n, sub, key) in enumerate(rows):
+            ry = y + i * 60
+            if i:
+                b += f'<line x1="76" y1="{ry}" x2="424" y2="{ry}" stroke="{p["SEP"]}" stroke-width="0.8"/>'
+            if key.startswith("#"):
+                b += f'<rect x="32" y="{ry+12}" width="36" height="36" rx="8" fill="{key}"/>'
+            else:
+                b += lens_swatch(32, ry + 12, key, f"s10{mode}{i}", s=36, r=8)
+            b += T(84, ry + 27, n, 17, p["LABEL"], 400, bg=p["CELL"])
+            b += T(84, ry + 47, sub, 13, p["SUB"], 400, bg=p["CELL"])
+        y += len(rows) * 60 + 12
+    for k, ln in enumerate(["特徴をまねた疑似の効果です。実際のカメラやレンズと", "同じ写りにはなりません。選ぶのはカメラ画面の「写り」です。",
+                            "ProRAW・スロー・空間ビデオ・書類では使えません。"]):
+        b += T(32, y + 14 + k * 18, ln, 13, p["SUB"], 400, bg=p["BG"])
     return b
 
 
@@ -1138,7 +1300,7 @@ def cam(name, body):
 def sys_screen(name, fn, **kw):
     for m in ("light", "dark"):
         p = PAL[m]
-        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith(("S-07", "S-09")) else p["BG"]
+        bg = p["PHOTO_BG"] if name.startswith("S-06") else sheet_pal(m)["BG"] if name.startswith(("S-07", "S-09", "S-10")) else p["BG"]
         write(f"iphone-large-{name}-{m}.svg", doc(W, H, bg, fn(m, **kw), name, island=ISLAND, home_fill=p["LABEL"]))
 
 
@@ -1165,6 +1327,13 @@ if __name__ == "__main__":
     sys_screen("S-08", onboarding)
     sys_screen("S-09", lut_list)
     sys_screen("S-08-ax5", onboarding, ax5=True)
+    # F19 写り（カメラ本体とレンズの写り・疑似）。F19 が決まるまで、もとのモックには「写り」のボタンを足さない
+    for st in ["look", "look-lens", "lookon", "look-raw"]:
+        cam(f"S-01-{st}", camera_photo(st))
+    for st in ["lookon", "dual-look"]:
+        cam(f"S-02-{st}", camera_video(st))
+    sys_screen("S-07-look", settings, look=True)
+    sys_screen("S-10", look_list)
     write("iphone-duo-outer-S-01.svg", duo_outer())
     write("iphone-duo-inner-landscape-S-01.svg", duo_inner())
     write("iphone-duo-inner-S-01.svg", duo_inner_portrait())
