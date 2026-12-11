@@ -172,3 +172,5 @@ such as recitals and meetings without disturbing others.
   設定（App/Screens/SettingsScreen.swift）のいちばん下の「プロの試験（P1〜P5）」の行と `proTest` の引数、
   カメラ画面（App/Screens/CameraScreen.swift）で渡している `ProTestHooks`、CameraModel の `proTesting`・`beginProTest`・`endProTest`。
   CaptureEngine の `ShutterSound` は本体の撮影でも使うので残す。
+- **プロの無音を実機で確かめる**（docs/03「プロ」の P16）：手動の明るさで撮る写真、RAW（合成なし）、ブラケット。
+  鳴るものがあれば、その撮り方を画面に出さないようにしてから提出する（確かめるまで提出に入れない）。

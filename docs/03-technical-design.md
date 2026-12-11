@@ -926,3 +926,87 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 
 まだ確かめていないこと：実機では何も動かしていない（ビルドが通ることだけ確かめた）。とくに、横持ちの判断（RotationCoordinator の値の届き方）と、
 ロック中の拡張に新しい項目が届くかは未確認。
+
+
+## プロ（F21〜F30。2026-12-11。実装した。実機での確認待ち）
+
+設計は docs/02 F21〜F30・docs/06、画面は design-spec §9 と見本 design/overview/pro-a-detail-1〜3.png。課金なし（購入の画面・StoreKit は作らない）。
+
+**実機で無音を確かめるまで提出に入れない**：手動の明るさで撮る写真（優先度「速度」）、RAW（合成なし）、ブラケット。
+どれも撮影の delegate の willCapturePhotoFor で `ShutterSound.suppress()` を通すが、Phase 0 で確かめた撮り方ではない。TestFlight で試せるように入れてある。
+鳴ったら、その撮り方を出さないようにしてから提出する（docs/05 §9）。
+
+### 作り
+
+- 型：App/Camera/ProTypes.swift（`CameraLens`・`LensStop`・`ManualValues`・`ManualRanges`・`ProState`・`ControlAssignment`・`PeakingColor`・`VideoMeter`・`AssistOptions`・`LUTLogMode`・`AudioLevel`・目盛りの表 `ProStops`）。
+- F21：AppSettings の `pro`・`proLens`・`proPhoto48`（覚える）。CameraModel の `proAllowedMode`（写真・ビデオ・スロー。ポートレート・前後同時・ロック中は不可）と `proActive`。
+  CaptureEngine はプロのとき背面のレンズ 1 本（`AVCaptureDevice.default(.builtInUltraWideCamera など)`）を使う。
+  レンズの画面の倍率は、まとめたカメラの `virtualDeviceSwitchOverVideoZoomFactors`（先頭に 1 を足す。`constituentDevices` と同じ順）× `displayVideoZoomFactorMultiplier`。
+  プロでは 24MP を使わない。48MP はそのレンズが出せるときだけ（記録形式のシートで HEIF 標準と選ぶ）。ピンチはそのレンズの中で 3 倍まで。
+  LUT は `lutAllowed` を `proActive` のときだけにした（選んだ LUT は設定に残る）。
+- F22〜F24：CaptureEngine の拡張（ファイルの末尾）。手動の値はキューの上の `manual` に持ち、組み直しのあと `carryManual` で §8.2 の決まりどおり持ち越す。
+  明るさは `setExposureModeCustom(duration:iso:)`。片方だけ手動は、もう片方に iOS 27 の `AVCaptureDevice.autoExposureDuration`／`autoISO` を渡す（Apple の説明の「優先」の方式）。
+  端の値はフォーマットの `min/maxExposureDuration` そのもの（外を渡すと例外）。ビデオのシャッター速度は 1 コマの長さ（`activeVideoMinFrameDuration`）まで。
+  手動の明るさのあいだだけ写真の `photoQualityPrioritization` を `.speed`（Apple：custom の値を守らせるには speed）。
+  ピントは `setFocusModeLocked(lensPosition:)`（`isLockingFocusWithCustomLensPositionSupported` のときだけ）。
+  WB は `deviceWhiteBalanceGains(for:)` で倍率に直し、3 色とも 1〜`maxWhiteBalanceGain` に入るときだけ `setWhiteBalanceModeLocked(with:)`（外は例外なので、変えずに理由を出す）。
+  目盛りの色温度は 2600〜8000K のうち色かぶり 0 で範囲に入るものだけ。「いまの色で固定」は `deviceWhiteBalanceGains` を `temperatureAndTintValues(for:)` で直して手動の値にする。
+  タップ・被写体の変化（subjectArea）は、手動のピント・明るさを変えない（測る場所だけ替える）。手動から自動に戻した値だけ自動の方式に戻す（タップの AE/AF ロックを外さないため）。
+- 画面：App/Screens/ProControls.swift。`ProTopBand`（数値の帯。ビデオは SS を角度、両方手動は EV を「露出計」）、`ProStrip`（操作の帯。カードは幅 416・角丸 24・ガラス）、
+  `ProRuler`（目盛り。左右になぞる・「−」「＋」・VoiceOver の上下スワイプ）、`ProMeter`（露出計。`exposureTargetOffset`）、`ProViewStrip`（表示の帯）。
+  操作の帯・表示の帯・LUT・写りの帯は同時に 1 つ。帯を開いているあいだレンズのカプセルを隠す。ピントの目盛りに触れているあいだプレビューを 3 倍（線・水準器を隠し「拡大 3×」）。
+- F25：App/Camera/Assist.swift の `AssistAnalyzer`。プロで確認の表示のどれかがオンのときだけ、別の AVCaptureVideoDataOutput（`deliversPreviewSizedOutputBuffers`、縦向き、前面は左右反転）をつなぐ。
+  0.12 秒ごとに間引き、Core Image（`colorControls` で明るさだけ→`edges`＋`colorThreshold` で縁取り、`colorThreshold`＋`stripesGenerator`＋`blendWithMask` で縞）で描いて画面に重ねる。
+  分布と波形は 128 幅に縮めた明るさを 8 ビットで読んで数える。色の管理はしない（記録の値そのもので白とびを見る）。つなげない構成では表示の帯に理由を出す。録画中は組み直さない（止めたらつなぐ）。
+- F26：プロのレンズ 1 本・ProRAW オフのとき `availableRawPhotoPixelFormatTypes` から `isBayerRAWPixelFormat` の形式を探す（標準の大きさのフォーマットで、レンズごとに覚える）。
+  撮るのは `AVCapturePhotoSettings(rawPixelFormatType:)`。DNG は ProRAW と同じく写真アプリに入れる（切り抜き・LUT・写りをしない）。
+- F27：`AVCapturePhotoBracketSettings(rawPixelFormatType:processedFormat:bracketedSettings:)`。3 枚が `maxBracketedCapturePhotoCount` 以下のときだけ出す。
+  手動の明るさのあいだは `AVCaptureManualExposureBracketedStillImageSettings`（シャッター速度を半分・そのまま・倍。範囲の外は ISO で補う）、
+  自動のあいだは `AVCaptureAutoExposureBracketedStillImageSettings`（−1・0・＋1）。フラッシュ・自動の手ぶれ補正・Live Photos は触らない（Apple：併用できない）。受け取りは `BracketProcessor`。
+- F28：シャッター角度＝360 × fps × 秒。音声のレベルは録画の出力の音声のつなぎの `audioChannels` の `averagePowerLevel`（棒）と `peakHoldLevel`（0 dB で黄）。
+  Log で LUT を「表示だけ」：記録は MovieFileOutput（Log のまま）、LUT の出力（lut.videoOutput）はプレビューだけ。録画の開始は `lutMonitor` のとき MovieFileOutput の道を通る。
+  つなげない構成では理由を出し、記録は Log のまま。LUT の帯に「LUT の当て方」（既定は表示だけ）。Log のあいだ「写り」は出さない（いままでどおり）。
+- F29：App/Camera/ExternalStorage.swift。`AVExternalStorageDeviceDiscoverySession.shared` の `externalStorageDevices` を見て、つながっている機器を 1 つ選ぶ。
+  録る前に許可（`requestAccess()`）と `nextAvailableURLs(withPathExtensions: ["mov"])`、`startAccessingSecurityScopedResource()`。終わったら止める。写真アプリには入れず、保存した名前を知らせる。
+  録画に向かない理由は iOS 27 の `reasonsNotRecommendedForCaptureUse` を言葉にして出す。
+- F30：プロのあいだ、`session.supportsControls` なら `AVCaptureSystemExposureBiasSlider` か `AVCaptureSlider`（ISO・シャッター速度・ピント・色温度）を 1 つ足す。
+  つまみの動きはセッションのキューで受けて手動の値にする。画面で変えた値はつまみに映す（範囲の中だけ）。delegate（`setControlsDelegate`）を渡す（渡さないと働かない）。全画面の表示のあいだは操作の帯を閉じる。
+- 設定（S-07）：撮影の節の先頭に「撮り方」、節「プロの表示」（縁取りの色・縞の明るさ・ビデオの明るさの表示・カメラコントロール（対応機種だけ））。
+
+### 見本と違えた点
+
+- プロのあいだのピンチは、レンズの中だけ 3 倍まで許した（design-spec の未確認の項目。実機で決める）。
+- 数値の帯の幅が足りないときの (2)「値を 3 つにして EV とピントをメニューへ」と、あふれメニュー（残す順）は作っていない（いまの画面にあふれメニューが無いため）。(1) 420pt 未満で「表示」を記号だけにするのは作った。
+- iPad・Duo のプロの並びは iPhone と同じ（特別な並びは作っていない）。
+- シャッター角度の目盛りは 22.5° ごと（数字は 90° ごと）。見本は 90・180・270・360 の数字だけ。
+- 表示の帯の下に注意の 1 行（「どれもプレビューに重ねるだけで…」、つなげないときはその理由）を足した。
+- カメラコントロールの選び方に「割り当てない」を足した。設定の注記は、行が対応機種だけに出るので「（プロのとき）」にした。
+- 外部ストレージに録るとき、記録形式のボタンに「・外部」と出す（見本に無い）。
+
+### Apple の資料で確かめたこと（資料の JSON を読んだ）
+
+autoExposureDuration・autoISO（iOS 27）、setExposureModeCustom（custom の値を写真で守らせるには speed）、exposureTargetBias（custom では測るほうだけに効く）、
+setFocusModeLocked(lensPosition:)、setWhiteBalanceModeLocked(with:)（倍率は 1〜maxWhiteBalanceGain、外は例外）、currentWhiteBalanceGains、
+AVCapturePhotoBracketSettings の初期化と枚数の上限、manual／auto のブラケットの作り方、maxBracketedCapturePhotoCount、
+deliversPreviewSizedOutputBuffers（automaticallyConfiguresOutputBufferDimensions を先に false）、AVCaptureAudioChannel の averagePowerLevel・peakHoldLevel、
+AVExternalStorageDevice（許可・nextAvailableURLs は security-scoped・freeSize・displayName・reasonsNotRecommendedForCaptureUse）、
+AVCaptureSlider（setActionQueue・value は範囲の中だけ・localizedValueFormat は %@ だけ）、AVCaptureSystemExposureBiasSlider、AVCaptureSessionControlsDelegate の 4 つのメソッド。
+
+確かめられなかったこと：片方だけ手動（優先の方式）で露出補正が明るさに効くか。VideoDataOutput を 2 つ（LUT と確認の表示）同時につなげるか、
+MovieFileOutput（ProRes Log）と VideoDataOutput を同時につなげるか（canAddOutput で決め、つなげなければ理由を出す作り）。
+つまみの動きを受けるキューが「カメラと同じ排他の実行の場」に当たるか（isSameExclusiveExecutionContext の資料が読めなかった。セッションのキューを渡した）。
+ブラケットで maxPhotoDimensions を指定してよいか（資料に禁止の記述は無い）。外部ストレージに Info.plist の項目が要るか（見つからなかった）。
+
+### iPhone で確かめること（プロ）
+
+- P16 無音（いちばん先）：プロで手動の明るさ（片方・両方）の写真、RAW（合成なし）、ブラケット（自動・手動の明るさ）、各レンズ。マナーモードのオン・オフ。鳴ったものは提出に入れない。
+- P17 切り替え：おまかせ → プロでいまの倍率に近いレンズになるか。レンズのボタンの数字（0.5・1・4 など）が機種の値と合うか。レンズを替えると「ピントは自動です」が 2 秒出るか。
+  書類・ポートレート・シネマティック・空間ビデオ・前後同時・録画中・ロック画面で「プロ」が出ないか。プロ → おまかせで LUT が外れ、戻すとまた当たるか。
+- P18 手動の値：シャッター速度・ISO・片方だけ手動・露出計・ピント・WB（プリセット・色温度・色かぶり・いまの色で固定）が写真に効くか（写真アプリの「情報」の値）。
+  48MP・HEIF 標準・ビデオ・スローに替えたときに範囲に収まるか、使えないと 1 行出るか。ピントの拡大 3× と縁取り。VoiceOver の上下スワイプ。
+- P19 確認の表示：縁取り・縞・分布・波形が出て、撮った写真・ビデオに入っていないか。重さ（コマ落ち・発熱）。つなげない記録形式（4K 60 Log など）で理由が出るか。
+- P20 ビデオ：角度の帯の秒の値、音声のレベル（−12・−6 の目印、大きな音で黄）、Log で LUT「表示だけ」のとき記録が Log のままで無音か、プレビューの色が LUT か。
+- P21 外部ストレージ：USB-C の SSD をつないで記録先が出るか、許可の画面、録ったファイルが SSD の DCIM に入るか、抜いたとき。
+- P22 カメラコントロール（対応機種）：割り当てた値がなぞって変わるか、画面の帯と値が合うか、押して撮るのは今までどおりか。
+
+まだ確かめていないこと：実機では何も動かしていない（ビルドが通ることだけ確かめた）。縁取りのしきい値（0.3）と強さ、波形の濃さ、WB のプリセットの値は仮。
