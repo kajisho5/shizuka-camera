@@ -324,3 +324,125 @@ PhotoCapture は「写真出力＋撮影直前のシステム音の破棄」を�
 - 前後の切り替えは裏返す動きを付ける（「視差効果を減らす」がオンなら付けない）。48MP の 0.5 倍の付け替えとモードの変更はぼかしだけ。
 - 合図が来なくても 1.5 秒で必ず消す。
 - 実機で確かめること：ぼかしに直前の画が映るか（snapshotView がプレビューの層を写すか）、LUT・前後同時のときの見え方、体感。
+
+## F19 写り（写真）（2026-12-11。段階 1・2 を実装。実機での確認待ち）
+
+仕様は docs/02 F19、画面は design/design-spec.md §8。ビデオ（段階 3・4）はまだ作っていない（ビデオでは「写り」のボタンを出さない）。
+
+### 作り
+
+| ファイル | 役目 |
+|---|---|
+| App/Camera/Look.swift | 本体 5 つ・レンズ 5 つの数値（BodyLook・LensLook・LensSpec）と、いま当てる写り（LookSelection） |
+| App/Camera/LookKernels.metal | 計算のもと（Core Image の Metal カーネル）。project.yml の `-fcikernel` で組み込む |
+| App/Camera/LookRender.swift | レンズ（ゆがみ・にじみ・光の筋・色のずれ・四隅の暗さ）と本体（色・輪郭・粒）。写真への当て方（LookPhoto・LookWorker） |
+| App/Camera/LookBokeh.swift | 背景のボケ（奥行きを読む → ボケの円の大きさ → 層に分けて重ねる） |
+| App/Screens/LookControls.swift | 「写り」のボタン・帯・設定の一覧（S-10） |
+
+- 重ねる順は仕様どおり：切り抜き → レンズ（ゆがみ → 背景のボケ → にじみ・光の筋 → 色のずれ → 四隅の暗さ）→ 本体（色 → 輪郭 → 粒）→ LUT。
+- プレビューは LUT と同じ経路（LUTPipeline → FramePresenter）で、LUT の手前に同じ計算（LookRender.preview）を通す。
+  写真は LookPhoto が 1 回で切り抜き・写り・LUT を当てて、同じ形式で書き直す（PhotoLUT と同じ作り）。
+- 大きさはすべて画像の辺（短い辺・対角）に対する割合で持つので、プレビューと写真で同じ見え方になる。
+- 計算は線形の光（拡張線形 sRGB、半精度の浮動小数）で行う。にじみ・ボケは光の足し算なので、線形でないと明るい所が正しく広がらない。
+- 強さは「当てた画像と元の画像を混ぜる」のではなく、レンズの数値そのもの（ゆがみの量・ボケの大きさなど）に掛ける
+  （混ぜると、ゆがみで二重の像になるため）。本体の色だけは色の表（33×33×33）を LUT と同じ部品で混ぜる。
+- 写真の加工は 1 枚ずつ順に行う（LookWorker）。連写でも同時に何枚も加工しない。
+- 加工に失敗したら、当てずに（LUT・切り抜きは今までどおり当てて）保存し、「写りを当てられなかったので、そのまま保存します」と出す。
+- 計算のもと（default.metallib）を読めなかったときは「写り」のボタンを出さない。
+- ロック中のカメラ（拡張）では出さない（選んだ写りは拡張に渡していない）。
+
+### ポートレート（背景のボケ）
+
+- モードの列に「ポートレート」（書類と写真の間）。奥行きを取れるカメラがある機種だけ出す。中身は写真のモードの種類（ビデオの「スロー」と同じ持ち方）。
+- カメラ：背面は 2 つのカメラの組（builtInDualWideCamera、無ければ builtInDualCamera）、前面は TrueDepth。
+- 撮り方は今までの写真と同じ（AVCapturePhotoOutput.capturePhoto。音を消す仕組みも同じ）。違いは、出力と撮影の設定で奥行きを有効にするだけ。
+  奥行きは写真のファイルには入れず（embedsDepthDataInPhoto = false）、AVCapturePhoto.depthData を計算に使って捨てる。
+- **寸法は機種の標準（12MP）にした。** 48MP で奥行きを一緒に取れるかを確かめられていないため（Apple の説明は 12MP の形）。
+  ProRAW と連写はポートレートでは使わない。QR の読み取りもしない。
+- 倍率：奥行きを取るあいだ使える倍率は決まっている（supportedVideoZoomRangesForDepthDataDelivery）。
+  範囲の外にすると例外になると Apple の説明にあるので、ポートレートでは倍率をその範囲に丸め、滑らかに変える動きは使わない。
+  倍率のボタンは範囲の下の端（と、範囲が続いていればその 2 倍）だけを出す。
+- **プレビューには背景のボケを出さない。** ボケ以外（本体・四隅の暗さなど）は出す。代わりに上の帯で
+  「撮ると背景がぼけます（画面には出ません）」「「写り」でレンズを選ぶと、背景がぼけます」「奥行きを取れません。背景のボケなしで撮ります」と伝える。
+  理由：プレビュー用の粗い奥行き（AVCaptureDepthDataOutput）を足すと、出力が増えてカメラの組み立てが変わり、無音と安定を確かめ直す所が増える。
+  また、粗い近似のボケは写真のボケと見え方が合わない。実機で写真のボケを確かめてから、プレビューの近似を足すかを決める。
+
+### ボケの計算（LookBokeh）
+
+1. **ボケの円の大きさ（薄いレンズの式）**
+   ピントの距離 s、物の距離 d、焦点距離 f、絞り値 N のとき、像の上のボケの円の直径は
+   `c = (f² / N) × s / (s − f) × |1/s − 1/d|`。
+   - 奥行きは視差（1/距離。単位 1/m）で届くので、`|1/s − 1/d|` は視差の引き算でそのまま出る。
+   - f は「35mm 判に換算した、いまの画角の焦点距離」（写真の EXIF の値。無ければ 24mm × 倍率）。N はレンズごとの絞り値（F1.2〜F2.0）。
+     つまり「その画角を 35mm 判のカメラとそのレンズで撮ったら、ボケの円が像の上で何 mm になるか」を計算している。
+   - c を 35mm 判の対角（43.27mm）で割ると、画像の対角に対する割合になる。これに画像の対角の画素数を掛けて、画素の半径にする。
+   - 上限は対角の 4%（それ以上は計算の時間が延びるため）。強さはこの半径に掛ける。
+2. **ピントの位置**：タップで合わせた点 → 無ければ、いちばん大きい顔（Vision）→ 無ければ中央。その周りの視差の中央値を s にする。
+3. **奥行きの境目を写真に合わせる**：奥行きは写真より粗いので、写真の色が近い画素どうしで視差をならして、境目を写真の縁に寄せる（bokehRefine）。
+4. **明るい点を玉にする**：ぼかす前に、線形の光で 0.8 より明るい所を持ち上げる（`y + a(y − 0.8)²`。1.0 で 6 倍）。
+   写真では白く飛んだ所は本当はもっと明るかったはずなので、それを推定で戻してからぼかす。ぼかしたあとで逆の式で戻す。
+5. **ボケの形**（bokehBlur。円の中の点を集める）
+   - 丸い絞り：円の中を同じ重みで集める。
+   - 口径食（レモン形）：画面の中心から離れるほど、中心の向きにずらしたもう 1 つの円との重なりだけを集める。四隅で欠ける。
+   - 輪のボケ（昔のレンズ風）：円のふちに近い所の重みを上げる。やわらかいボケ（人物風）：ふちへ向かって重みを下げる。
+   - 縦長の楕円（映画風）：円を横に 1/1.5 に縮める（縦横 1.5:1）。
+6. **手前と奥を分ける**：ボケの半径ごとの層（1.25 画素から 1.33 倍ずつ、片側 12 層まで）に画素を振り分け、層ごとに形で集めて、遠い層から順に重ねる。
+   - 奥の層には、ピントの合った物や手前の物の画素は入らない。だから、ピントの合った物の色が背景へにじみ出ない。
+   - 重ねたあと、届いた光の重みで割る。だから、ピントの合った物の縁に暗いふちが出ない。
+   - ピントの合った所（半径 1.25 画素未満）は元の画素をそのまま使う。
+   - 手前のボケは不透明度つきで上に重ねる（手前の物の縁はピントの合った物の上へ半透明に広がる）。
+     手前の物の後ろは写っていないので、周りの色を広げて埋める。
+7. **大きい写真での工夫**：ボケは長い辺 2016 画素に縮めた画像で計算する（12MP で 1/2、48MP で 1/4）。
+   仕上げで元の大きさに戻し、ピントの合った所は元の画素を使う。ぼけている所は細かさが要らないので、縮めても見え方は変わらない。
+   半径が 10 画素を超える層は、さらに縮めてから集める（1 回に集める点の数を一定にする）。
+   途中の画像は層ごとにバッファへ描いて確定する（計算のつながりを長くしない。メモリを増やさない）。
+   手元の試作（Python）で、ふちに暗い線が出ないこと・手前の細い物が半透明にぼけることを画像で確かめた。iPhone の上ではまだ動かしていない。
+
+### 分かっている限界
+
+- 背面の 2 つのカメラの奥行きは「相対的」な精度（Apple の説明：個々の点は実際の距離の良い推定ではない）。
+  ボケの大小の順は合うが、大きさが実物のレンズと同じになるとは限らない。前面（TrueDepth）は絶対の精度。
+- 奥行きの地図は粗い（数百画素）。髪の毛や細い物の縁は乱れることがある。人物の切り抜き（portraitEffectsMatte）は使っていない。
+- LiDAR は使っていない（2 つのカメラの組と TrueDepth だけ）。
+- 測れた所が半分に満たない奥行きは使わず、「奥行きを取れなかったので、背景のボケなしで保存します」と出してボケ以外を当てる。
+- iPhone 自身のレンズのピント位置と、計算上のピント位置（タップ点・顔・中央）がずれると、元から少しぼけている所が残る。
+- 「mm」の付くレンズを選ぶと 1 回だけ倍率を動かす（35mm→1.5 倍、50mm→2 倍）。前面では動かさない。ポートレートでは使える倍率に丸める。
+
+### 使った Apple の部品（公式の説明で確かめたもの）
+
+- 奥行きつきの写真：https://developer.apple.com/documentation/avfoundation/capturing-photos-with-depth
+- https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isdepthdatadeliverysupported
+- https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isdepthdatadeliveryenabled
+- https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/isdepthdatadeliveryenabled
+- https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/embedsdepthdatainphoto
+- https://developer.apple.com/documentation/avfoundation/avcapturephoto/depthdata
+- 使える倍率：https://developer.apple.com/documentation/avfoundation/avcapturedevice/format/supportedvideozoomrangesfordepthdatadelivery
+- 奥行きの型・精度：https://developer.apple.com/documentation/avfoundation/avdepthdata/converting(todepthdatatype:) ・
+  https://developer.apple.com/documentation/avfoundation/avdepthdata/depthdatamap ・
+  https://developer.apple.com/documentation/avfoundation/avdepthdata/depthdataaccuracy
+- 熱の状態：https://developer.apple.com/documentation/avfoundation/avcapturedevice/systempressurestate-swift.property
+- Core Image のカーネル：https://developer.apple.com/documentation/coreimage/cikernel/init(functionname:frommetallibrarydata:) ・
+  https://developer.apple.com/documentation/coreimage/cikernel/apply(extent:roicallback:arguments:) ・
+  https://developer.apple.com/documentation/coreimage/cicolorkernel/apply(extent:arguments:) ・
+  https://developer.apple.com/documentation/coreimage/ciwarpkernel/apply(extent:roicallback:image:arguments:)
+- 計算の色と形式：https://developer.apple.com/documentation/coreimage/cicontextoption/workingcolorspace ・
+  https://developer.apple.com/documentation/coreimage/cicontextoption/workingformat
+- 向き：https://developer.apple.com/documentation/coreimage/ciimage/oriented(_:)
+- 顔：https://developer.apple.com/documentation/vision/vndetectfacerectanglesrequest
+
+確かめたのは「その仕組みがあり、説明がそう書いている」ことまで。この機種で実際に動くか・音・速さは下のとおり未確認。
+
+### 実機で確かめてほしいこと（F19 写真）
+
+1. **ポートレートで撮るときに音が鳴らないか**（背面・前面。奥行きつきの撮影は Phase 0 で確かめていない）。鳴るならポートレートは出さない。
+2. モードの列に「ポートレート」が出るか。切り替えたとき落ちないか。倍率のボタンに何が出るか（使える倍率）。保存される寸法。
+3. ポートレートでレンズを選んで撮った写真に、背景のボケが付くか。確かめる所：
+   人物の縁（髪・肩）が乱れないか、ピントの合った物のまわりに暗いふちやにじみが無いか、手前の物がぼけるか、
+   夜の明かりが玉になるか、四隅の玉がレモン形か（50mm F1.4 風）、輪になるか（昔のレンズ風）、縦長か（映画風ボケ）。
+4. ボケの大きさが自然か（強すぎる・弱すぎる）。レンズごとの差が分かるか。タップした所にピントが合うか。
+5. 撮ってから保存されるまでの時間（ポートレート、48MP の写真）。途中で落ちないか（メモリ）。連写で写りを当てたときの待ち。
+6. 写真のモードで、本体 5 つ・レンズ 5 つの見え方が狙いどおりか。プレビューと保存した写真が同じに見えるか。
+7. プレビューが重くならないか（カクつき・発熱）。熱くなったとき注意の帯が出るか。
+8. 「35mm 街角風」「50mm F1.4 風」を選んだとき倍率が 1.5・2 倍に動くか（48MP のあいだ 1.5 倍にできるか）。
+9. 強さ・選んだ写り・帯で見ていた側が、次の起動で戻るか。VoiceOver の読み上げ。
+10. LUT と一緒に選んだとき、縦横比を変えたときの写真。
