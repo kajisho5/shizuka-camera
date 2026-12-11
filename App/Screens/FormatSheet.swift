@@ -84,24 +84,27 @@ struct FormatSheet: View {
                 Text(photoNote)
                     .foregroundStyle(Theme.secondaryText)
             }
-            if (cam.rawAvailable || settings.raw) && !cam.portrait {
+            if (cam.rawAvailable || settings.raw || bayerChoice) && !cam.portrait {
                 Section {
-                    Picker("形式", selection: $settings.raw) {
-                        Text("HEIF").tag(false)
-                        Text("ProRAW").tag(true)
+                    Picker("形式", selection: formatBinding) {
+                        Text("HEIF").tag(PhotoFileKind.heif)
+                        if cam.rawAvailable || settings.raw {
+                            Text("ProRAW").tag(PhotoFileKind.proRAW)
+                        }
+                        if bayerChoice {
+                            Text("RAW（合成なし）").tag(PhotoFileKind.bayer)
+                        }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 } header: {
                     Text("形式")
                 } footer: {
-                    Text(settings.raw
-                         ? "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
-                         : "ProRAW にすると、色を後で整えられる DNG で保存します。")
+                    Text(formatNote)
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !settings.raw || cam.portrait {
+            if (!settings.raw && !model.bayerOn) || cam.portrait {
                 Section {
                     Picker("縦横比", selection: $settings.aspect) {
                         ForEach(AspectRatio.allCases) { Text($0.rawValue).tag($0) }
@@ -117,21 +120,80 @@ struct FormatSheet: View {
             }
             if !cam.portrait {
             Section {
-                Picker("撮り方", selection: $settings.burst) {
-                    Text("1 枚").tag(false)
-                    Text("連写").tag(true)
+                Picker("撮り方", selection: shootBinding) {
+                    Text("1 枚").tag(ShootKind.single)
+                    Text("連写").tag(ShootKind.burst)
+                    if bracketChoice {
+                        Text("ブラケット").tag(ShootKind.bracket)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
             } header: {
                 Text("撮り方")
             } footer: {
-                Text(settings.burst ? "シャッターを押し続けているあいだ連写します。短く押すと 1 枚です。タイマーを使うときは 1 枚です。"
-                                    : "連写にすると、シャッターを押し続けているあいだ続けて撮ります。")
+                Text(shootNote)
                     .foregroundStyle(Theme.secondaryText)
             }
             }
         }
+    }
+
+    // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
+
+    private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
+    private enum ShootKind: Hashable { case single, burst, bracket }
+
+    /// RAW（合成なし）を出すか：プロのレンズ 1 本で、そのレンズに Bayer の形式があるとき
+    private var bayerChoice: Bool { cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
+
+    /// ブラケットを出すか：プロの写真で、この構成で 3 枚以上撮れるとき
+    private var bracketChoice: Bool {
+        cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
+    }
+
+    private var formatBinding: Binding<PhotoFileKind> {
+        Binding {
+            if settings.raw { return .proRAW }
+            return model.bayerWanted ? .bayer : .heif
+        } set: { kind in
+            settings.raw = kind == .proRAW
+            settings.proBayer = kind == .bayer
+        }
+    }
+
+    private var shootBinding: Binding<ShootKind> {
+        Binding {
+            if model.proActive && settings.bracket { return .bracket }
+            return settings.burst ? .burst : .single
+        } set: { kind in
+            settings.burst = kind == .burst
+            settings.bracket = kind == .bracket
+        }
+    }
+
+    private var formatNote: String {
+        if settings.raw {
+            return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
+        }
+        if model.bayerWanted {
+            return cam.pro.bayer
+                ? "RAW（合成なし）は、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
+                : "このレンズでは RAW（合成なし）を撮れません。HEIF で撮ります。"
+        }
+        return bayerChoice
+            ? "ProRAW と RAW（合成なし）は、色を後で整えられる DNG で保存します。RAW（合成なし）は重ねる処理を通しません。"
+            : "ProRAW にすると、色を後で整えられる DNG で保存します。"
+    }
+
+    private var shootNote: String {
+        if model.proActive && settings.bracket {
+            return bracketChoice && cam.pro.bracketMax >= CaptureEngine.bracketStops.count
+                ? "1 回押すと、明るさを −1・0・＋1 段変えて 3 枚撮ります。手動の明るさのあいだはシャッター速度で変えます。"
+                : "この記録形式ではブラケットを撮れません。1 枚ずつ撮ります。"
+        }
+        return settings.burst ? "シャッターを押し続けているあいだ連写します。短く押すと 1 枚です。タイマーを使うときは 1 枚です。"
+                              : "連写にすると、シャッターを押し続けているあいだ続けて撮ります。"
     }
 
     private var aspectNote: String {

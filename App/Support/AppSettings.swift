@@ -56,6 +56,8 @@ final class AppSettings {
         static let zebraLevel = "pro.zebraLevel"
         static let videoMeter = "pro.videoMeter"
         static let lutLogMode = "pro.lutLogMode"
+        static let proBayer = "pro.bayer"
+        static let bracket = "pro.bracket"
     }
 
     private let defaults: UserDefaults
@@ -170,6 +172,10 @@ final class AppSettings {
     var videoMeter: VideoMeter { didSet { defaults.set(videoMeter.rawValue, forKey: Key.videoMeter) } }
     /// Log で録るときの LUT の当て方（F28）
     var lutLogMode: LUTLogMode { didSet { defaults.set(lutLogMode.rawValue, forKey: Key.lutLogMode) } }
+    /// RAW（合成なし。F26）を選んでいる（プロの写真だけで効く）
+    var proBayer: Bool { didSet { defaults.set(proBayer, forKey: Key.proBayer) } }
+    /// 撮り方のブラケット（F27。プロの写真だけで効く）
+    var bracket: Bool { didSet { defaults.set(bracket, forKey: Key.bracket) } }
 
     func lookStrength(_ b: BodyLook) -> Double { lookStrengths[LookSelection.key(b)] ?? 1 }
     func lookStrength(_ l: LensLook) -> Double { lookStrengths[LookSelection.key(l)] ?? 1 }
@@ -191,6 +197,7 @@ final class AppSettings {
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
             Key.peaking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
             Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
+            Key.proBayer: false, Key.bracket: false,
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -241,6 +248,8 @@ final class AppSettings {
         zebraLevel = ProStops.zebraLevels.contains(z) ? z : 95
         videoMeter = VideoMeter(rawValue: defaults.string(forKey: Key.videoMeter) ?? "") ?? .waveform
         lutLogMode = LUTLogMode(rawValue: defaults.string(forKey: Key.lutLogMode) ?? "") ?? .monitor
+        proBayer = defaults.bool(forKey: Key.proBayer)
+        bracket = defaults.bool(forKey: Key.bracket)
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、

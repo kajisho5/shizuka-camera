@@ -121,6 +121,7 @@ struct CameraScreen: View {
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
+        .onChange(of: settings.proBayer) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // LUT の帯は、モードを替えたとき・シートを開いたとき・ビューアへ行ったときに閉じる（design-spec §2）
         // 「写り」の帯（F19）も同じときに閉じる
@@ -264,7 +265,7 @@ struct CameraScreen: View {
     }
 
     /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
-    private var showsAspect: Bool { settings.mode == .photo && !model.cam.raw }
+    private var showsAspect: Bool { settings.mode == .photo && !model.cam.raw && !model.bayerOn }
 
     /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9
     private var aspectChip: some View {

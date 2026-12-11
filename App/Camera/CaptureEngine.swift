@@ -196,7 +196,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var device: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
-    private var processors: [Int64: PhotoProcessor] = [:]
+    private var processors: [Int64: any AVCapturePhotoCaptureDelegate] = [:]
     private var recorder: MovieRecorder?
     private var state = CameraState()
     private var config: CaptureConfig?
@@ -209,6 +209,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var in48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
+    /// RAW（合成なし）で撮るときの形式（F26。撮らないときは nil）
+    private var bayerType: OSType?
+    /// レンズごとに Bayer の RAW の形式があるか（標準の大きさのフォーマットで調べた結果）
+    private var bayerByDevice: [String: Bool] = [:]
+    /// 「撮れません」を伝えたレンズ（同じレンズで何度も出さない）
+    private var bayerNoteDevice: String?
     /// Log を LUT の色で見ているあいだ（記録は MovieFileOutput）
     private var lutMonitor = false
     /// 確認の表示（F25）のコマを受け取る出力と解析
@@ -522,7 +528,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             } else if let proDevice {
                 // プロ：選んだレンズ 1 本。48MP はそのレンズが出せるときだけ（出せなければ機種の標準の大きさ）
                 target = proDevice
-                photoRes = c.pro48 && Self.format(of: proDevice, photo: PhotoResolution.mp48.dimensions) != nil ? .mp48 : nil
+                // RAW（合成なし。F26）は機種の標準の大きさ（プロの試験 P3 と同じ。48MP のフォーマットには形式が無いことがある）
+                photoRes = !c.bayer && c.pro48 && Self.format(of: proDevice, photo: PhotoResolution.mp48.dimensions) != nil ? .mp48 : nil
             } else if c.standardPhoto {
                 // 機種の標準の大きさ（12MP）で撮る。24MP・48MP は使わない
                 target = virtualBack()
@@ -888,6 +895,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         state.rawAvailable = rawSupported
         state.raw = photoOutput.isAppleProRAWEnabled
+        // RAW（合成なし。F26）：プロのレンズ 1 本で、ProRAW を使わないときだけ Bayer の形式を探す。
+        // 形式があるかは標準の大きさのフォーマットで覚えておき、48MP のあいだも選べるかを出す
+        bayerType = nil
+        if c.mode == .photo, proBase != nil, !photoOutput.isAppleProRAWEnabled {
+            let found = photoOutput.availableRawPhotoPixelFormatTypes.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+            if photoRes == nil { bayerByDevice[device.uniqueID] = found != nil }
+            if c.bayer { bayerType = found }
+            state.pro.bayerAvailable = bayerByDevice[device.uniqueID] ?? false
+        } else {
+            state.pro.bayerAvailable = false
+        }
+        state.pro.bayer = bayerType != nil
+        if c.bayer && c.mode == .photo && proBase != nil && bayerType == nil && !photoOutput.isAppleProRAWEnabled {
+            if bayerNoteDevice != device.uniqueID { announce("このレンズでは RAW（合成なし）を撮れません。HEIF で撮ります") }
+            bayerNoteDevice = device.uniqueID
+        } else {
+            bayerNoteDevice = nil
+        }
+        // ブラケット（F27）。0 は撮れない
+        state.pro.bracketMax = c.mode == .photo && proBase != nil ? photoOutput.maxBracketedCapturePhotoCount : 0
         // 24MP は後から仕上げる方式にしないと 24MP で返らない（docs/03 §2.2.2 の注）。
         // その方式が使えない構成なら 24MP を選べなくして組み直す（12MP を 24MP と偽らない）
         if photoRes == .mp24 {
@@ -1682,6 +1709,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if let rawType {
                 // Apple ProRAW（DNG）だけを撮る（Phase 0 の T6 で無音を確かめた形）
                 settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
+            } else if let bayer = self.bayerType {
+                // RAW（合成なし。F26）：Bayer の RAW を DNG で（プロの試験 P3 と同じ形。無音は実機で未確認）
+                settings = AVCapturePhotoSettings(rawPixelFormatType: bayer)
             } else if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
                 settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
             } else {
@@ -1700,6 +1730,68 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let processor = PhotoProcessor(willCapture: willCapture, focus: self.focusPoint) { result in
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(result) }
+            }
+            self.processors[id] = processor
+            self.photoOutput.capturePhoto(with: settings, delegate: processor)
+        }
+    }
+
+    /// ブラケット（F27）の枚数（−1・0・＋1 段）
+    static let bracketStops: [Float] = [-1, 0, 1]
+
+    /// ブラケット（F27）：明るさを変えて 3 枚続けて撮る。手動の明るさのあいだはシャッター速度を半分・そのまま・倍に
+    /// （範囲の外は ISO で補う）、自動のあいだは露出補正 −1・0・＋1。each は 1 枚ごと、done は全部終わったとき（撮れた枚数・失敗の理由）
+    func captureBracket(willCapture: @escaping @MainActor () -> Void, each: @escaping @MainActor (CapturedPhoto) -> Void,
+                        done: @escaping @MainActor (Int, String?) -> Void) {
+        queue.async {
+            guard let d = self.device, let conn = self.photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
+                Task { @MainActor in done(0, "カメラの準備ができていません") }
+                return
+            }
+            let count = Self.bracketStops.count
+            guard self.photoOutput.maxBracketedCapturePhotoCount >= count else {
+                Task { @MainActor in done(0, "この記録形式ではブラケットを撮れません") }
+                return
+            }
+            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            }
+            var items: [AVCaptureBracketedStillImageSettings] = []
+            if self.manual.exposureManual {
+                let f = d.activeFormat
+                let base = CMTimeGetSeconds(d.exposureDuration)
+                let minD = CMTimeGetSeconds(f.minExposureDuration), maxD = CMTimeGetSeconds(f.maxExposureDuration)
+                for stop in Self.bracketStops {
+                    let want = base * pow(2, Double(stop))
+                    let s = min(max(want, minD), maxD)
+                    // シャッター速度で届かない分を ISO で補う
+                    let iso = min(max(d.iso * Float(want / s), f.minISO), f.maxISO)
+                    var time = CMTime(seconds: s, preferredTimescale: 1_000_000_000)
+                    if CMTimeCompare(time, f.minExposureDuration) < 0 { time = f.minExposureDuration }
+                    if CMTimeCompare(time, f.maxExposureDuration) > 0 { time = f.maxExposureDuration }
+                    items.append(AVCaptureManualExposureBracketedStillImageSettings.manualExposureSettings(exposureDuration: time, iso: iso))
+                }
+            } else {
+                for stop in Self.bracketStops {
+                    let b = min(max(stop, d.minExposureTargetBias), d.maxExposureTargetBias)
+                    items.append(AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: b))
+                }
+            }
+            let processed: [String: Any]?
+            if self.bayerType != nil {
+                processed = nil
+            } else if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+                processed = [AVVideoCodecKey: AVVideoCodecType.hevc]
+            } else {
+                processed = [AVVideoCodecKey: AVVideoCodecType.jpeg]
+            }
+            // Apple の説明：フラッシュ・自動の手ぶれ補正・Live Photos はブラケットと併用できないので触らない
+            let settings = AVCapturePhotoBracketSettings(rawPixelFormatType: self.bayerType ?? 0, processedFormat: processed, bracketedSettings: items)
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            let id = settings.uniqueID
+            let processor = BracketProcessor(willCapture: willCapture, each: each) { n, error in
+                self.queue.async { self.processors[id] = nil }
+                Task { @MainActor in done(n, error) }
             }
             self.processors[id] = processor
             self.photoOutput.capturePhoto(with: settings, delegate: processor)
@@ -1945,6 +2037,45 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         } else {
             completion(.failure(errorText ?? error?.localizedDescription ?? "撮影できませんでした"))
         }
+    }
+}
+
+/// ブラケット（F27）の受け取り。1 回の撮影で何枚も届く。無音の処理は本体と同じく ShutterSound を通す
+private final class BracketProcessor: NSObject, AVCapturePhotoCaptureDelegate {
+    private let willCapture: @MainActor () -> Void
+    private let each: @MainActor (CapturedPhoto) -> Void
+    private let completion: (Int, String?) -> Void
+    private var delivered = 0
+    private var errorText: String?
+
+    init(willCapture: @escaping @MainActor () -> Void, each: @escaping @MainActor (CapturedPhoto) -> Void,
+         completion: @escaping (Int, String?) -> Void) {
+        self.willCapture = willCapture
+        self.each = each
+        self.completion = completion
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        ShutterSound.suppress()
+        let cb = willCapture
+        Task { @MainActor in cb() }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        if let error {
+            errorText = error.localizedDescription
+        } else if let d = photo.fileDataRepresentation() {
+            delivered += 1
+            let p = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto)
+            let cb = each
+            Task { @MainActor in cb(p) }
+        } else {
+            errorText = "画像のデータを取り出せませんでした"
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        completion(delivered, errorText ?? error?.localizedDescription)
     }
 }
 

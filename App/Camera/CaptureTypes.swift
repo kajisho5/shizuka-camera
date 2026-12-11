@@ -177,6 +177,8 @@ struct CaptureConfig: Equatable {
     var assist = false
     /// Log で録りながら、プレビューだけ LUT の色で見る（F28。記録は MovieFileOutput で Log のまま）
     var lutMonitor = false
+    /// RAW（合成なし。F26）：Bayer の RAW を DNG で撮る。機種の標準の大きさ
+    var bayer = false
 }
 
 /// ポートレートのプレビューに、背景のボケ（粗い奥行きで計算した軽い近似）を出しているか（F19）

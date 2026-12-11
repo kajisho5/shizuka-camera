@@ -122,7 +122,8 @@ final class CameraModel {
                              portrait48: portraitOn && settings.portrait48,
                              standardPhoto: lockedStandard || eraSmallPhoto,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
-                             assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly)
+                             assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
+                             bayer: bayerWanted)
     }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
@@ -213,6 +214,12 @@ final class CameraModel {
     /// 明るさの補正（EV の帯。F22）
     func setBias(_ bias: Float) { engine.setExposureBias(bias) }
     /// シャッター速度と ISO が両方手動（EV の場所が露出計になる。design-spec §9）
+    /// RAW（合成なし。F26）で撮る（選んでいて、プロの写真で、ProRAW でない）
+    var bayerWanted: Bool { proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
+    /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
+    var bayerOn: Bool { bayerWanted && cam.pro.bayerAvailable }
+    /// ブラケット（F27）で撮る
+    var bracketOn: Bool { proActive && settings.mode == .photo && settings.bracket && cam.pro.bracketMax >= CaptureEngine.bracketStops.count }
     var meterMode: Bool { proActive && cam.pro.manual.duration != nil && cam.pro.manual.iso != nil }
 
     // MARK: - 写り（F19）
@@ -234,7 +241,7 @@ final class CameraModel {
         guard LookKernels.shared != nil else { return false }
         switch settings.mode {
         case .photo:
-            return portraitOn || !settings.raw
+            return portraitOn || (!settings.raw && !bayerOn)
         case .video:
             // シネマティックビデオは 30fps の SDR なので、写りを当てられる
             if cinematicOn { return true }
@@ -394,7 +401,7 @@ final class CameraModel {
         // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
         guard proActive else { return false }
         switch settings.mode {
-        case .photo: return !settings.raw
+        case .photo: return !settings.raw && !bayerOn
         case .video: return settings.videoKind == .normal || cinematicOn
         case .document: return false
         }
@@ -908,6 +915,10 @@ final class CameraModel {
     }
 
     private func takePhoto() {
+        if bracketOn {
+            takeBracket()
+            return
+        }
         inFlight += 1
         let style = currentStyle()
         engine.capturePhoto(willCapture: { [weak self] in
@@ -921,6 +932,24 @@ final class CameraModel {
                 self.inFlight -= 1
                 self.show(notice: text)
             }
+        })
+    }
+
+    /// ブラケット（F27）：3 枚続けて撮り、1 枚ずつ仕上げて保存する
+    private func takeBracket() {
+        let n = CaptureEngine.bracketStops.count
+        inFlight += n
+        let style = currentStyle()
+        engine.captureBracket(willCapture: { [weak self] in
+            self?.signalCaptured()
+        }, each: { [weak self] photo in
+            guard let self else { return }
+            Task { await self.finish(photo, style) }
+        }, done: { [weak self] got, error in
+            guard let self else { return }
+            // 届かなかった分を戻す
+            self.inFlight -= max(0, n - got)
+            if let error { self.show(notice: got > 0 ? "ブラケットの一部を撮れませんでした（\(error)）" : error) }
         })
     }
 
