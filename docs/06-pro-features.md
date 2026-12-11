@@ -218,6 +218,24 @@
 - 設定：「グリッド」の行を「構図の線」に替え、押すと一覧（S-12）。
 - カメラ画面：おまかせには足さない。プロでは「表示」の帯から替えられる。
 
+### 3.5 ほかの動画アプリと比べて足すもの（F33〜F36、2026-12-11 夜に利用者が 4 つとも選んだ）
+
+利用者の依頼「プロは Blackmagic Camera などが実装していて、このカメラに無いものがあれば出してね」を受けて、公式の 3 ページ（下の出典）と見比べた。アプリの画面・説明には他社の名前を出さない。
+
+**入れないもの**：Blackmagic Cloud・DaVinci Resolve への送信、ライブ配信、ほかの iPhone の遠隔操作（どれもネットワークを使う。「通信なし」の約束と、配信は別アプリという決定のため）。ProRes RAW と Apple Log 2 は §4.4 のとおり見送りのまま。
+
+**しずかカメラが先に持っているもの**（比べた相手のページに無い）：波形（相手は分布だけ）、無音の写真（48MP・ProRAW・書類）、写り・年代の写り。
+
+| 番号 | まとまり | 中身 | 出典の記述（要約） |
+|---|---|---|---|
+| F33 | A 撮影の基本 | 細かいコマ数（23.98・25・29.97・48・50・59.94・100 を機種が持つときだけ）、ちらつき防止（50／60Hz に合わせたシャッター）、露出補正を ±3 に、ProRes 422・422 LT・Proxy と H.264、H.264／HEVC のビットレート（最大・高・中・低）、手ぶれ補正の強さ（オフ・標準・シネマティック・最強）、タイムラプス（2 秒〜10 分に 1 コマ）、撮る向きの固定、録画中に画面を暗くする | techspecs：fps 一覧、Flicker-free 50/60Hz、Exposure ±3、ProRes 各種と H.264/H.265、Bitrate、Stabilization、Timelapse、Lock current orientation、swipe-right screen dim |
+| F34 | B 確認の道具 | 偽色（肌の明るさと白とびを色で示す）、RGB 別の明るさの分布と各色の白とび、構図の線の色（白・黒・赤・緑・青）と濃さ（25〜100%）、セーフエリアの % 指定、ラックフォーカス（ピントの位置を 3 つ覚え、決めた時間でなめらかに移す） | techspecs：False color、RGB histogram、Grid opacity／color、Safe area 5〜100%、Rack focus |
+| F35 | C 音と記録の情報 | 音の形式（リニア PCM・AAC）とチャンネル（モノ・ステレオ・デュアルモノ・4ch）とサンプルレート（44.1／48kHz）、VU／PPM のメーターと基準（-18／-20dBFS）、外部マイクのゲイン、イヤホンで聞きながら録る、タイムコード（通し・時刻）、スレート（シーン・テイク・リール・良いテイクの印）、ファイル名の付け方、保存先（写真アプリ・ファイル・外部）、1080p HEVC のプロキシを自動で作る | techspecs：Audio format・channels・sample rate、VU/PPM、Audio monitoring、Timecode、Slate／metadata、Filename convention、Save clips to、Proxies |
+| F36 | D 特殊なもの | アナモルフィックの横の伸ばし（1.33・1.55・2.0）、オープンゲート、可変絞り（対応機種）、HDMI で外のモニターに映す（構図の線・枠も出せる）、設定の組み合わせの保存（プリセット）と好きな機能を割り当てるボタン（3 つ）、Apple Watch から操作（端末どうしの近い通信だけ。インターネットは使わない） | techspecs：Anamorphic de-squeeze、Open Gate、HDMI out、Presets、F1–F3、App Store の更新履歴：variable aperture、Apple Watch |
+
+- 【未確認】どれも、無音（とくにビデオの録画の開始・停止）と、機種ごとに使えるか。HDMI と Apple Watch はアプリが動いているあいだだけ。可変絞りとオープンゲートを他社アプリから使う API は、Apple の資料でまだ確かめていない。
+- 出典（2026-12-11 に読んだ）：https://www.blackmagicdesign.com/products/blackmagiccamera/techspecs 、https://www.blackmagicdesign.com/products/blackmagiccamera 、https://apps.apple.com/us/app/blackmagic-camera/id6449580241 （App Store の最新はバージョン 3.5.4。techspecs には日付が無い）
+
 ---
 
 ## 4. 仕組みの上で分かった制約
