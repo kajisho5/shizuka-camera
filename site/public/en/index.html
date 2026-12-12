@@ -18,7 +18,7 @@
 <link rel="alternate" hreflang="x-default" href="https://shizuka-camera.seventh-well.com/">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=dcd66651">
 </head>
 <body class="soft">
 <header class="bar">
@@ -28,7 +28,12 @@
 </header>
 <main class="lp">
 <section class="hero">
-  <img class="appicon" src="/icon.png" alt="" width="96" height="96">
+  <figure class="ink plate">
+    <canvas role="img" aria-label="The loud waveform of a shutter click settles into a quiet flat line, then gathers into a lens ring and the word Sotto"></canvas>
+    <ol class="steps" aria-hidden="true"><li>CLICK</li><li>HUSH</li><li>Sotto</li></ol>
+    <button class="pp" type="button" aria-pressed="false" aria-label="Pause animation" data-state="playing"></button>
+    <p class="msg" role="status" hidden></p>
+  </figure>
   <p class="kicker">SILENT CAMERA FOR iPHONE</p>
   <h1>Capture the moment.<br>Keep the quiet.</h1>
   <p class="lead">Sotto takes photos and videos without the shutter sound. Open it and shoot — your shots go straight into Photos. (The app's screens are in Japanese.)</p>
@@ -45,9 +50,27 @@
 <section class="tease">
   <h2>Want full control?</h2>
   <p>Switch to Pro (プロ) at the top left to set shutter speed, ISO, focus and white balance yourself.</p>
+  <div class="lutsec">
+  <figure class="lutplate plate" data-default="tealOrange" aria-labelledby="lut-cap">
+    <figcaption id="lut-cap" class="sr">LUT sample. Left: original. Right: with the LUT applied</figcaption>
+    <div class="stage">
+      <canvas role="img" aria-label="A still life on a table in window light (peach, cup, lemon, cloth, vase). Left: original. Right: with the selected LUT applied"></canvas>
+      <span class="tag l">Original</span><span class="tag r"></span>
+      <div class="handle" role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="chips" role="radiogroup" aria-label="Built-in LUTs (20)"></div>
+    <div class="lutfoot">
+      <p class="lutdetail" id="lut-detail-a" aria-live="polite"></p>
+      <label>Strength <input class="strength" type="range" min="0" max="100" value="100"><span class="strength-v">100%</span></label>
+    </div>
+    <p class="lutnote">In Pro, you can shoot while monitoring through any of the 20 built-in LUTs. You can also import .cube files from the Files app.</p>
+  </figure>
+  </div>
   <a class="btn" href="/en/pro">See Pro</a>
 </section>
 </main>
+<script src="/lp.js?v=6a7928b8" defer></script>
 <footer class="foot">
   <nav><a href="/en/">Auto</a><a href="/en/pro">Pro</a><a href="/en/help">Help</a><a href="/en/support">Support</a><a href="/en/privacy">Privacy</a></nav>
   <p>© SEVENTHWELL</p>

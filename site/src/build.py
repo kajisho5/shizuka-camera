@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """site/public の LP・ヘルプ・サポート・プライバシー（日本語と英語）を作る。
-使い方：python3 site/src/build.py（site/public に書き出す。icon.png と 404.html はそのまま）。"""
+使い方：python3 site/src/build.py（site/public に書き出す。icon.png・404.html・site.css はそのまま。
+LP の動く板の JS は site/src/lp.js を site/public/lp.js に写す）。"""
 from pathlib import Path
 from html import escape
+import hashlib, shutil
 
-OUT = Path(__file__).resolve().parent.parent / "public"
+SRC = Path(__file__).resolve().parent
+OUT = SRC.parent / "public"
 BASE = "https://shizuka-camera.seventh-well.com"
+
+def ver(name):
+    """キャッシュを確実に切り替えるための短い印（中身のハッシュ）"""
+    return hashlib.sha1((OUT / name).read_bytes()).hexdigest()[:8]
 
 T = {
  "ja": dict(
@@ -46,7 +53,7 @@ def head(t, title, desc, path, theme):
 <link rel="alternate" hreflang="x-default" href="{alt_ja}">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v={ver('site.css')}">
 </head>
 <body class="{theme}">
 """
@@ -110,6 +117,9 @@ AUTO = {
   pro_h="もっと自分で決めたいときは",
   pro_p="画面左上の「プロ」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを自分で決められます。",
   pro_a="Pro を見る",
+  ink_label="シャッターの「カシャ」という大きな音の波形が、しずかに平らな線になり、レンズの輪と Sotto の文字に集まる動き",
+  steps=["カシャ", "しーん", "Sotto"], pause="動きを止める",
+  lut_note="プロのときは、内蔵の 20 種類の LUT を当てて見ながら撮れます。ファイルアプリから .cube も読み込めます。",
  ),
  "en": dict(
   title="Sotto — The silent camera for iPhone",
@@ -129,8 +139,36 @@ AUTO = {
   pro_h="Want full control?",
   pro_p="Switch to Pro (プロ) at the top left to set shutter speed, ISO, focus and white balance yourself.",
   pro_a="See Pro",
+  ink_label="The loud waveform of a shutter click settles into a quiet flat line, then gathers into a lens ring and the word Sotto",
+  steps=["CLICK", "HUSH", "Sotto"], pause="Pause animation",
+  lut_note="In Pro, you can shoot while monitoring through any of the 20 built-in LUTs. You can also import .cube files from the Files app.",
  ),
 }
+
+LUTUI = {
+ "ja": dict(cap="LUT の見本。左が元の画、右が LUT を当てた画", label="窓の光が差す机の静物（桃・カップ・レモン・布・花瓶）。左が元の画、右が選んだ LUT を当てた画",
+            orig="元の画", split="比べる位置", chips="内蔵の LUT（20 種類）", strength="強さ"),
+ "en": dict(cap="LUT sample. Left: original. Right: with the LUT applied", label="A still life on a table in window light (peach, cup, lemon, cloth, vase). Left: original. Right: with the selected LUT applied",
+            orig="Original", split="Compare position", chips="Built-in LUTs (20)", strength="Strength"),
+}
+
+def lut_plate(lang, key, note=None):
+    u = LUTUI[lang]
+    n = f'\n    <p class="lutnote">{note}</p>' if note else ""
+    return f"""  <figure class="lutplate plate" data-default="tealOrange" aria-labelledby="lut-cap">
+    <figcaption id="lut-cap" class="sr">{u['cap']}</figcaption>
+    <div class="stage">
+      <canvas role="img" aria-label="{u['label']}"></canvas>
+      <span class="tag l">{u['orig']}</span><span class="tag r"></span>
+      <div class="handle" role="slider" tabindex="0" aria-label="{u['split']}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="chips" role="radiogroup" aria-label="{u['chips']}"></div>
+    <div class="lutfoot">
+      <p class="lutdetail" id="lut-detail-{key}" aria-live="polite"></p>
+      <label>{u['strength']} <input class="strength" type="range" min="0" max="100" value="100"><span class="strength-v">100%</span></label>
+    </div>{n}
+  </figure>"""
 
 def auto_page(lang):
     c = AUTO[lang]; t = T[lang]
@@ -138,7 +176,12 @@ def auto_page(lang):
     feats = "".join(f"<div><h3>{a}</h3><p>{b}</p></div>" for a, b in c["feats"])
     body = f"""<main class="lp">
 <section class="hero">
-  <img class="appicon" src="/icon.png" alt="" width="96" height="96">
+  <figure class="ink plate">
+    <canvas role="img" aria-label="{c['ink_label']}"></canvas>
+    <ol class="steps" aria-hidden="true">{''.join(f'<li>{x}</li>' for x in c['steps'])}</ol>
+    <button class="pp" type="button" aria-pressed="false" aria-label="{c['pause']}" data-state="playing"></button>
+    <p class="msg" role="status" hidden></p>
+  </figure>
   <p class="kicker">{c['kicker']}</p>
   <h1>{c['h1']}</h1>
   <p class="lead">{c['lead']}</p>
@@ -155,10 +198,13 @@ def auto_page(lang):
 <section class="tease">
   <h2>{c['pro_h']}</h2>
   <p>{c['pro_p']}</p>
+  <div class="lutsec">
+{lut_plate(lang, 'a', note=c['lut_note'])}
+  </div>
   <a class="btn" href="{t['root']}pro">{c['pro_a']}</a>
 </section>
 </main>
-"""
+{SCRIPT}"""
     page(lang, t["root"], c["title"], c["desc"], "soft", "auto", body)
 
 # ---------------- Pro LP ----------------
@@ -178,6 +224,14 @@ PRO = {
   ],
   note="使える機能は機種によって違います。写真の手動露出・AE ブラケット・Bayer RAW・フリッカー低減・ラックフォーカス・オープンゲートなどは、音が鳴らないことを実機で確かめてから加えます。",
   back="おまかせを見る",
+  vf_cap="ライブのファインダーの見本。窓の光が差す机の静物。下のボタンで確認の表示を切り替え、フォーカス距離を変えられます",
+  vf_label="ファインダーの見本。窓の光が差す机の上の桃・カップ・レモン・ギンガムの布・緑の花瓶。押した所にピントが合います",
+  clip="白とび", pause="動きを止める", pills_label="確認の表示", focus="フォーカス距離",
+  pills=[("peak", "フォーカスピーキング"), ("zebra", "ゼブラ"), ("false", "フォルスカラー"), ("hist", "ヒストグラム"), ("wave", "ウェーブフォーム")],
+  legend_label="フォルスカラーの色",
+  legend=[("#7333a6", "黒つぶれ 0–2"), ("#1f61e6", "暗部 2–10"), ("#33b84d", "中間の灰 40–50"), ("#f280a6", "肌 +1 段 60–70"), ("#f2d926", "明部 90–97"), ("#eb261f", "白とび 97–100")],
+  howto="画面を押すと、そこにピントが合います。ピーキングの赤い縁はピントの合った所に付きます。ゼブラは明るさ 95% 以上の所。どの表示も、この画面に描いた画素から毎コマ計算しています。",
+  lut_p="内蔵の 20 種類を、アプリと同じ式でこの画に当てています。画面を左右に引くと、元の画と比べられます。",
  ),
  "en": dict(
   title="Sotto Pro — Pro tools. Still silent.",
@@ -194,6 +248,14 @@ PRO = {
   ],
   note="Available features depend on your iPhone model. Manual-exposure photos, AE bracketing, Bayer RAW, flicker reduction, rack focus, open gate and more will be added once they are confirmed silent on real devices.",
   back="See Auto",
+  vf_cap="A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and change the focus distance",
+  vf_label="Viewfinder sample: a peach, a cup, a lemon, a gingham cloth and a green vase on a table in window light. Tap to focus there",
+  clip="Clipped", pause="Pause animation", pills_label="Monitoring tools", focus="Focus distance",
+  pills=[("peak", "Focus peaking"), ("zebra", "Zebras"), ("false", "False color"), ("hist", "Histogram"), ("wave", "Waveform")],
+  legend_label="False color key",
+  legend=[("#7333a6", "Crushed 0–2"), ("#1f61e6", "Shadows 2–10"), ("#33b84d", "Middle gray 40–50"), ("#f280a6", "Skin +1 stop 60–70"), ("#f2d926", "Highlights 90–97"), ("#eb261f", "Clipped 97–100")],
+  howto="Tap the picture to focus there. Red peaking edges mark what is in focus. Zebras show areas above 95% brightness. Every overlay is computed each frame from the pixels drawn on this page.",
+  lut_p="The 20 built-in LUTs, applied to this picture with the same math as the app. Drag across the picture to compare with the original.",
  ),
 }
 
@@ -202,22 +264,49 @@ def pro_page(lang):
     groups = "".join(
         f"<div><h3>{k}{(' <span>'+j+'</span>') if j else ''}</h3><ul>" + "".join(f"<li>{x}</li>" for x in xs) + "</ul></div>"
         for k, j, xs in c["groups"])
+    pills = "".join(f'<button type="button" class="pill" data-k="{k}">{x}</button>' for k, x in c["pills"])
+    legend = "".join(f'<li><i style="background:{col}"></i>{x}</li>' for col, x in c["legend"])
     body = f"""<main class="lp">
 <section class="hero">
-  <p class="hud" aria-hidden="true"><span>ISO 400</span><span>1/50</span><span>5600K</span><span>EV +0.3</span><span class="on">● SILENT</span></p>
-  <h1>{c['h1']}</h1>
-  <p class="lead">{c['lead']}</p>
-  <p class="cta"><span>{t['soon']}</span><small>{t['iphone']}</small></p>
+  <div class="top">
+    <h1>{c['h1']}</h1>
+    <div>
+      <p class="lead">{c['lead']}</p>
+      <p class="cta"><span>{t['soon']}</span><small>{t['iphone']}</small></p>
+    </div>
+  </div>
+  <figure class="vf plate" aria-labelledby="vf-cap">
+    <figcaption id="vf-cap" class="sr">{c['vf_cap']}</figcaption>
+    <div class="screen">
+      <canvas class="view" role="img" aria-label="{c['vf_label']}"></canvas>
+      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF 0.95m</span><span>f/1.8</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="vf-clip opt">{c['clip']} 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
+      <div class="af" aria-hidden="true"></div>
+      <button class="pp" type="button" aria-pressed="false" aria-label="{c['pause']}" data-state="playing"></button>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="scopes" aria-hidden="true" hidden><canvas class="scope hist" hidden></canvas><canvas class="scope wave" hidden></canvas></div>
+  </figure>
+  <div class="tools">
+    <div class="pills" role="group" aria-label="{c['pills_label']}">{pills}</div>
+    <label class="focusctl" for="focus"><span>{c['focus']}</span><input id="focus" type="range" min="0" max="1000" step="1"><output id="focus-v" for="focus">0.95 m</output></label>
+  </div>
+  <ul class="fc-legend mono" hidden aria-label="{c['legend_label']}">{legend}</ul>
+  <p class="howto">{c['howto']}</p>
 </section>
 <section>
   <div class="spec">{groups}</div>
+</section>
+<section class="lutsec">
+  <h2>LUT</h2>
+  <p>{c['lut_p']}</p>
+{lut_plate(lang, 'p')}
   <p class="note">{c['note']}</p>
 </section>
 <section class="tease">
   <a class="btn" href="{t['root']}">{c['back']}</a>
 </section>
 </main>
-"""
+{SCRIPT}"""
     page(lang, t["root"] + "pro", c["title"], c["desc"], "pro", "pro", body)
 
 # ---------------- ヘルプ ----------------
@@ -373,5 +462,7 @@ def privacy_page(lang):
     page(lang, t["root"] + "privacy", title, desc, "doc", "privacy", f'<main class="doc"><h1>{title}</h1>{html}</main>\n')
 
 if __name__ == "__main__":
+    shutil.copyfile(SRC / "lp.js", OUT / "lp.js")
+    SCRIPT = f'<script src="/lp.js?v={ver("lp.js")}" defer></script>\n'
     for lang in ("ja", "en"):
         auto_page(lang); pro_page(lang); help_page(lang); support_page(lang); privacy_page(lang)

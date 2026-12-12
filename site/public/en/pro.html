@@ -18,7 +18,7 @@
 <link rel="alternate" hreflang="x-default" href="https://shizuka-camera.seventh-well.com/pro">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=dcd66651">
 </head>
 <body class="pro">
 <header class="bar">
@@ -28,19 +28,58 @@
 </header>
 <main class="lp">
 <section class="hero">
-  <p class="hud" aria-hidden="true"><span>ISO 400</span><span>1/50</span><span>5600K</span><span>EV +0.3</span><span class="on">● SILENT</span></p>
-  <h1>Pro tools.<br>Still silent.</h1>
-  <p class="lead">Set exposure, focus and color yourself. Check them on the scopes before you shoot. Built without the shutter sound. (The app's screens are in Japanese.)</p>
-  <p class="cta"><span>Coming soon to the App Store</span><small>For iPhone · iOS 27 or later</small></p>
+  <div class="top">
+    <h1>Pro tools.<br>Still silent.</h1>
+    <div>
+      <p class="lead">Set exposure, focus and color yourself. Check them on the scopes before you shoot. Built without the shutter sound. (The app's screens are in Japanese.)</p>
+      <p class="cta"><span>Coming soon to the App Store</span><small>For iPhone · iOS 27 or later</small></p>
+    </div>
+  </div>
+  <figure class="vf plate" aria-labelledby="vf-cap">
+    <figcaption id="vf-cap" class="sr">A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and change the focus distance</figcaption>
+    <div class="screen">
+      <canvas class="view" role="img" aria-label="Viewfinder sample: a peach, a cup, a lemon, a gingham cloth and a green vase on a table in window light. Tap to focus there"></canvas>
+      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF 0.95m</span><span>f/1.8</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="vf-clip opt">Clipped 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
+      <div class="af" aria-hidden="true"></div>
+      <button class="pp" type="button" aria-pressed="false" aria-label="Pause animation" data-state="playing"></button>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="scopes" aria-hidden="true" hidden><canvas class="scope hist" hidden></canvas><canvas class="scope wave" hidden></canvas></div>
+  </figure>
+  <div class="tools">
+    <div class="pills" role="group" aria-label="Monitoring tools"><button type="button" class="pill" data-k="peak">Focus peaking</button><button type="button" class="pill" data-k="zebra">Zebras</button><button type="button" class="pill" data-k="false">False color</button><button type="button" class="pill" data-k="hist">Histogram</button><button type="button" class="pill" data-k="wave">Waveform</button></div>
+    <label class="focusctl" for="focus"><span>Focus distance</span><input id="focus" type="range" min="0" max="1000" step="1"><output id="focus-v" for="focus">0.95 m</output></label>
+  </div>
+  <ul class="fc-legend mono" hidden aria-label="False color key"><li><i style="background:#7333a6"></i>Crushed 0–2</li><li><i style="background:#1f61e6"></i>Shadows 2–10</li><li><i style="background:#33b84d"></i>Middle gray 40–50</li><li><i style="background:#f280a6"></i>Skin +1 stop 60–70</li><li><i style="background:#f2d926"></i>Highlights 90–97</li><li><i style="background:#eb261f"></i>Clipped 97–100</li></ul>
+  <p class="howto">Tap the picture to focus there. Red peaking edges mark what is in focus. Zebras show areas above 95% brightness. Every overlay is computed each frame from the pixels drawn on this page.</p>
 </section>
 <section>
   <div class="spec"><div><h3>EXPOSURE</h3><ul><li>Manual shutter speed and ISO (video)</li><li>Shutter angle display</li><li>Exposure meter</li></ul></div><div><h3>FOCUS</h3><ul><li>MF with focus peaking</li><li>Punch-in magnifier</li><li>Face, body and pet boxes</li></ul></div><div><h3>COLOR</h3><ul><li>Kelvin and tint</li><li>LUTs (20 built in, .cube import)</li><li>Record Log, monitor through a LUT</li><li>False color and zebras</li></ul></div><div><h3>SCOPES</h3><ul><li>RGB histogram</li><li>Waveform</li><li>Level</li><li>13 guides and 7 frames</li></ul></div><div><h3>RECORD</h3><ul><li>ProRes 422 HQ and Apple Log</li><li>4K 120 and 240 fps slow motion</li><li>ProRAW</li><li>External storage and proxies</li><li>Anamorphic desqueeze</li></ul></div><div><h3>AUDIO</h3><ul><li>Level meters and gain</li><li>External mics and AirPods</li><li>Slate</li></ul></div></div>
+</section>
+<section class="lutsec">
+  <h2>LUT</h2>
+  <p>The 20 built-in LUTs, applied to this picture with the same math as the app. Drag across the picture to compare with the original.</p>
+  <figure class="lutplate plate" data-default="tealOrange" aria-labelledby="lut-cap">
+    <figcaption id="lut-cap" class="sr">LUT sample. Left: original. Right: with the LUT applied</figcaption>
+    <div class="stage">
+      <canvas role="img" aria-label="A still life on a table in window light (peach, cup, lemon, cloth, vase). Left: original. Right: with the selected LUT applied"></canvas>
+      <span class="tag l">Original</span><span class="tag r"></span>
+      <div class="handle" role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="chips" role="radiogroup" aria-label="Built-in LUTs (20)"></div>
+    <div class="lutfoot">
+      <p class="lutdetail" id="lut-detail-p" aria-live="polite"></p>
+      <label>Strength <input class="strength" type="range" min="0" max="100" value="100"><span class="strength-v">100%</span></label>
+    </div>
+  </figure>
   <p class="note">Available features depend on your iPhone model. Manual-exposure photos, AE bracketing, Bayer RAW, flicker reduction, rack focus, open gate and more will be added once they are confirmed silent on real devices.</p>
 </section>
 <section class="tease">
   <a class="btn" href="/en/">See Auto</a>
 </section>
 </main>
+<script src="/lp.js?v=6a7928b8" defer></script>
 <footer class="foot">
   <nav><a href="/en/">Auto</a><a href="/en/pro">Pro</a><a href="/en/help">Help</a><a href="/en/support">Support</a><a href="/en/privacy">Privacy</a></nav>
   <p>© SEVENTHWELL</p>
