@@ -8,6 +8,7 @@ extension HostActions {
         openSystemSettings: {
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         },
-        openApp: nil
+        openApp: nil,
+        keepAwake: { UIApplication.shared.isIdleTimerDisabled = $0 }
     )
 }

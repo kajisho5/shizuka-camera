@@ -470,7 +470,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// カメラの出力が、合成が遅れたコマを捨てたとき。後ろのカメラ（記録の時計）のコマなら、記録から抜けたコマとして数える（F37）
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === backOut else { return }
-        writer?.frameDropped()
+        writer?.frameDropped(at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
     /// 縦向きのコマにそろえる。つながりで 90 度の回転を頼んでいても、横長のコマが届くことがある

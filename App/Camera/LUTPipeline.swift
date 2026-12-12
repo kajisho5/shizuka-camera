@@ -347,7 +347,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     /// カメラの出力が、加工が遅れたコマを捨てたとき（alwaysDiscardsLateVideoFrames）。録画中なら記録から抜けたコマとして数える（F37）
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === videoOutput else { return }
-        writer?.frameDropped()
+        writer?.frameDropped(at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
     /// 左右を反転する（範囲は同じまま）
@@ -438,6 +438,8 @@ final class LUTMovieWriter {
     /// 最初のコマを書いて記録が始まったか
     var hasStarted: Bool { startTime != nil }
     private var lastTime: CMTime?
+    /// 最後に書いたコマの 1 つ前の時刻（最後のコマの長さを決めるのに使う）
+    private var prevTime: CMTime?
     private var finishing = false
     private var failed = false
     /// 書き込みが追いつかずに落としたコマの数（終わったら知らせる）
@@ -505,11 +507,10 @@ final class LUTMovieWriter {
                 return fail("録画の準備ができませんでした")
             }
             pool = p
+            // 書き手の準備（数十〜数百ミリ秒）のあいだにカメラが捨てたコマは、記録の始まりより前なので数えない。
+            // そのため記録は、準備が終わったあとの次のコマから始める（appendVideo）
             try w.start()
-            w.startSession(atSourceTime: time)
             writer = w
-            startTime = time
-            started()
         } catch {
             fail("録画を始められませんでした（\(error.localizedDescription)）")
         }
@@ -519,11 +520,19 @@ final class LUTMovieWriter {
     @discardableResult
     func appendVideo(_ image: CIImage, width: Int, height: Int, at time: CMTime, context: CIContext) -> CVPixelBuffer? {
         guard !finishing, !failed else { return nil }
-        if writer == nil { begin(width: width, height: height, at: time) }
+        if writer == nil {
+            begin(width: width, height: height, at: time)
+            return nil
+        }
         guard let w = writer, let video, let pool else { return nil }
         if w.status == .failed {
             fail(stoppedMessage(w.error))
             return nil
+        }
+        if startTime == nil {
+            w.startSession(atSourceTime: time)
+            startTime = time
+            started()
         }
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else {
@@ -535,6 +544,7 @@ final class LUTMovieWriter {
         do {
             // 受け口が詰まっているときは false（そのコマは落とす。カメラのコマは待たせられない）
             if try video.appendImmediately(CVReadOnlyPixelBuffer(unsafeBuffer: pb), with: time) {
+                prevTime = lastTime
                 lastTime = time
                 return pb
             }
@@ -546,8 +556,10 @@ final class LUTMovieWriter {
     }
 
     /// コマが 1 つ落ちた（書き込みが詰まった、またはカメラの出力が遅れたコマを捨てた）。設定（F37）に合わせて止める・知らせる
-    func frameDropped() {
+    /// time は捨てたコマの時刻（分かるとき）。記録の始まりより前のコマは記録から抜けていないので数えない
+    func frameDropped(at time: CMTime? = nil) {
         guard !finishing, !failed, hasStarted else { return }
+        if let time, let s = startTime, time.isValid, time < s { return }
         dropped += 1
         switch dropAction {
         case .stop:
@@ -573,6 +585,11 @@ final class LUTMovieWriter {
     /// 録画を閉じる。note は止めた理由（利用者が止めたのでなければ。保存したあとで知らせる）
     func finish(note: String? = nil) {
         guard !finishing, !failed else { return }
+        if let w = writer, w.status == .failed {
+            // 書き手がもう失敗している：理由をそのまま伝える（「コマを書く前に止まった」ではない）
+            fail(stoppedMessage(w.error))
+            return
+        }
         finishing = true
         guard let w = writer, w.status == .writing, let last = lastTime else {
             writer?.cancelWriting()
@@ -594,7 +611,10 @@ final class LUTMovieWriter {
     }
 
     private func close(_ w: AVAssetWriter, at last: CMTime, done: @escaping (Bool, Error?) -> Void) {
-        w.endSession(atSourceTime: last)
+        // 最後のコマにも 1 コマ分の長さを持たせる（最後の時刻で閉じると、そのコマの長さが 0 になり、あとの音も切れる）
+        var end = last
+        if let prev = prevTime, last > prev { end = last + (last - prev) }
+        w.endSession(atSourceTime: end)
         video?.finish()
         audio?.finish()
         w.finishWriting {

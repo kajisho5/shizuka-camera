@@ -199,6 +199,10 @@ struct CameraScreen: View {
         .onChange(of: model.wantsViewer, initial: true) { _, want in
             if want { showViewer = true; model.wantsViewer = false }
         }
+        .onChange(of: model.recordStart != nil || model.countdown != nil, initial: true) { _, busy in
+            // 三脚で触らずに録っていても、画面が自動で消えて録画が止まらないようにする
+            model.host.keepAwake(busy)
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: Task { await model.start() }

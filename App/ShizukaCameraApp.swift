@@ -43,6 +43,12 @@ struct ShizukaCameraApp: App {
                 guard done, scenePhase == .active else { return }
                 importLocked()
             }
+            .task {
+                await LockedImport.watch {
+                    guard settings.onboarded, scenePhase == .active else { return }
+                    importLocked()
+                }
+            }
         }
     }
 

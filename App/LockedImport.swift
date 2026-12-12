@@ -8,13 +8,39 @@ enum LockedImport {
     /// 移している最中か。アプリが前に出るたびに呼ばれるので、写真の許可の確認などで
     /// 一度後ろに回って戻ったときに 2 本目が同じファイルを移し、二重に保存しないようにする
     @MainActor private static var running = false
+    /// 移している最中に新しい置き場が届いたら、終わったあとにもう 1 回回す
+    @MainActor private static var again = false
 
     /// 移した写真・ビデオの数
     @MainActor
     static func run(_ library: PhotoLibrary) async -> Int {
-        guard !running else { return 0 }
+        guard !running else { again = true; return 0 }
         running = true
         defer { running = false }
+        var moved = 0
+        repeat {
+            again = false
+            moved += await runOnce(library)
+        } while again
+        return moved
+    }
+
+    /// 拡張からアプリへ移ったとき、いま撮った置き場はアプリが動き出した少しあとに届く（Apple の資料）。
+    /// 届いた知らせを受けて移す。アプリが動いているあいだずっと待つ
+    /// https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager/sessioncontentupdates
+    @MainActor
+    static func watch(_ onUpdate: @MainActor @escaping () -> Void) async {
+        for await update in LockedCameraCaptureManager.shared.sessionContentUpdates {
+            switch update {
+            case .initial, .added: onUpdate()
+            case .removed: break
+            @unknown default: break
+            }
+        }
+    }
+
+    @MainActor
+    private static func runOnce(_ library: PhotoLibrary) async -> Int {
         let manager = LockedCameraCaptureManager.shared
         var moved = 0
         for dir in manager.sessionContentURLs {
@@ -26,11 +52,8 @@ enum LockedImport {
                 do {
                     switch file.pathExtension {
                     case LockedStore.videoExtension:
-                        // saveVideo は失敗しても渡したファイルを消すので、写しを渡して元は成功まで残す
-                        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
-                        try FileManager.default.copyItem(at: file, to: copy)
-                        try await library.saveVideo(copy)
-                        try? FileManager.default.removeItem(at: file)
+                        // 写しは作らない（4K・ProRes は何 GB にもなる）。成功すれば写真アプリへ移り、失敗すれば置き場に残る
+                        try await library.saveVideo(file, rescue: false)
                     default:
                         let data = try Data(contentsOf: file)
                         try await library.savePhoto(CapturedPhoto(data: data, isProxy: file.pathExtension == LockedStore.proxyExtension))

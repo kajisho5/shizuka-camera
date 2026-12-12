@@ -12,6 +12,9 @@ struct HostActions {
     /// ロック中の拡張から、ロックを外してアプリを開く（アプリ本体では nil）。
     /// 引数はアプリで続けてする事（LockedRequest）
     var openApp: (@MainActor (LockedRequest) -> Void)?
+    /// 録画・タイムラプス・タイマーのあいだ、画面が自動で消えないようにする（消えると録画が止まるため）。
+    /// 拡張では UIApplication が使えないので何もしない
+    var keepAwake: @MainActor (Bool) -> Void = { _ in }
 }
 
 /// ロック中の拡張からアプリを開くときに、アプリで続けてする事（NSUserActivity の userInfo で渡す）

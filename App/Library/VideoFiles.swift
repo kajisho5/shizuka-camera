@@ -38,7 +38,12 @@ enum VideoFiles {
 
     /// 録ったファイルを書類のフォルダへ移す
     static func move(_ url: URL, name: String) throws -> URL {
-        let dest = freeURL(in: try folder(), name: name)
+        try moveTo(url, folder: nil, name: name)
+    }
+
+    /// 録ったファイルを書類のフォルダ（sub があればその中）へ移す
+    static func moveTo(_ url: URL, folder sub: String?, name: String) throws -> URL {
+        let dest = freeURL(in: try folder(sub), name: name)
         do {
             try FileManager.default.moveItem(at: url, to: dest)
         } catch {

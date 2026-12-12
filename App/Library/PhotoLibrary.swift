@@ -100,15 +100,32 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
-    /// 保存できたら一時ファイルは写真アプリに移る（残らない）。失敗したときは一時ファイルを消す。
+    /// 保存できたらファイルは写真アプリに移る（残らない）。
+    /// 失敗したとき、rescue が true ならファイルアプリの「保存できなかったビデオ」へ移して残す（録ったものを消さない）。
+    /// false なら渡したファイルをそのまま残す（ロック中に撮った分の取り込みで、次に開いたときにやり直すため）。
     /// filename は写真アプリに残す元のファイル名（F35。nil は自動）。入れたビデオの識別子を返す（ロック中は nil）
     @discardableResult
-    func saveVideo(_ url: URL, location: CLLocation? = nil, filename: String? = nil) async throws -> String? {
+    func saveVideo(_ url: URL, location: CLLocation? = nil, filename: String? = nil, rescue: Bool = true) async throws -> String? {
         if let store = lockedStore {
             try await saveLocked(video: url, store: store)
             return nil
         }
-        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            return try await addVideo(url, location: location, filename: filename)
+        } catch {
+            guard rescue, FileManager.default.fileExists(atPath: url.path) else { throw error }
+            let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            do {
+                let name = filename ?? url.lastPathComponent
+                _ = try VideoFiles.moveTo(url, folder: "保存できなかったビデオ", name: name)
+            } catch {
+                throw SaveError.failed(reason + "。ビデオをファイルアプリにも残せませんでした")
+            }
+            throw SaveError.failed(reason + "。ビデオはファイルアプリの「しずかカメラ」→「保存できなかったビデオ」に残しました")
+        }
+    }
+
+    private func addVideo(_ url: URL, location: CLLocation?, filename: String?) async throws -> String? {
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
         do {
