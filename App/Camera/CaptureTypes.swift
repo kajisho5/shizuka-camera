@@ -253,6 +253,8 @@ struct CaptureConfig: Equatable {
     var longExposure = false
     /// ベストショット（F44）：写真で、コマを受け取り続ける出力をつなぐ（押した前後のコマから選ぶ）
     var bestShot = false
+    /// パノラマ（F45）：写真で、撮っているあいだコマを受け取る出力をつなぐ
+    var panorama = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

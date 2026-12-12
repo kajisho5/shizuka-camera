@@ -133,7 +133,7 @@ final class CameraModel {
         let res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
-                             raw: settings.raw && settings.mode == .photo && !portraitOn,
+                             raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
@@ -149,7 +149,7 @@ final class CameraModel {
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
-                             night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn)
+                             night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -162,7 +162,7 @@ final class CameraModel {
     var proAllowedMode: Bool {
         guard !host.locked else { return false }
         switch settings.mode {
-        case .photo: return !portraitOn
+        case .photo: return !portraitOn && !panoramaOn
         case .video: return (settings.videoKind == .normal || settings.videoKind == .slow || settings.videoKind == .timelapse) && !wantsDual
         case .document: return false
         }
@@ -434,8 +434,9 @@ final class CameraModel {
 
     /// モードの列の「ポートレート」／「写真」
     func setPortrait(_ on: Bool) {
-        guard !cam.recording, !(settings.mode == .photo && settings.portrait == on) else { return }
+        guard !cam.recording, panoramaStatus == nil, !(settings.mode == .photo && settings.portrait == on && !settings.panorama) else { return }
         settings.portrait = on
+        settings.panorama = false
         if settings.mode == .photo {
             cancelCountdown()
             focusPoint = nil
@@ -904,6 +905,10 @@ final class CameraModel {
             cancelCountdown()
             return
         }
+        if panoramaOn {
+            panoramaShutter()
+            return
+        }
         // 夜（重ね撮り）・長時間露光でコマを集めているあいだにもう一度押したら、やめる
         if nightProgress != nil {
             cancelNight()
@@ -993,7 +998,8 @@ final class CameraModel {
         ShotStyle(look: lookSelection,
                   lutID: lutActive ? settings.lut : nil,
                   lutStrength: lutStrength,
-                  aspect: settings.mode == .photo ? settings.aspect : .r4x3,
+                  // パノラマ（F45）は切り抜かない
+                  aspect: settings.mode == .photo && !panoramaOn ? settings.aspect : .r4x3,
                   bokeh: cam.portrait && lookSelection.lens != nil,
                   focal35: 24 * max(cam.displayZoom, 0.5),
                   location: shotLocation,
@@ -1061,7 +1067,7 @@ final class CameraModel {
     var nightAllowed: Bool { nightChoice && !rawOn && !bayerWanted }
 
     /// 記録形式のシートに夜の切り替えを出すか（ProRAW・RAW（合成なし）を選んでいても出し、オンにしたらそれを外す）
-    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !host.locked }
+    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !panoramaOn && !host.locked }
 
     /// いま夜で撮るか
     var nightOn: Bool { nightAllowed && settings.night }
@@ -1074,14 +1080,79 @@ final class CameraModel {
     var bestShotOn: Bool { nightAllowed && settings.bestShot && !nightOn && !longExposureOn }
 
     /// プレビューと同じ流れのコマから写真を作る撮り方（夜・長時間露光・ベストショット）。写真の出力を使わず、写り・LUT・連写・48MP を使わない
-    var framePhotoOn: Bool { nightOn || longExposureOn || bestShotOn }
+    var framePhotoOn: Bool { nightOn || longExposureOn || bestShotOn || panoramaOn }
 
     /// コマから写真を作る撮り方の名前（記録形式のシートと説明に出す）。使っていなければ nil
     var framePhotoName: String? {
         if nightOn { return "夜（重ね撮り）" }
         if longExposureOn { return "長時間露光" }
         if bestShotOn { return "ベストショット" }
+        if panoramaOn { return "パノラマ" }
         return nil
+    }
+
+    // MARK: - パノラマ（F45）
+
+    /// パノラマを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
+    var panoramaOn: Bool { settings.mode == .photo && settings.panorama && !portraitOn && !host.locked }
+
+    /// 撮っているあいだの様子（撮っていなければ nil）
+    private(set) var panoramaStatus: PanoramaStatus?
+
+    /// モードの列の「パノラマ」
+    func setPanorama() {
+        guard !cam.recording, !panoramaOn else { return }
+        settings.portrait = false
+        settings.panorama = true
+        if settings.mode == .photo {
+            cancelCountdown()
+            if burstTask != nil { burstEnd() }
+            focusPoint = nil
+            applyConfig()
+        } else {
+            setMode(.photo)
+        }
+    }
+
+    /// パノラマのシャッター：撮っていなければ始め、撮っていれば終えて保存する（タイマーは使わない）
+    private func panoramaShutter() {
+        if panoramaStatus != nil {
+            engine.finishPanorama()
+            return
+        }
+        guard shutterEnabled else { return }
+        guard cam.panoramaReady else {
+            show(notice: "パノラマの準備ができていません")
+            return
+        }
+        inFlight += 1
+        panoramaStatus = PanoramaStatus(fraction: 0, warning: nil)
+        let style = currentStyle()
+        engine.startPanorama(progress: { [weak self] status in
+            guard let self, self.panoramaStatus != nil else { return }
+            self.panoramaStatus = status
+        }, done: { [weak self] result in
+            guard let self else { return }
+            self.panoramaStatus = nil
+            switch result {
+            case .done(let photo, let width, let height, let note):
+                self.signalCaptured()
+                self.show(notice: note.map { "\($0)（\(width) × \(height)）" } ?? "パノラマを保存します（\(width) × \(height)）")
+                Task { await self.finish(photo, style) }
+            case .failure(let text):
+                self.inFlight -= 1
+                self.show(notice: text)
+            case .cancelled:
+                self.inFlight -= 1
+                self.show(notice: "パノラマをやめました")
+            }
+        })
+    }
+
+    /// パノラマをやめる（保存しない）
+    func cancelPanorama() {
+        guard panoramaStatus != nil else { return }
+        engine.cancelPanorama()
     }
 
     /// ベストショットで選んでいる最中（押してから保存に回すまで）
@@ -1797,7 +1868,7 @@ final class CameraModel {
 
     func switchCamera() {
         // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
-        guard !cam.recording, !dualRunning, nightProgress == nil else { return }
+        guard !cam.recording, !dualRunning, nightProgress == nil, panoramaStatus == nil else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false

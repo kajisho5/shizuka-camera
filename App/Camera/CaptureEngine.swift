@@ -124,6 +124,8 @@ struct CameraState: Equatable {
     var nightHeight = 0
     /// ベストショット（F44）のコマを受け取れる（出力をつないだ）
     var bestShotReady = false
+    /// パノラマ（F45）のコマを受け取れる（出力をつないだ）
+    var panoramaReady = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -207,6 +209,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let night = NightStacker()
     /// ベストショット（F44）
     let bestShot = BestShotPicker()
+    /// パノラマ（F45）
+    let panorama = PanoramaStitcher()
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
     /// device は固定したカメラ（戻すときは、そのカメラに戻す）。custom は長時間露光（F43）でシャッター速度を長くした
     private var nightLocks: (device: AVCaptureDevice, exposure: Bool, custom: Bool, whiteBalance: Bool, focus: Bool)?
@@ -406,6 +410,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.wantsRunning = false
             self.night.cancel(because: "カメラが止まった")
             self.bestShot.cancel(because: "カメラが止まった")
+            self.panorama.cancel(because: "カメラが止まった")
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -579,7 +584,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
     private func applyMirroring(front mirrored: Bool) {
-        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output, bestShot.output]
+        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output, bestShot.output, panorama.output]
         for o in outputs where session.outputs.contains(o) {
             guard let conn = o.connection(with: .video), conn.isVideoMirroringSupported else { continue }
             conn.automaticallyAdjustsVideoMirroring = false
@@ -975,6 +980,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(bestShot.output) {
             bestShot.cancel(because: "撮り方が変わった")
             session.removeOutput(bestShot.output)
+        }
+        // パノラマ（F45）：撮っているあいだだけコマを流す出力をつなぐ（写真の出力は使わない）
+        let wantPanorama = c.panorama && c.mode == .photo && !portrait
+        if wantPanorama {
+            if !session.outputs.contains(panorama.output), session.canAddOutput(panorama.output) {
+                session.addOutput(panorama.output)
+            }
+            if session.outputs.contains(panorama.output) {
+                panorama.configureFormat()
+                if let conn = panorama.output.connection(with: .video) {
+                    if conn.isVideoStabilizationSupported, conn.preferredVideoStabilizationMode != .off {
+                        // 位置はこちらで合わせる（手ぶれ補正の切り抜きで、コマごとに画角が揺れないように）
+                        conn.preferredVideoStabilizationMode = .off
+                    }
+                    if !panorama.collecting { conn.isEnabled = false }
+                }
+            }
+        } else if session.outputs.contains(panorama.output) {
+            panorama.cancel(because: "撮り方が変わった")
+            session.removeOutput(panorama.output)
         }
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
@@ -1392,6 +1417,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
         state.nightReady = wantNight && session.outputs.contains(night.output) && night.output.connection(with: .video) != nil
         state.bestShotReady = wantBestShot && session.outputs.contains(bestShot.output) && bestShot.output.connection(with: .video) != nil
+        state.panoramaReady = wantPanorama && session.outputs.contains(panorama.output) && panorama.output.connection(with: .video) != nil
         if state.bestShotReady { applyBestShotAngle() }
         // 受け取るコマの大きさ。出力の設定に出ていなければフォーマットの寸法（元の大きさで受け取る設定にしているため）
         // ベストショット（F44）も同じ大きさのコマから 1 枚を選ぶ（長い辺 4032 まで）
@@ -2003,6 +2029,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 if !self.session.isRunning {
                     self.night.cancel(because: "カメラが止まった")
                     self.bestShot.cancel(because: "カメラが止まった")
+                    self.panorama.cancel(because: "カメラが止まった")
                 }
                 // メディアの仕組みが作り直されたときは動かし直す（アプリがカメラを使っているときだけ）
                 if err?.code == .mediaServicesWereReset, self.wantsRunning, !self.session.isRunning {
@@ -2020,6 +2047,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.queue.async {
                 self.night.cancel(because: "カメラが中断された")
                 self.bestShot.cancel(because: "カメラが中断された")
+                self.panorama.cancel(because: "カメラが中断された")
                 self.state.running = false
                 self.publish()
             }
@@ -2587,6 +2615,50 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 夜（重ね撮り）をやめる（保存しない）
     func cancelNight() {
         night.cancel()
+    }
+
+    // MARK: - パノラマ（F45）
+
+    /// パノラマを撮り始める。縦持ちでだけ撮る。集めるあいだ明るさ・色・ピントを固定する（つなぎ目で明るさが変わらないように）。
+    /// progress は様子が変わったとき、done は終わったとき（どちらもメインスレッド）
+    func startPanorama(progress: @escaping @MainActor (PanoramaStatus) -> Void, done: @escaping @MainActor (PanoramaResult) -> Void) {
+        queue.async {
+            guard self.state.panoramaReady, self.session.isRunning, let conn = self.panorama.output.connection(with: .video) else {
+                Task { @MainActor in done(.failure("パノラマの準備ができていません")) }
+                return
+            }
+            guard !self.state.hot else {
+                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてからパノラマを使ってください")) }
+                return
+            }
+            // 記録の向き（写真と同じ）でコマを受け取る。縦持ち（90・270 度）でなければ撮らない
+            guard let angle = self.recordAngle(), Int(angle.rounded()) % 180 == 90, conn.isVideoRotationAngleSupported(angle) else {
+                Task { @MainActor in done(.failure("縦に持って撮ってください")) }
+                return
+            }
+            if conn.videoRotationAngle != angle { conn.videoRotationAngle = angle }
+            self.lockForNight()
+            conn.isEnabled = true
+            self.panorama.start(progress: { status in
+                Task { @MainActor in progress(status) }
+            }, finished: { result in
+                self.queue.async {
+                    self.unlockAfterNight()
+                    if !self.panorama.collecting, let c = self.panorama.output.connection(with: .video) { c.isEnabled = false }
+                }
+                Task { @MainActor in done(result) }
+            })
+        }
+    }
+
+    /// パノラマを撮り終えて、ここまでを保存する
+    func finishPanorama() {
+        panorama.finish()
+    }
+
+    /// パノラマをやめる（保存しない）
+    func cancelPanorama() {
+        panorama.cancel()
     }
 
     // MARK: - ベストショット（F44）

@@ -86,6 +86,9 @@ struct CameraScreen: View {
                         } else if let p = model.nightProgress {
                             nightRow(p)
                                 .padding(.vertical, 8)
+                        } else if let p = model.panoramaStatus {
+                            panoramaRow(p)
+                                .padding(.vertical, 8)
                         } else if !model.cam.recording {
                             modeRow
                                 .padding(.vertical, 8)
@@ -372,7 +375,7 @@ struct CameraScreen: View {
     }
 
     /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
-    private var showsAspect: Bool { settings.mode == .photo && !model.rawOn && !model.bayerOn }
+    private var showsAspect: Bool { settings.mode == .photo && !model.rawOn && !model.bayerOn && !model.panoramaOn }
 
     /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9
     private var aspectChip: some View {
@@ -443,7 +446,8 @@ struct CameraScreen: View {
     private var topButtons: some View {
         HStack(spacing: 12) {
             if model.permission != .denied && !isDocument {
-                if !isVideo {
+                // パノラマ（F45）は押してから動かして撮るので、タイマーを使わない
+                if !isVideo && !model.panoramaOn {
                     roundButton(symbol: "timer", on: settings.timer > 0,
                             label: "タイマー", value: settings.timer > 0 ? "\(settings.timer) 秒" : "オフ") {
                         settings.nextTimer()
@@ -609,6 +613,20 @@ struct CameraScreen: View {
                         .position(x: size.width / 2, y: size.height / 2)
                         .allowsHitTesting(false)
                 }
+                if let p = model.panoramaStatus {
+                    // パノラマ（F45）：まっすぐ動かす目安の横線と、動かす向きの矢印（上下にずれたら注意の色）
+                    ZStack {
+                        Rectangle()
+                            .fill((p.warning == nil ? Theme.ink : Theme.warn).opacity(0.6))
+                            .frame(height: 1)
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundStyle(p.warning == nil ? Theme.ink : Theme.warn)
+                            .shadow(color: .black.opacity(0.4), radius: 6)
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
                 if model.dualRunning {
                     PiPHandle(corner: settings.dualCorner, size: size, swapped: model.dualSwapped) { model.moveDual(to: $0) }
                 }
@@ -720,6 +738,9 @@ struct CameraScreen: View {
                     }
                     if let t = portraitHint {
                         chip(Text(t))
+                    }
+                    if model.panoramaOn && model.panoramaStatus == nil && model.cam.running && model.notice == nil {
+                        chip(Label("縦に持って押し、右へ動かします", systemImage: "arrow.right"))
                     }
                     if isDocument && model.doc.quad == nil {
                         chip(Text("紙を画面に入れてください"))
@@ -878,6 +899,31 @@ struct CameraScreen: View {
         .frame(minHeight: 44)
     }
 
+    /// パノラマ（F45）を撮っているあいだ、モードの列の代わりに出す。シャッターで終えて保存、「やめる」で保存しない
+    private func panoramaRow(_ p: PanoramaStatus) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(p.warning ?? "右へゆっくり動かしてください")
+                    .font(.headline)
+                    .foregroundStyle(p.warning == nil ? Theme.ink : Theme.warn)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                ProgressView(value: p.fraction)
+                    .tint(Theme.ink)
+                    .frame(width: 160)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("パノラマ。\(p.warning ?? "右へゆっくり動かしてください")")
+            .accessibilityValue("\(Int((p.fraction * 100).rounded()))%")
+            Button("やめる") { model.cancelPanorama() }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(.plain)
+        }
+        .frame(minHeight: 44)
+    }
+
     /// 日付の写し込み（F20）がオンのあいだ、下の行（LUT・倍率・写り）を上げる量。
     /// 縦横比で切り抜くときは、切り抜いた枠の右下に日付が出るので、枠の下の帯の分も上げる（枠の内側で同じだけ上げる）
     private func dateLift(size: CGSize) -> CGFloat {
@@ -984,7 +1030,11 @@ struct CameraScreen: View {
             if model.cam.portraitAvailable && !model.host.locked {
                 modeLabel("ポートレート", on: model.portraitOn) { model.setPortrait(true) }
             }
-            modeLabel("写真", on: settings.mode == .photo && !model.portraitOn) { model.setPortrait(false) }
+            modeLabel("写真", on: settings.mode == .photo && !model.portraitOn && !model.panoramaOn) { model.setPortrait(false) }
+            // パノラマ（F45）。ロック中の拡張では出さない
+            if !model.host.locked {
+                modeLabel("パノラマ", on: model.panoramaOn) { model.setPanorama() }
+            }
             kindButton("ビデオ", .normal)
             if model.cam.slowAvailable { kindButton("スロー", .slow) }
             // タイムラプス（F33）。長く撮るものなので、ロック中の拡張では出さない

@@ -42,7 +42,10 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if model.framePhotoOn {
+                if model.panoramaOn {
+                    // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
+                    row(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで", selected: true) {}
+                } else if model.framePhotoOn {
                     // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
                     row(title: "\(model.framePhotoName ?? "") HEIF",
                         detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中",
@@ -99,7 +102,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (cam.rawAvailable || bayerChoice) && !cam.portrait {
+            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn {
                 Section {
                     Picker("形式", selection: formatBinding) {
                         Text("HEIF").tag(PhotoFileKind.heif)
@@ -119,7 +122,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (!model.rawOn && !model.bayerOn) || cam.portrait {
+            if ((!model.rawOn && !model.bayerOn) || cam.portrait) && !model.panoramaOn {
                 Section {
                     Picker("縦横比", selection: $settings.aspect) {
                         ForEach(AspectRatio.allCases) { Text($0.label).tag($0) }
@@ -133,7 +136,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !cam.portrait && !model.nightOn {
+            if !cam.portrait && !model.nightOn && !model.panoramaOn {
             Section {
                 // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
                 Picker("撮り方", selection: shootBinding) {
@@ -305,6 +308,9 @@ struct FormatSheet: View {
     }
 
     private var photoNote: String {
+        if model.panoramaOn {
+            return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。"
+        }
         if model.framePhotoOn {
             let name = model.framePhotoName ?? ""
             return "\(name)のあいだは、プレビューのコマの大きさで保存します。設定の解像度は変えずに覚えておき、\(name)をやめると元に戻ります。"
