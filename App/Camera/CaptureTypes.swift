@@ -267,6 +267,10 @@ struct CaptureConfig: Equatable {
     var fastBurst = false
     /// 超広角の顔のゆがみ補正（F57。content-aware distortion correction。対応するカメラだけで効く）
     var contentAwareDistortion = true
+    /// 暗い所のビデオのノイズを減らす（F59。MovieFileOutput の録画の接続で、対応するときだけ効く）
+    var lowLightNR = true
+    /// 暗い所でフレームレートを自動で下げる（F59。おまかせのふつうのビデオの 30・60fps で、対応する形式だけ）
+    var autoFrameRate = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

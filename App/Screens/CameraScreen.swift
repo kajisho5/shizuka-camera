@@ -158,6 +158,8 @@ struct CameraScreen: View {
         .onChange(of: settings.allLenses) { _, _ in model.applyConfig() }
         .onChange(of: settings.contentAwareDistortion) { _, _ in model.applyConfig() }
         .onChange(of: settings.burst) { _, _ in model.applyConfig() }
+        .onChange(of: settings.lowLightVideoNR) { _, _ in model.applyConfig() }
+        .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
@@ -254,6 +256,8 @@ struct CameraScreen: View {
                        controlsSupported: model.cam.pro.controlsSupported,
                        distortionSupported: model.cam.distortionCorrectionAvailable,
                        contentAwareSupported: model.cam.contentAwareAvailable,
+                       lowLightNRSupported: model.cam.lowLightNRAvailable,
+                       autoFrameRateSupported: model.cam.autoFrameRateAvailable,
                        smudgeSupported: model.cam.smudgeDetectionAvailable,
                        recording: model.cam.recording,
                        resetSettings: settingsReset)

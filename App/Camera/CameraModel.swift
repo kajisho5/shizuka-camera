@@ -181,7 +181,8 @@ final class CameraModel {
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
                              coach: coachWanted, allLenses: allLensesWanted,
                              fastBurst: settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
-                             contentAwareDistortion: settings.contentAwareDistortion)
+                             contentAwareDistortion: settings.contentAwareDistortion,
+                             lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）

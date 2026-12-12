@@ -321,6 +321,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             do {
                 try dev.lockForConfiguration()
                 dev.activeFormat = fmt
+                // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
+                if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
                 let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
                 dev.activeVideoMinFrameDuration = d
                 dev.activeVideoMaxFrameDuration = d
@@ -414,6 +416,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             do {
                 try dev.lockForConfiguration()
                 dev.activeFormat = f
+                // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
+                if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
                 let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
                 dev.activeVideoMinFrameDuration = d
                 dev.activeVideoMaxFrameDuration = d

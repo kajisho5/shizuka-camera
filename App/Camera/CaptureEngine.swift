@@ -73,6 +73,14 @@ struct CameraState: Equatable {
     var contentAware = false
     /// いま連写を速くする構成か（F57。responsive capture と fast capture prioritization の両方が有効）
     var fastBurst = false
+    /// 暗い所のビデオのノイズ低減（F59）に対応する録画を一度でも見た（設定に行を出す）
+    var lowLightNRAvailable = false
+    /// いまの録画の接続でノイズ低減が効いているか
+    var lowLightNR = false
+    /// フレームレートの自動（F59）に対応する形式を一度でも見た（設定に行を出す）
+    var autoFrameRateAvailable = false
+    /// いまフレームレートを自動にしているか
+    var autoFrameRate = false
     /// いまのフォーマットでレンズの汚れの検出を使える（F38。設定に行を出す）
     var smudgeDetectionAvailable = false
     /// 被写体の追従（F40）を使えるか（プロ・写真かビデオ・いまのフォーマットが対応）
@@ -334,6 +342,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var allLensesUnsupported = false
     /// 顔のゆがみ補正（F57）に対応する構成を一度でも見たか
     private var contentAwareSeen = false
+    /// 暗い所のビデオ（F59）のノイズ低減・フレームレートの自動に対応する構成を一度でも見たか
+    private var lowLightNRSeen = false
+    private var autoFrameRateSeen = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
     /// 奥行きを取るあいだ使える倍率の範囲（ポートレート。空なら制限なし）
@@ -1507,6 +1518,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         state.contentAwareAvailable = contentAwareSeen
         state.contentAware = photoOutput.isContentAwareDistortionCorrectionEnabled
+        applyLowLightVideo(c, device: device)
         state.cinematic = cinematicOn
         if !cinematicOn { state.cinematicAperture = nil }
         state.portrait = portrait
@@ -1629,6 +1641,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try device.lockForConfiguration()
             if device.activeFormat != fmt { device.activeFormat = fmt }
+            // フレームレートの自動（F59）が有効なまま最短・最長の間隔を当てると例外になる（Apple の説明）ので、先に外す。
+            // 要る構成なら applyLowLightVideo がフォーマットを決めたあとで当て直す
+            if duration != nil, device.isAutoVideoFrameRateEnabled { device.isAutoVideoFrameRateEnabled = false }
             if let d = duration {
                 // 最短 ≦ 最長 を崩さない順に設定する（遅くするときは最長から、速くするときは最短から）
                 if CMTimeCompare(d, device.activeVideoMaxFrameDuration) > 0 {
@@ -1649,6 +1664,51 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private static func pixels(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+
+    /// 暗い所のビデオ（F59）。フォーマット・手ぶれ補正・フレームレートを決めたあとで呼ぶ（キューの上で）。
+    /// フレームレートの自動：おまかせのふつうのビデオ（MovieFileOutput で録る 30・60fps）で、形式が対応するときだけ。
+    /// 30fps の形式は 30〜24、60fps の形式は 60〜30〜24 で、暗いと下がる。有効なあいだは最短・最長の間隔を当てられない（setActiveFormat で先に外す）。
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/isautovideoframerateenabled
+    /// ノイズ低減：MovieFileOutput の映像の接続で、カメラの既定（automaticallyEnables が true）のままにするか、オフに固定する（iOS 27）。
+    /// 対応はフォーマット・手ぶれ補正・フレームレートの自動で変わるので、フレームレートを決めたあとで読む。
+    /// https://developer.apple.com/documentation/avfoundation/avcaptureconnection/automaticallyenableslowlightvideonoisereduction
+    /// https://developer.apple.com/documentation/avfoundation/avcaptureconnection/islowlightvideonoisereductionenabled
+    private func applyLowLightVideo(_ c: CaptureConfig, device: AVCaptureDevice) {
+        let movieConn = c.mode == .video && session.outputs.contains(movieOutput) ? movieOutput.connection(with: .video) : nil
+        let spec = state.video
+        let movieNormal = movieConn != nil && spec?.kind == .normal && !session.outputs.contains(lut.videoOutput)
+        let fpsOK = spec?.fps == 30 || spec?.fps == 60
+        let autoSupported = movieNormal && fpsOK && !c.pro && device.activeFormat.isAutoVideoFrameRateSupported
+        if autoSupported { autoFrameRateSeen = true }
+        let wantAuto = c.autoFrameRate && autoSupported
+        if device.isAutoVideoFrameRateEnabled != wantAuto {
+            do {
+                try device.lockForConfiguration()
+                device.isAutoVideoFrameRateEnabled = wantAuto
+                device.unlockForConfiguration()
+            } catch {
+                announce("フレームレートの自動を設定できませんでした（\(error.localizedDescription)）")
+            }
+        }
+        state.autoFrameRateAvailable = autoFrameRateSeen
+        state.autoFrameRate = device.isAutoVideoFrameRateEnabled
+
+        guard let movieConn else {
+            state.lowLightNRAvailable = lowLightNRSeen
+            state.lowLightNR = false
+            return
+        }
+        if movieConn.isLowLightVideoNoiseReductionSupported { lowLightNRSeen = true }
+        if movieConn.automaticallyEnablesLowLightVideoNoiseReduction != c.lowLightNR || (!c.lowLightNR && movieConn.isLowLightVideoNoiseReductionEnabled) {
+            session.beginConfiguration()
+            movieConn.automaticallyEnablesLowLightVideoNoiseReduction = c.lowLightNR
+            // 自動を外したときだけ直接決められる（自動のまま当てると例外。Apple の説明）
+            if !c.lowLightNR, movieConn.isLowLightVideoNoiseReductionEnabled { movieConn.isLowLightVideoNoiseReductionEnabled = false }
+            session.commitConfiguration()
+        }
+        state.lowLightNRAvailable = lowLightNRSeen
+        state.lowLightNR = movieConn.isLowLightVideoNoiseReductionEnabled
+    }
 
     /// HEVC・H.264 で記録する（F33）。ビットレートを選んでいて、記録の設定が受け付けるときは平均のビットレートも渡す
     /// （Apple の説明：受け付けるキーは supportedOutputSettingsKeys(for:) にあるものだけ。圧縮の設定には形式のキーも要る）

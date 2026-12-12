@@ -1608,3 +1608,26 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P107 無音：録画中に一時停止・再開を 3 回くり返したとき、音が鳴らないか（消音スイッチのオン・オフ、音量 50%）。
 - P108 ファイル：止めて 5 秒待って再開、を 2 回して止めた 1 本が、写真アプリで止めていたあいだを飛ばした 1 本になっているか。音と絵がずれないか。経過時間の表示と、写真アプリの長さが合うか。4K 60・HDR・ProRes（プロ）・外部ストレージでも同じか。
 - P109 出し分け：スロー・空間ビデオ・シネマティック・タイムラプス・LUT・写り・前後同時の録画中に一時停止のボタンが出ないか。一時停止のまま録画を止めて保存できるか。止めているあいだに録画中の自動の写真が撮られないか。
+
+## F59 暗い所のビデオ（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.lowLightVideoNR（"settings.lowLightVideoNR"、既定オン）と autoVideoFrameRate（"settings.autoVideoFrameRate"、既定オフ）。どちらも「設定を最初に戻す」で戻る。拡張へは渡さない。
+  CaptureConfig.lowLightNR・autoFrameRate（プロのあいだは false）。
+- CaptureEngine.applyLowLightVideo（reconfigure の終わり近く、フォーマット・手ぶれ補正・フレームレートを決めたあと）：
+  - フレームレートの自動：MovieFileOutput で録るふつうのビデオ（lut.videoOutput をつないでいない）・30 か 60fps・おまかせ・Format.isAutoVideoFrameRateSupported のときだけ AVCaptureDevice.isAutoVideoFrameRateEnabled を true（iOS 18）。それ以外は false に戻す。
+    https://developer.apple.com/documentation/avfoundation/avcapturedevice/isautovideoframerateenabled
+    有効なまま activeVideoMin/MaxFrameDuration を当てると例外になるので、setActiveFormat と DualCamera（同じ AVCaptureDevice を使う）で、間隔を当てる前に false にする。フォーマットを変えると false に戻る（Apple の説明）ので毎回当て直す。
+  - ノイズ低減：MovieFileOutput の映像の接続で AVCaptureConnection.automaticallyEnablesLowLightVideoNoiseReduction を設定の値に（既定 true は MovieFileOutput の接続の既定と同じ）。オフのときは自動を外してから isLowLightVideoNoiseReductionEnabled = false（自動のまま当てると例外）。iOS 27。
+    https://developer.apple.com/documentation/avfoundation/avcaptureconnection/automaticallyenableslowlightvideonoisereduction
+    https://developer.apple.com/documentation/avfoundation/avcaptureconnection/islowlightvideonoisereductionenabled
+    対応（isLowLightVideoNoiseReductionSupported）はフォーマット・手ぶれ補正・フレームレートの自動・最大のフレームレートで変わるので、フレームレートの自動を当てたあとで読む。
+  - 設定の行は、対応する構成を一度でも見たら出す（CameraState.lowLightNRAvailable・autoFrameRateAvailable）。
+- AVAssetWriter で書く録画（LUT・写り・シネマティック・前後同時）は対象外（ノイズ低減は MovieFileOutput の接続の機能。フレームレートの自動は書く側がコマの間隔を一定と見ている作りがあるため入れない）。
+
+確かめること（iPhone で）：
+
+- P110 ノイズ低減：暗い部屋で 4K 30 のビデオをオン・オフで録り比べ、ノイズの違いが分かるか。オンで録ったときに落ちない・熱くなりすぎないか。設定の行が出る機種を記録する。
+- P111 フレームレートの自動：オンにして暗い部屋で 4K 30・1080p 60 を録り、写真アプリの情報（または書き出したファイル）でフレームレートが下がっているか、明るい所では元の値か。オンのまま 24fps・120fps・プロ・前後同時に切り替えても落ちないか（例外にならないか）。
+- P112 切り替え：フレームレートの自動をオンにしたまま、写真・夜・長時間露光・プロのシャッター速度を手動にして撮っても落ちないか。
