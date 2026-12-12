@@ -7,13 +7,24 @@ extension FormatSheet {
 
     var proVideoForm: some View {
         Form {
+            // 平成デジカメ風・ガラケー風（F20）は 1080p の 24／30fps・SDR で録る。おまかせのシートと同じく理由を出す（B11）
+            if model.eraSmallActive, let name = model.lookSelection.body?.name {
+                Section {
+                    EmptyView()
+                } footer: {
+                    Text("\(name)のあいだは 1080p・SDR の HEVC で記録し、見た目だけを当時の画質にします。24・30fps だけです。ほかの写りにすると、選んでいた形式に戻ります。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
             ProResolutionSection(sheet: self)
             ProFrameRateSection(sheet: self)
             // 形式・ビットレート・手ぶれ補正の強さ・フリッカー低減・音の形式は、無音を確かめるまで Experimental.enabled のときだけ（A1）
             if Experimental.enabled {
                 ProCodecSection(model: model, settings: settings, current: current)
             }
-            ProColorSection(sheet: self)
+            if !model.eraSmallActive {
+                ProColorSection(sheet: self)
+            }
             DesqueezeSection(settings: settings)
             if Experimental.enabled {
                 ProBitrateSection(model: model, settings: settings)
@@ -73,7 +84,8 @@ private struct ProResolutionSection: View {
     private var resolutions: [VideoResolution] {
         // オープンゲートは無音を確かめるまで Experimental.enabled のときだけ（A1）
         VideoResolution.allCases.filter { r in
-            (Experimental.enabled || r != .openGate) && sheet.cam.videoOptions.contains { $0.resolution == r }
+            (Experimental.enabled || r != .openGate) && (!sheet.model.eraSmallActive || r == .hd)
+                && sheet.cam.videoOptions.contains { $0.resolution == r }
         }
     }
 
@@ -108,6 +120,7 @@ private struct ProFrameRateSection: View {
         let cur = sheet.current
         return VideoSpec.proFrameRates.map { Rate(fps: $0.fps, ntsc: $0.ntsc) }.filter { r in
             sheet.cam.videoOptions.contains { $0.resolution == cur.resolution && $0.log == cur.log && $0.fps == r.fps && $0.ntsc == r.ntsc }
+                && (!sheet.model.eraSmallActive || r.fps == 24 || r.fps == 30)
         }
     }
 
@@ -165,7 +178,8 @@ private struct ProColorSection: View {
     private var tones: [Tone] {
         let cur = sheet.current
         var list: [Tone] = [.sdr]
-        let hdrOK = sheet.settings.videoCodec == .hevc
+        // 写り・LUT を当てて録るあいだは SDR だけ（B12）
+        let hdrOK = sheet.model.proCodec == .hevc && !sheet.sdrOnly
             && sheet.cam.videoOptions.contains { $0.resolution == cur.resolution && $0.hdr && !$0.log }
         if hdrOK { list.append(.hdr) }
         if sheet.cam.videoOptions.contains(where: { $0.resolution == cur.resolution && $0.log }) { list.append(.log) }
@@ -205,7 +219,7 @@ private struct ProColorSection: View {
             } footer: {
                 Text(sheet.current.log
                      ? "Log は ProRes で記録します（Apple Log）。色は編集アプリで仕上げる前提の淡い色になります。"
-                     : "HDR は HEVC だけです（HLG）。")
+                     : sheet.sdrOnly ? "写り・LUT を当てているあいだは SDR で録ります。" : "HDR は HEVC だけです（HLG）。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }

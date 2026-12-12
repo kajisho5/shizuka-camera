@@ -659,7 +659,12 @@ final class AppSettings {
 
     /// ロック中の拡張へ渡す設定（F10）
     var context: CaptureContext {
-        CaptureContext(mode: mode.rawValue, front: front, zoom: zoom, timer: timer, grid: grid, level: level,
+        // 拡張はいつもおまかせで始めるので、構図の線と枠はプロに入る前に覚えたおまかせの値を渡す（プロの「表示」で替えた分は渡さない。B14）
+        let auto = pro ? defaults.stringArray(forKey: Key.autoGuide).flatMap { $0.count == 3 ? $0 : nil } : nil
+        let grid = auto.map { $0[0] == "1" } ?? self.grid
+        let guideLine = auto.flatMap { GuideLine(rawValue: $0[1]) } ?? self.guideLine
+        let guideFrame = auto.flatMap { GuideFrame(rawValue: $0[2]) } ?? self.guideFrame
+        return CaptureContext(mode: mode.rawValue, front: front, zoom: zoom, timer: timer, grid: grid, level: level,
                        haptic: haptic, dim: dim, photoResolution: photoResolution.rawValue,
                        videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
                        safeZone: safeZone.rawValue, docAuto: docAuto,

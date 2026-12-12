@@ -105,6 +105,8 @@ final class CameraModel {
     private var noticeTask: Task<Void, Never>?
     /// 録画中に読まずにためた知らせ（A3。止めたあとにまとめて読む）
     @ObservationIgnored private var pendingAnnouncements: [String] = []
+    /// 起動してから ProRAW を撮れるかを確かめたか（B9）
+    @ObservationIgnored private var rawChecked = false
     private var spaceTask: Task<Void, Never>?
     /// 録画中に写真を自動で撮る（F42）
     private var autoStillTask: Task<Void, Never>?
@@ -213,7 +215,8 @@ final class CameraModel {
     var proAllowedMode: Bool {
         guard !host.locked else { return false }
         switch settings.mode {
-        case .photo: return !portraitOn && !panoramaOn
+        // 写真の前後同時（F48）もプロを出さない（ビデオの同時と同じ。B5）
+        case .photo: return !portraitOn && !panoramaOn && !wantsDual
         case .video: return (settings.videoKind == .normal || settings.videoKind == .slow || settings.videoKind == .timelapse) && !wantsDual
         case .document: return false
         }
@@ -311,7 +314,7 @@ final class CameraModel {
     /// ProRAW で撮る：選んでいて、いまのカメラで使えるとき。前面など使えないカメラでは、覚えている ProRAW を HEIF として扱う
     var rawOn: Bool { settings.raw && cam.rawAvailable }
     /// RAW（合成なし。F26）で撮る（選んでいて、プロの写真で、ProRAW でない）
-    var bayerWanted: Bool { Experimental.enabled && proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
+    var bayerWanted: Bool { Experimental.enabled && proActive && settings.mode == .photo && settings.proBayer && !rawOn }
     /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
     var bayerOn: Bool { bayerWanted && cam.pro.bayerAvailable }
     /// 外部ストレージ（F29）
@@ -357,7 +360,8 @@ final class CameraModel {
             guard settings.videoKind == .normal else { return false }
             if wantsDual { return true }
             // 60fps までは帯を出す（上限を超えるときは lookLimitNote で理由を伝える）
-            return !settings.video.log && settings.video.fps <= 60
+            // プロで ProRes（Log でない）を選んでいるときも出さない（写りの録画は HEVC で書くので、選んだ形式と食い違う。B10）
+            return !settings.video.log && settings.video.fps <= 60 && !(proActive && proCodec == .prores)
         case .document:
             return false
         }
@@ -381,7 +385,8 @@ final class CameraModel {
 
     /// 前後同時撮影のあいだ、レンズの写りを使えない理由（帯に出す）。使えるときは nil
     var lensBlockedNote: String? {
-        settings.mode == .video && wantsDual ? "同時撮影のあいだ、レンズの写りは使えません。" : nil
+        // 写真の同時（F48）も合成した 1 枚に本体だけ当てる（B6）
+        (settings.mode == .video || settings.mode == .photo) && wantsDual ? "同時撮影のあいだ、レンズの写りは使えません。" : nil
     }
 
     /// 年代の写り（F20）の 1 つを、いまの撮り方で使えない理由（平成デジカメ風・ガラケー風はポートレートとシネマティックで使えない）。
@@ -578,7 +583,8 @@ final class CameraModel {
     var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
 
     func toggleDual() {
-        guard dualAvailable, !cam.recording else { return }
+        // 録画を始める・止める途中（recordBusy）も組み直さない（B3）
+        guard dualAvailable, !cam.recording, !recordBusy else { return }
         if settings.mode == .photo {
             settings.dualPhoto.toggle()
             if settings.dualPhoto {
@@ -635,7 +641,8 @@ final class CameraModel {
             dual.stop { [weak self] in
                 guard let self, !self.dualRunning else { return }
                 self.pushLook()
-                self.engine.start(config: self.config, zoom: self.settings.zoom, torch: self.settings.torch)
+                // 書類は 1 倍で始める（同時撮影から書類へ移ったときも。setMode と同じ。B13）
+                self.engine.start(config: self.config, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch)
             }
         }
     }
@@ -870,6 +877,12 @@ final class CameraModel {
         let wasRecording = cam.recording
         cam = s
         if wasRecording && !s.recording { flushAnnouncements() }
+        // 起動して最初に背面のカメラで写真を動かしたとき、ProRAW を撮れない機種（別の機種から設定を移したときなど）なら
+        // 覚えている ProRAW を外す（ProRAW のつもりで 24MP の切り抜き・RAW（合成なし）が止まらないように。B9）
+        if !rawChecked, s.running, s.mode == .photo, !s.front, !proActive, !portraitOn, !panoramaOn, !wantsDual, !host.locked {
+            rawChecked = true
+            if settings.raw && !s.rawAvailable { settings.raw = false }
+        }
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
@@ -999,7 +1012,7 @@ final class CameraModel {
     /// モードの列のビデオ・スロー・空間ビデオ（F13）
     func setVideoKind(_ k: VideoKind) {
         guard Experimental.enabled || k != .timelapse else { return }
-        guard !cam.recording, !(settings.mode == .video && settings.videoKind == k) else { return }
+        guard !cam.recording, !recordBusy, !(settings.mode == .video && settings.videoKind == k) else { return }
         settings.videoKind = k
         if settings.mode == .video {
             applyConfig()
@@ -1009,7 +1022,7 @@ final class CameraModel {
     }
 
     func setMode(_ m: CaptureMode) {
-        guard m != settings.mode, !cam.recording else { return }
+        guard m != settings.mode, !cam.recording, !recordBusy else { return }
         let fromDocument = settings.mode == .document
         cancelCountdown()
         if burstTask != nil { burstEnd() }
@@ -1035,7 +1048,8 @@ final class CameraModel {
 
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
     func applyConfig(zoom: Double? = nil) {
-        guard permission == .allowed, !cam.recording else { return }
+        // 録画を始める・止める途中（recordBusy）に組み直すと、録画の開始・保存とぶつかる（B3）
+        guard permission == .allowed, !cam.recording, !recordBusy else { return }
         pushTimelapse()
         pushLUT()
         pushLook()
@@ -1631,7 +1645,9 @@ final class CameraModel {
     /// 音量を上げるボタン（F65。onCameraCaptureEvent の secondary）。設定の役をする。録画中・タイマー中は切り替えずにシャッターと同じにする
     /// （録画を止める・タイマーをやめる手段を残すため）
     func hardwareSecondary() {
+        // 夜・パノラマ・ベストショット・連写の途中も切り替えない（途中のコマが別の構成に混ざる。B7）
         let busy = cam.recording || countdown != nil || recordBusy
+            || nightProgress != nil || panoramaStatus != nil || bestShotBusy || burstCount != nil
         switch settings.volumeUp {
         case .shutter:
             hardwareShutter()
@@ -1794,6 +1810,7 @@ final class CameraModel {
         // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる
         guard await library.canStore() else {
             recordBusy = false
+            refreshSaveStatus()
             show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
             return
         }
@@ -2312,7 +2329,7 @@ final class CameraModel {
 
     func switchCamera() {
         // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
-        guard !cam.recording, !dualRunning, nightProgress == nil, panoramaStatus == nil else { return }
+        guard !cam.recording, !recordBusy, !dualRunning, nightProgress == nil, panoramaStatus == nil else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false

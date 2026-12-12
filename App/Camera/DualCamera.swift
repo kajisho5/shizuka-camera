@@ -130,6 +130,50 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         state.zoomPresets = []
         state.videoOptions = [Self.spec]
         state.video = Self.spec
+        observeSession()
+    }
+
+    /// アプリが同時撮影を使っている（start から stop まで）。中断・メディアの仕組みの作り直しのあとに動かし直すかに使う。sessionQueue の上で触る
+    private var wantsRunning = false
+    private var sessionObservers: [NSObjectProtocol] = []
+
+    /// 中断・実行時のエラーを受けて、止まったことと理由を画面に伝え、必要なら動かし直す（B2。CaptureEngine と同じ）
+    private func observeSession() {
+        let center = NotificationCenter.default
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
+        ) { [weak self] note in
+            guard let self else { return }
+            let reset = (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+            self.sessionQueue.async {
+                if reset, self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.state.running = self.session.isRunning
+                self.publish()
+            }
+        })
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil
+        ) { [weak self] note in
+            guard let self else { return }
+            let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+            let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(CaptureEngine.interruptionText)
+            self.sessionQueue.async {
+                self.state.running = false
+                self.state.interruption = why
+                self.publish()
+            }
+        })
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.sessionQueue.async {
+                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.state.running = self.session.isRunning
+                self.state.interruption = nil
+                self.publish()
+            }
+        })
     }
 
     // MARK: - 設定
@@ -230,9 +274,13 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         Task { @MainActor [onNotice] in onNotice?(text) }
     }
 
+    /// 状態を画面へ送る。メインキューに順に積む（Task だと届く順が入れ替わることがあり、古い状態が新しい状態を上書きする。B15）
     private func publish() {
         let s = state
-        Task { @MainActor [onState] in onState?(s) }
+        let cb = onState
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { cb?(s) }
+        }
     }
 
     // MARK: - 開始・停止
@@ -242,6 +290,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     func start(photo: Bool, withAudio: Bool, manualAudio: Bool, mixAudio: Bool, windNoise: Bool,
                failed: @escaping @MainActor (String) -> Void) {
         sessionQueue.async {
+            self.wantsRunning = true
             if !self.configured {
                 if let why = self.configure(photo: photo) {
                     Task { @MainActor in failed(why) }
@@ -284,6 +333,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if self.recording { self.writer?.finish() }
         }
         sessionQueue.async {
+            self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.publish()

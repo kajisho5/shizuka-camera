@@ -251,6 +251,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let timelapse = TimelapseRecorder()
     /// タイムラプスを撮っている（キューの上で触る）
     private var timelapseRecording = false
+    /// タイムラプスの回の番号（始まらない見張りに使う。B4）
+    private var timelapseRecordingID = 0
     /// 夜（重ね撮り。F41）
     let night = NightStacker()
     /// ベストショット（F44）
@@ -2350,7 +2352,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // ベストショット（F44）は熱いあいだコマを流さない
                 if self.state.bestShotReady, let conn = self.bestShot.output.connection(with: .video) {
                     conn.isEnabled = !hot
-                    if hot { self.bestShot.reset() }
+                    // 押したあとのコマを待っている途中なら、失敗で閉じる（コマが来ないので待ち続けてしまう。B1）
+                    if hot { self.bestShot.cancel(because: "端末が熱くなった") }
                 }
                 self.publish()
             }
@@ -2410,7 +2413,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// 中断の理由を画面の 1 行にする。アプリが裏へ回ったとき（画面に見えない）と分からない理由は nil
-    private static func interruptionText(_ reason: AVCaptureSession.InterruptionReason) -> String? {
+    /// 前後同時撮影（DualCamera）でも使う
+    static func interruptionText(_ reason: AVCaptureSession.InterruptionReason) -> String? {
         switch reason {
         case .videoDeviceInUseByAnotherClient: return "ほかのアプリがカメラを使っています"
         case .audioDeviceInUseByAnotherClient: return "ほかのアプリがマイクを使っています"
@@ -2844,9 +2848,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             rotation = 0
         }
         timelapseRecording = true
+        // 回の番号（前の回の見張りが、すぐあとに始めた次の回を止めないように。B4）
+        timelapseRecordingID &+= 1
+        let id = timelapseRecordingID
         // 最初のコマが届かないまま（着信などでカメラが止まったとき）だと止めるボタンも押せないので、3 秒待っても始まらなければ閉じて知らせる
         queue.asyncAfter(deadline: .now() + 3) {
-            guard self.timelapseRecording, !self.state.recording else { return }
+            guard self.timelapseRecording, self.timelapseRecordingID == id, !self.state.recording else { return }
             self.timelapse.stop()
         }
         timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: rotation, started: {
@@ -3283,10 +3290,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         d.unlockForConfiguration()
     }
 
+    /// 状態を画面へ送る。メインキューに順に積む（Task だと届く順が入れ替わることがあり、古い状態が新しい状態を上書きする。B15）
     private func publish() {
         let s = state
         let cb = onState
-        Task { @MainActor in cb?(s) }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { cb?(s) }
+        }
     }
 }
 

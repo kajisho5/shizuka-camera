@@ -92,9 +92,17 @@ struct FormatSheet: View {
                     row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
                 } else {
                     ForEach(cam.photoOptions) { r in
-                        row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
-                            selected: cam.photoResolution == r) {
-                            settings.photoResolution = r
+                        if r == .mp24 && model.rawOn {
+                            // ProRAW は 24MP（後から仕上げる方式）と組めず機種の標準（12MP）で撮るので、24MP の行の代わりに出す（B8）
+                            row(title: "ProRAW 12MP", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)" : "機種の標準の大きさ",
+                                selected: cam.photoResolution == nil) {
+                                settings.photoResolution = .mp24
+                            }
+                        } else {
+                            row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
+                                selected: cam.photoResolution == r) {
+                                settings.photoResolution = r
+                            }
                         }
                     }
                 }
@@ -435,6 +443,9 @@ struct FormatSheet: View {
         !current.log && cam.videoOptions.contains(VideoSpec(resolution: current.resolution, fps: current.fps, hdr: true))
     }
 
+    /// 写り・LUT を当てて録るので SDR だけになる（LUT を表示だけに当てる Log は除く）
+    var sdrOnly: Bool { model.lookActive || (model.lutActive && !model.lutMonitorOnly) }
+
     /// Log（ProRes）を選べるか。機種が対応しないときは行ごと出さない（F13）
     var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
 
@@ -547,7 +558,17 @@ struct FormatSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            if hdrAvailable && !model.eraSmallActive {
+            if hdrAvailable && !model.eraSmallActive && sdrOnly {
+                // 写り・LUT を当てる録画は SDR だけ（F15・F19）。HDR を選べるように見せない（B12）
+                Section {
+                    EmptyView()
+                } header: {
+                    Text("色")
+                } footer: {
+                    Text("写り・LUT を当てているあいだは SDR で録ります。外すと、選んでいた色に戻ります。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            } else if hdrAvailable && !model.eraSmallActive {
                 Section {
                     Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
                         Text("SDR").tag(false)
