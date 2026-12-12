@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import os
 import ImageIO
 import Metal
 import SwiftUI
@@ -466,16 +467,23 @@ final class LUTMovieWriter: @unchecked Sendable {
     static let maxInFlight = 3
     /// 書く順番を待てるコマの時間（最も古いものから新しいものまで。秒）。受け口がしばらく受け取らないとき
     /// （2 秒ごとの断片の書き出しなど）の揺れを吸う。0.35 秒ではビルド 73 の 4K 30 で 294 コマが「順番待ち」で落ちた
-    static let maxPendingSeconds = 0.8
-    /// 書く順番を待つコマに使ってよいメモリ（バイト）。コマは YUV 4:2:0（1 画素 1.5 バイト）なので、4K（1 枚 12MB ほど）で 24 枚
-    static let pendingBudget = 320 * 1024 * 1024
+    /// ビルド 75（0.8 秒）では 4K 30・確認の表示を全部で 1 コマだけ「順番待ち」で落ちたので、1.2 秒にした
+    static let maxPendingSeconds = 1.2
+    /// 書く順番を待つコマに使ってよいメモリ（バイト）。コマは YUV 4:2:0（1 画素 1.5 バイト）なので、4K（1 枚 12MB ほど）で最大 36 枚（1.2 秒分）
+    /// 上限は 480MB。ただし、そのときアプリが使える残りのメモリの 4 分の 1 まで（メモリの少ない機種で落ちないように）
+    /// https://developer.apple.com/documentation/os/os_proc_available_memory
+    static var pendingBudget: Int {
+        let cap = 480 * 1024 * 1024
+        let available = Int(os_proc_available_memory())
+        return available > 0 ? min(cap, available / 4) : 320 * 1024 * 1024
+    }
     /// 書く順番を待てる音のかたまりの数（1 つが 20 ミリ秒ほどなので 2〜3 秒分）。超えたら落として数える（黙って捨てない）
     static let maxPendingAudio = 128
 
-    /// コマの大きさから決める、書く順番を待てるコマの数（GPU で当てている途中の分を含む。4〜24）
+    /// コマの大きさから決める、書く順番を待てるコマの数（GPU で当てている途中の分を含む。4〜36）
     static func maxPending(width: Int, height: Int) -> Int {
         let bytes = max(1, width * height * 3 / 2)
-        return min(24, max(4, pendingBudget / bytes))
+        return min(36, max(4, pendingBudget / bytes))
     }
 
     /// 書くコマの画素の形式。HEVC の符号化器がそのまま受け取れる YUV 4:2:0（ビデオの範囲）にする。
