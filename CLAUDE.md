@@ -44,6 +44,9 @@
 - プロ（F21〜F30。案 A、LUT はプロのときだけ、課金なし）：実装した（App/Camera/ProTypes.swift・Assist.swift・ExternalStorage.swift、App/Screens/ProControls.swift ほか）。実機では何も確かめていない。手動の明るさの写真・RAW（合成なし）・ブラケットは無音を確かめるまで提出に入れない。作りと確かめること P16〜P22 は docs/03「プロ」。
 - プロの追加 F33〜F36（撮影の基本・確認の道具・音と記録の情報・特殊なもの）：実装した（App/Camera/ProVideo.swift・TimelapseRecorder.swift・ProAudio.swift・ProSpecial.swift、App/Screens/FormatSheet+Pro.swift・ProExtraViews.swift・ProAudioScreens.swift・PresetScreens.swift ほか）。実機では何も確かめていない。
   外のモニター（HDMI）・Apple Watch・イヤホンで聞く・TC のトラックは作っていない（理由は docs/03「F33〜F36」）。新しい撮り方は無音を確かめるまで提出に入れない。確かめること P23〜P31 は docs/03。
+- 2026-12-11〜12 の追加：横向きで記号を回す（ビルド 48、App/Screens/RotatesWithDevice.swift）、写りの録画は 1080p でも 30fps まで（48）、
+  設定の 6 つ F37・レンズの汚れ F38・AirPods でシャッター F39（49）、被写体の追従 F40（50）、夜（重ね撮り）F41（App/Camera/NightStack.swift・NightKernels.metal）。
+  どれも実機では確かめていない。確かめることは docs/03 の P32〜P49。ほかのアプリのコードは使っていない（考え方だけ参考）。
 - アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
 
 ## 次にやること
