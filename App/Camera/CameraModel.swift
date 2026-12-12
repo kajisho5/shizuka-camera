@@ -244,7 +244,7 @@ final class CameraModel {
         settings.proLens = stop.lens
         applyConfig(zoom: stop.zoom)
         // レンズを替えるとピントは自動に戻る（docs/06 §8.2）。2 秒で消える（design-spec §9）
-        show(notice: "\(stop.lens.name)（\(stop.zoom.zoomLabel) 倍）に替えました。ピントは自動です", seconds: 2)
+        show(notice: "\(stop.lens.name)（\(stop.zoom.zoomLabel) 倍）に替えました。フォーカスは AF です", seconds: 2)
     }
 
     // MARK: - 確認の表示（F25）。プレビューに重ねるだけで記録には写らない

@@ -397,6 +397,22 @@ struct CameraScreen: View {
         DeviceTurn.degrees(captureAngle: model.captureAngle, dual: model.dualRunning)
     }
 
+    /// 数値の帯の値を長押しして戻す（帯を開かずに 1 つだけ。ProTopBand.reset）
+    private func resetPro(_ panel: ProPanel) {
+        switch panel {
+        case .iso: model.setISO(nil)
+        case .shutter: model.setShutter(nil)
+        case .aperture: model.setAperture(nil)
+        case .wb: model.setWhiteBalance(kelvin: nil, tint: 0)
+        case .focus: model.setLensPosition(nil)
+        case .ev:
+            // SS と ISO が両方手動のあいだは露出計なので、両方を自動に戻す。それ以外は露出補正を 0 に
+            let m = model.cam.pro.manual
+            if m.duration != nil && m.iso != nil { model.autoExposure() } else { model.setBias(0) }
+        case .view: break
+        }
+    }
+
     private func closeStrips() {
         lutOpen = false
         lookOpen = false
@@ -703,7 +719,8 @@ struct CameraScreen: View {
                                        lookOpen = false
                                        magnify = false
                                        proPanel = proPanel == p ? nil : p
-                                   })
+                                   },
+                                   reset: { resetPro($0) })
                         if settings.brightnessMeter, let f = model.assistFrame,
                            isVideo && settings.videoMeter == .waveform ? f.waveform != nil : !(f.histogram.isEmpty && f.rgb.isEmpty) {
                             // 明るさの分布・波形（F25）：プレビューの左上、数値の帯の下

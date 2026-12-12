@@ -154,7 +154,7 @@ enum ControlAssignment: String, CaseIterable, Identifiable {
         case .bias: return "露出補正"
         case .iso: return "ISO"
         case .shutter: return "シャッター速度"
-        case .focus: return "ピント"
+        case .focus: return "フォーカス"
         case .kelvin: return "WB（色温度）"
         }
     }

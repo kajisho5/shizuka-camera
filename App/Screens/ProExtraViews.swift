@@ -319,10 +319,10 @@ struct RackFocusRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("位置 \(i + 1)")
         .accessibilityValue(value + (here ? "、いまの位置" : ""))
-        .accessibilityHint(p == nil ? "ダブルタップで今のピントを覚える" : "長押しで覚え直す")
+        .accessibilityHint(p == nil ? "ダブルタップで今のフォーカスを覚える" : "長押しで覚え直す")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { if p == nil { store(i) } else { go(i) } }
-        .accessibilityAction(named: "今のピントを覚える") { store(i) }
+        .accessibilityAction(named: "今のフォーカスを覚える") { store(i) }
     }
 }
 

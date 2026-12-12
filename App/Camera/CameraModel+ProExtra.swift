@@ -46,7 +46,7 @@ extension CameraModel {
     func storeRack(slot: Int) {
         guard slot < settings.rackPositions.count else { return }
         guard let p = cam.pro.manual.lensPosition ?? exposure?.lensPosition else {
-            show(notice: "ピントの位置を読めませんでした", seconds: 2)
+            show(notice: "フォーカスの位置を読めませんでした", seconds: 2)
             return
         }
         settings.rackPositions[slot] = p

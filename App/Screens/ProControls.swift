@@ -34,6 +34,8 @@ struct ProValueCell: View {
     /// 読み上げの値（「ISO 400、手動」の形にする）
     let spoken: String
     let action: (() -> Void)?
+    /// 長押しのメニューで値を戻す（「自動に戻す」など）。nil なら出さない
+    var reset: (title: String, run: () -> Void)?
 
     var body: some View {
         let label = VStack(spacing: 0) {
@@ -61,10 +63,21 @@ struct ProValueCell: View {
                 label
             }
         }
+        // 帯を開かずに 1 つの値だけ戻せるように、長押しで「自動に戻す」（片手で戻せる）
+        .contextMenu {
+            if let reset {
+                Button(reset.title, systemImage: "arrow.uturn.backward") { reset.run() }
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(spoken + (manual ? "、手動" : "、自動"))
         .accessibilityAddTraits(open ? .isSelected : [])
+        .accessibilityActions {
+            if let reset {
+                Button(reset.title) { reset.run() }
+            }
+        }
     }
 }
 
@@ -91,6 +104,8 @@ struct ProTopBand: View {
     let toggle: () -> Void
     /// 値を押したとき。nil なら押せない
     let select: ((ProPanel) -> Void)?
+    /// 値を長押しして戻す（ISO・SS・絞り・WB・フォーカスは自動へ、EV は 0 へ。露出計のときは SS と ISO を自動へ）。nil なら出さない
+    var reset: ((ProPanel) -> Void)?
 
     var body: some View {
         HStack(spacing: 2) {
@@ -99,21 +114,28 @@ struct ProTopBand: View {
                     .padding(.trailing, 2)
             }
             ProValueCell(title: "ISO", value: isoText, manual: manual.iso != nil, open: open == .iso,
-                         spoken: isoText, action: select.map { s in { s(.iso) } })
+                         spoken: isoText, action: select.map { s in { s(.iso) } },
+                         reset: resetItem(.iso, manual.iso != nil))
             // ビデオでは SS を角度で出す（F28）
             ProValueCell(title: fps == nil ? "SS" : "角度", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
-                         spoken: shutterSpoken, action: select.map { s in { s(.shutter) } })
+                         spoken: shutterSpoken, action: select.map { s in { s(.shutter) } },
+                         reset: resetItem(.shutter, manual.duration != nil))
             if apertureAvailable {
                 ProValueCell(title: "絞り", value: apertureText, manual: manual.aperture != nil, open: open == .aperture,
-                             spoken: apertureText, action: select.map { s in { s(.aperture) } })
+                             spoken: apertureText, action: select.map { s in { s(.aperture) } },
+                             reset: resetItem(.aperture, manual.aperture != nil))
             }
             ProValueCell(title: "WB", value: kelvinText, manual: manual.kelvin != nil, open: open == .wb,
-                         spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } })
+                         spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } },
+                         reset: resetItem(.wb, manual.kelvin != nil))
             // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
             ProValueCell(title: meter ? "露出計" : "EV", value: evText, manual: false, open: open == .ev,
-                         spoken: evSpoken, action: select.map { s in { s(.ev) } })
+                         spoken: evSpoken, action: select.map { s in { s(.ev) } },
+                         reset: meter ? resetItem(.ev, true, title: "SS と ISO を自動に戻す")
+                                      : resetItem(.ev, abs(reading?.bias ?? 0) >= 0.05, title: "0 に戻す"))
             ProValueCell(title: "フォーカス", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
-                         spoken: focusText, action: select.map { s in { s(.focus) } })
+                         spoken: focusText, action: select.map { s in { s(.focus) } },
+                         reset: resetItem(.focus, manual.lensPosition != nil, title: "AF に戻す"))
             if showsView, let select {
                 Button {
                     select(.view)
@@ -192,7 +214,14 @@ struct ProTopBand: View {
         (meter ? "露出計の値 " : "露出補正 ") + evText
     }
 
-    private var focusText: String { manual.lensPosition == nil ? "自動" : "手動" }
+    /// フォーカス（AF・MF。docs/02「プロの用語」。帯を開いたときの見出しと同じ）
+    private var focusText: String { manual.lensPosition == nil ? "AF" : "MF" }
+
+    /// 長押しのメニューの項目。戻すものが無い（自動のまま）ときは出さない
+    private func resetItem(_ panel: ProPanel, _ changed: Bool, title: String = "自動に戻す") -> (title: String, run: () -> Void)? {
+        guard changed, let reset else { return nil }
+        return (title, { reset(panel) })
+    }
 }
 
 // MARK: - 操作の帯（F22〜F24・F28。design-spec §9「操作の帯の中身」）
@@ -216,6 +245,8 @@ struct ProRuler: View {
     var editing: (Bool) -> Void = { _ in }
 
     @State private var dragStart: Int?
+    /// 指・ボタンで動かした回数（振動の合図。自動のあいだ値が揺れて針が動いても震えないように、手で動かしたときだけ数える）
+    @State private var moves = 0
     private let spacing: CGFloat = 14
 
     var body: some View {
@@ -258,7 +289,10 @@ struct ProRuler: View {
                                 editing(true)
                             }
                             let next = min(max((dragStart ?? index) - Int((g.translation.width / spacing).rounded()), 0), count - 1)
-                            if next != index { change(next) }
+                            if next != index {
+                                change(next)
+                                moves += 1
+                            }
                         }
                         .onEnded { _ in
                             dragStart = nil
@@ -279,11 +313,16 @@ struct ProRuler: View {
             }
             stepButton(symbol: "plus", caption: plusCaption, delta: 1)
         }
+        // 1 目盛り動くごとに軽く震える（被写体を見たまま段数を数えられる）
+        .sensoryFeedback(.selection, trigger: moves)
     }
 
     private func step(_ delta: Int) {
         let next = min(max(index + delta, 0), count - 1)
-        if next != index { change(next) }
+        if next != index {
+            change(next)
+            moves += 1
+        }
     }
 
     private func stepButton(symbol: String, caption: String?, delta: Int) -> some View {
@@ -650,14 +689,14 @@ struct ProStrip: View {
     }
 
     private var focusNote: String {
-        var t = ranges.focus ? "目盛りを動かすあいだ、プレビューを拡大します" : "このカメラではピントを手動にできません"
+        var t = ranges.focus ? "目盛りを動かすあいだ、プレビューを拡大します" : "このカメラではフォーカスを手動にできません"
         if let tracking {
             if manual.lensPosition != nil {
-                t += "。追従は、ピントが自動のときだけ使えます"
+                t += "。追従は、AF のときだけ使えます"
             } else if tracking && !trackingUsable {
                 t += "。いまのカメラと形式では追従が働きません"
             } else if tracking {
-                t += "。追従：タップした物をピントで追います。もう一度タップか長押しでやめます"
+                t += "。追従：タップした物をフォーカスで追います。もう一度タップか長押しでやめます"
             }
         }
         return t

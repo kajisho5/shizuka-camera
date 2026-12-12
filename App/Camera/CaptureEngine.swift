@@ -3314,7 +3314,7 @@ extension CaptureEngine {
         if let i = manual.iso {
             if r.exposure, r.maxISO >= r.minISO { manual.iso = min(max(i, r.minISO), r.maxISO) } else { manual.iso = nil; dropped.append("ISO") }
         }
-        if manual.lensPosition != nil, !r.focus { manual.lensPosition = nil; dropped.append("ピント") }
+        if manual.lensPosition != nil, !r.focus { manual.lensPosition = nil; dropped.append("フォーカス") }
         if let a = manual.aperture {
             if r.apertureStops.isEmpty { manual.aperture = nil; dropped.append("絞り") } else { manual.aperture = min(max(a, r.minAperture), r.maxAperture) }
         }
@@ -3692,7 +3692,7 @@ extension CaptureEngine {
         case .focus:
             guard r.focus else { return nil }
             controlRange = 0...1
-            let s = AVCaptureSlider("ピント", symbolName: "scope", in: 0...1, step: 0.01)
+            let s = AVCaptureSlider("フォーカス", symbolName: "scope", in: 0...1, step: 0.01)
             s.setActionQueue(queue) { [weak self] v in self?.changeManual({ $0.lensPosition = v }, fromControl: true) }
             return s
         case .kelvin:
