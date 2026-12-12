@@ -96,6 +96,7 @@ final class AppSettings {
         static let presets = "pro.presets"
         static let presetSelected = "pro.presetSelected"
         static let lockWBOnRecord = "settings.lockWBOnRecord"
+        static let autoStill = "settings.autoStill"
         static let dropAction = "settings.dropAction"
         static let mirrorFront = "settings.mirrorFront"
         static let distortionCorrection = "settings.distortionCorrection"
@@ -117,7 +118,7 @@ final class AppSettings {
             guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
-            lockWBOnRecord, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
+            lockWBOnRecord, autoStill, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
         ]
     }
 
@@ -335,6 +336,9 @@ final class AppSettings {
     // 撮影の決まり（F37）
     /// 録画を始めたら色（ホワイトバランス）を固定する。自動のときだけ効く。既定はオフ
     var lockWBOnRecord: Bool { didSet { defaults.set(lockWBOnRecord, forKey: Key.lockWBOnRecord) } }
+    /// 録画中に写真を自動で撮る間隔（秒）。0 はオフ（F42）
+    var autoStill: Double { didSet { defaults.set(autoStill, forKey: Key.autoStill) } }
+    static let autoStillChoices: [Double] = [0, 5, 10, 30, 60]
     /// LUT・写り・前後同時の録画でコマが落ちたときの動き。既定は知らせて続ける（いままでと同じ。止めずに、録り終えたら落ちた数を知らせる）
     var dropAction: DropAction { didSet { defaults.set(dropAction.rawValue, forKey: Key.dropAction) } }
     /// 前のカメラの写真とビデオを、プレビューと同じ鏡のまま保存する。既定はオン（前後同時撮影がいままで鏡のまま記録していたのと同じ）
@@ -374,7 +378,7 @@ final class AppSettings {
             Key.timecode: TimecodeMode.run.rawValue, Key.timecodeRun: 0.0, Key.fileNaming: FileNaming.date.rawValue,
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
-            Key.lockWBOnRecord: false, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
+            Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
             Key.distortionCorrection: true, Key.smudgeNotice: true,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
@@ -476,6 +480,8 @@ final class AppSettings {
         recordExternal = defaults.bool(forKey: Key.recordExternal)
         controlAssignment = ControlAssignment(rawValue: defaults.string(forKey: Key.controlAssignment) ?? "") ?? .bias
         lockWBOnRecord = defaults.bool(forKey: Key.lockWBOnRecord)
+        let auto = defaults.double(forKey: Key.autoStill)
+        autoStill = Self.autoStillChoices.contains(auto) ? auto : 0
         dropAction = DropAction(rawValue: defaults.string(forKey: Key.dropAction) ?? "") ?? .notify
         mirrorFront = defaults.bool(forKey: Key.mirrorFront)
         distortionCorrection = defaults.bool(forKey: Key.distortionCorrection)
@@ -516,7 +522,7 @@ final class AppSettings {
         videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
         dual = d.dual; dualCorner = d.dualCorner
-        lockWBOnRecord = d.lockWBOnRecord; dropAction = d.dropAction; mirrorFront = d.mirrorFront
+        lockWBOnRecord = d.lockWBOnRecord; autoStill = d.autoStill; dropAction = d.dropAction; mirrorFront = d.mirrorFront
         distortionCorrection = d.distortionCorrection; smudgeNotice = d.smudgeNotice
     }
 

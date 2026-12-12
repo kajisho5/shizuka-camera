@@ -234,7 +234,7 @@ private struct ShootingRulesSection: View {
     let smudgeSupported: Bool
 
     private var footer: String {
-        var t = "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
+        var t = "録画中の自動の写真は、録画中の白い丸のボタンと同じ写真を決まった間隔で撮ります（タイムラプスでは撮りません）。色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
         if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
         if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
         return t
@@ -243,6 +243,12 @@ private struct ShootingRulesSection: View {
     var body: some View {
         Section {
             Toggle("録画を始めたら色を固定", isOn: $settings.lockWBOnRecord)
+            Picker("録画中に写真を自動で撮る", selection: $settings.autoStill) {
+                ForEach(AppSettings.autoStillChoices, id: \.self) { s in
+                    Text(s == 0 ? "オフ" : s < 60 ? "\(Int(s)) 秒ごと" : "\(Int(s / 60)) 分ごと").tag(s)
+                }
+            }
+            .pickerStyle(.menu)
             Picker("コマが落ちたとき", selection: $settings.dropAction) {
                 ForEach(DropAction.allCases) { Text($0.name).tag($0) }
             }

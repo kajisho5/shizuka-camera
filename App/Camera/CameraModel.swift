@@ -93,6 +93,8 @@ final class CameraModel {
     private var dragging = false
     private var noticeTask: Task<Void, Never>?
     private var spaceTask: Task<Void, Never>?
+    /// 録画中に写真を自動で撮る（F42）
+    private var autoStillTask: Task<Void, Never>?
     /// 直近の録画の 1 秒あたりのバイト数（空き容量の見積もりに使う）
     private var bytesPerSecond: Double?
 
@@ -1315,13 +1317,33 @@ final class CameraModel {
             self.recordBusy = false
             if self.settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
             self.watchSpace()
+            self.startAutoStill()
         }, { [weak self] result in
             guard let self else { return }
             Task { await self.recordingFinished(result) }
         })
     }
 
+    /// 録画中に写真を自動で撮る（F42）。録画中の白い丸のボタンと同じ道を通るので、音は鳴らない
+    private func startAutoStill() {
+        autoStillTask?.cancel()
+        autoStillTask = nil
+        let interval = settings.autoStill
+        guard interval > 0, settings.videoKind != .timelapse else { return }
+        show(notice: interval < 60 ? "\(Int(interval)) 秒ごとに写真を撮ります" : "\(Int(interval / 60)) 分ごとに写真を撮ります")
+        autoStillTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                guard !Task.isCancelled, let self, self.cam.recording else { return }
+                // 前の写真の仕上げが詰まっているときは、その回は飛ばす（stillDuringRecording も同じ上限で止める）
+                if self.inFlight < Self.maxInFlight { self.stillDuringRecording() }
+            }
+        }
+    }
+
     private func recordingFinished(_ result: RecordingResult) async {
+        autoStillTask?.cancel()
+        autoStillTask = nil
         spaceTask?.cancel()
         spaceTask = nil
         let takeSeconds = recordStart.map { Date().timeIntervalSince($0) } ?? 0
