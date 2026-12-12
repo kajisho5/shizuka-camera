@@ -99,11 +99,11 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (cam.rawAvailable || settings.raw || bayerChoice) && !cam.portrait {
+            if (cam.rawAvailable || bayerChoice) && !cam.portrait {
                 Section {
                     Picker("形式", selection: formatBinding) {
                         Text("HEIF").tag(PhotoFileKind.heif)
-                        if cam.rawAvailable || settings.raw {
+                        if cam.rawAvailable {
                             Text("ProRAW").tag(PhotoFileKind.proRAW)
                         }
                         if bayerChoice {
@@ -119,7 +119,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (!settings.raw && !model.bayerOn) || cam.portrait {
+            if (!model.rawOn && !model.bayerOn) || cam.portrait {
                 Section {
                     Picker("縦横比", selection: $settings.aspect) {
                         ForEach(AspectRatio.allCases) { Text($0.label).tag($0) }
@@ -178,7 +178,7 @@ struct FormatSheet: View {
 
     private var formatBinding: Binding<PhotoFileKind> {
         Binding {
-            if settings.raw { return .proRAW }
+            if model.rawOn { return .proRAW }
             return model.bayerWanted ? .bayer : .heif
         } set: { kind in
             settings.raw = kind == .proRAW
@@ -227,7 +227,7 @@ struct FormatSheet: View {
     }
 
     private var formatNote: String {
-        if settings.raw {
+        if model.rawOn {
             return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
         }
         if model.bayerWanted {
@@ -370,7 +370,7 @@ struct FormatSheet: View {
                 } footer: {
                     Text(settings.videoKind == .slow
                          ? "スローは 1080p・240fps で、背面のカメラで録ります。"
-                         : "空間ビデオは 1080p・30fps で、背面の 2 つのカメラを使って録ります。Apple Vision Pro などで立体で見られます。iPhone を横に持って録ってください。")
+                         : "空間ビデオは 1080p・30fps で、背面の 2 つのカメラを使って録ります。空間ビデオに対応した機器で立体で見られます。iPhone を横に持って録ってください。")
                         .foregroundStyle(Theme.secondaryText)
                 }
                 micSection
@@ -466,7 +466,7 @@ struct FormatSheet: View {
                 } header: {
                     Text("色")
                 } footer: {
-                    Text("HDR は Dolby Vision で記録します。形式は HEVC です。")
+                    Text("HDR は HLG で記録します。形式は HEVC です。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }

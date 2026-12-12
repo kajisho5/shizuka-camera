@@ -23,7 +23,7 @@ struct PresetListScreen: View {
                                     .foregroundStyle(Theme.secondaryText)
                             }
                             Spacer()
-                            if settings.presetSelected == p.id {
+                            if isCurrent(p) {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(.tint)
                                     .accessibilityHidden(true)
@@ -32,7 +32,7 @@ struct PresetListScreen: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(settings.presetSelected == p.id ? .isSelected : [])
+                    .accessibilityAddTraits(isCurrent(p) ? .isSelected : [])
                 }
                 .onMove { settings.presets.move(fromOffsets: $0, toOffset: $1) }
                 .onDelete { deleting = $0 }
@@ -75,5 +75,12 @@ struct PresetListScreen: View {
             }
             Button("キャンセル", role: .cancel) { deleting = nil }
         }
+    }
+
+    /// いまの記録形式・音・手動の値がプリセットと同じか（選んだあとで変えたら印を外す）
+    private func isCurrent(_ p: ProPreset) -> Bool {
+        var now = model.makePreset(name: p.name)
+        now.id = p.id
+        return now == p
     }
 }

@@ -196,7 +196,8 @@ final class CameraModel {
 
     /// プロのレンズを選ぶ（倍率のボタン）。ピントは自動に戻す（docs/06 §8.2）
     func chooseProLens(_ stop: LensStop) {
-        guard proActive, !cam.recording, cam.pro.lens != stop.lens else { return }
+        // 夜（F41）でコマを集めているあいだは替えない（別のレンズのコマが混ざり、固定した明るさも戻せなくなる）
+        guard proActive, !cam.recording, nightProgress == nil, cam.pro.lens != stop.lens else { return }
         cancelCountdown()
         focusPoint = nil
         settings.proLens = stop.lens
@@ -245,6 +246,8 @@ final class CameraModel {
     /// 明るさの補正（EV の帯。F22）
     func setBias(_ bias: Float) { engine.setExposureBias(bias) }
     /// シャッター速度と ISO が両方手動（EV の場所が露出計になる。design-spec §9）
+    /// ProRAW で撮る：選んでいて、いまのカメラで使えるとき。前面など使えないカメラでは、覚えている ProRAW を HEIF として扱う
+    var rawOn: Bool { settings.raw && cam.rawAvailable }
     /// RAW（合成なし。F26）で撮る（選んでいて、プロの写真で、ProRAW でない）
     var bayerWanted: Bool { proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
     /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
@@ -274,7 +277,7 @@ final class CameraModel {
     /// 拡張が使えるメモリの上限は Apple の文書に数値が無いので、48MP・24MP の加工は避けて機種の標準の大きさ（12MP）で撮る
     /// （docs/03「F19 写り」）。ProRAW は切り抜かないので、縦横比だけなら抑えない
     var lockedStandard: Bool {
-        host.locked && settings.mode == .photo && (lookActive || lutActive || (settings.aspect != .r4x3 && !settings.raw))
+        host.locked && settings.mode == .photo && (lookActive || lutActive || (settings.aspect != .r4x3 && !rawOn))
     }
 
     /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
@@ -285,7 +288,7 @@ final class CameraModel {
         switch settings.mode {
         case .photo:
             // 夜（重ね撮り。F41）のあいだは使わない（重ねた画に当てる作りにしていない）
-            return portraitOn || (!settings.raw && !bayerOn && !nightOn)
+            return portraitOn || (!rawOn && !bayerOn && !nightOn)
         case .video:
             // シネマティックビデオは 30fps の SDR なので、写りを当てられる
             if cinematicOn { return true }
@@ -447,7 +450,7 @@ final class CameraModel {
         // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
         guard proActive else { return false }
         switch settings.mode {
-        case .photo: return !settings.raw && !bayerOn && !nightOn
+        case .photo: return !rawOn && !bayerOn && !nightOn
         case .video: return settings.videoKind == .normal || cinematicOn
         case .document: return false
         }
@@ -1043,7 +1046,7 @@ final class CameraModel {
 
     /// 夜を選べるか：写真（ポートレート・ProRAW・RAW（合成なし）以外）。ロック中の拡張では使わない（重ねるのに大きなメモリを使うため）。
     /// 計算のもと（カーネル）を読めない機種では出さない
-    var nightAllowed: Bool { nightChoice && !settings.raw && !bayerWanted }
+    var nightAllowed: Bool { nightChoice && !rawOn && !bayerWanted }
 
     /// 記録形式のシートに夜の切り替えを出すか（ProRAW・RAW（合成なし）を選んでいても出し、オンにしたらそれを外す）
     var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !host.locked }
@@ -1710,7 +1713,8 @@ final class CameraModel {
     }
 
     func switchCamera() {
-        guard !cam.recording, !dualRunning else { return }
+        // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
+        guard !cam.recording, !dualRunning, nightProgress == nil else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false

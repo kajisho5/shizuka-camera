@@ -16,6 +16,8 @@ struct ViewerScreen: View {
     @State private var selection: String?
     @State private var loaded = false
     @State private var shareItem: ShareFile?
+    /// 共有のために一時フォルダに書き出したファイル（共有のシートを閉じたら消す）
+    @State private var sharedFile: URL?
     @State private var showInfo = false
     /// 写真の中の文字を目立たせる（F9）。長押しでの選択は、これがオフでも使える
     @State private var highlightText = false
@@ -55,7 +57,7 @@ struct ViewerScreen: View {
             status = library.readWriteStatus
             reload()
         }
-        .sheet(item: $shareItem) { item in
+        .sheet(item: $shareItem, onDismiss: removeSharedFile) { item in
             ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showInfo) {
@@ -93,7 +95,8 @@ struct ViewerScreen: View {
                             if a.mediaType == .video {
                                 AssetVideo(library: library, asset: a, active: a.localIdentifier == current?.localIdentifier)
                             } else {
-                                AssetImage(library: library, asset: a, highlight: highlightText && a.localIdentifier == current?.localIdentifier)
+                                let active = a.localIdentifier == current?.localIdentifier
+                                AssetImage(library: library, asset: a, active: active, highlight: highlightText && active)
                             }
                         }
                         .tag(Optional(a.localIdentifier))
@@ -109,7 +112,8 @@ struct ViewerScreen: View {
     private var strip: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 4) {
+                // 押せる幅はどれも 44pt（見た目の幅は選んでいないものが 34pt）。すき間は 44pt の枠の余りで取る
+                LazyHStack(spacing: 2) {
                     ForEach(assets, id: \.localIdentifier) { a in
                         let on = a.localIdentifier == current?.localIdentifier
                         Button {
@@ -118,6 +122,8 @@ struct ViewerScreen: View {
                             AssetThumb(library: library, asset: a)
                                 .frame(width: on ? 44 : 34, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .id(a.localIdentifier)
@@ -215,7 +221,10 @@ struct ViewerScreen: View {
     private func share() async {
         guard let a = current else { return }
         if a.mediaType == .video {
-            if let url = await library.exportVideo(a) { shareItem = ShareFile(url: url) }
+            if let url = await library.exportVideo(a) {
+                sharedFile = url
+                shareItem = ShareFile(url: url)
+            }
             return
         }
         guard let original = await library.originalData(for: a) else { return }
@@ -227,10 +236,18 @@ struct ViewerScreen: View {
         }
         do {
             try original.data.write(to: url, options: .atomic)
+            sharedFile = url
             shareItem = ShareFile(url: url)
         } catch {
             // 書き出せないときは共有しない（一時ファイルの容量不足など）
         }
+    }
+
+    /// 共有のシートを閉じたら、書き出した控えを消す（写真アプリに元があるので、残しておく理由がない）
+    private func removeSharedFile() {
+        guard let url = sharedFile else { return }
+        sharedFile = nil
+        try? FileManager.default.removeItem(at: url)
     }
 
     static func dayText(_ d: Date?) -> String {
@@ -270,16 +287,23 @@ private struct ShareFile: Identifiable {
 private struct AssetImage: View {
     let library: PhotoLibrary
     let asset: PHAsset
+    /// いま表示しているページか（ほかのページへ移ったら等倍に戻し、細かい画像を手放す）
+    let active: Bool
     var highlight = false
+    /// 画面の大きさの画像
     @State private var image: UIImage?
+    /// 拡大したときに読む細かい画像（ページを離れたら手放す）
+    @State private var detail: UIImage?
     /// 拡大したので細かい画像を読んだか（2 回読まないため）
     @State private var detailed = false
+    @State private var zoomControl = ZoomControl()
 
     var body: some View {
         ZStack {
-            if let image {
+            if let shown = detail ?? image {
                 // 2 本指で広げる・2 回たたくで拡大できる（2026-12-12、利用者の依頼「プレビューで画面拡大」）
-                ZoomableImage(image: image, highlight: highlight, liveText: ImageAnalyzer.isSupported) { zoomed in
+                ZoomableImage(image: shown, active: active, highlight: highlight, liveText: ImageAnalyzer.isSupported,
+                              control: zoomControl) { zoomed in
                     guard zoomed, !detailed else { return }
                     detailed = true
                     Task { await loadDetail() }
@@ -291,10 +315,21 @@ private struct AssetImage: View {
         .accessibilityElement()
         .accessibilityLabel("写真")
         .accessibilityHint("2 本指で広げると拡大します")
+        // VoiceOver の拡大・縮小（2 倍ずつ）
+        .accessibilityZoomAction { action in
+            zoomControl.step(zoomIn: action.direction == .zoomIn)
+        }
         .task(id: asset.localIdentifier) {
             detailed = false
+            detail = nil
             // 画面いっぱいに出すのに足りる大きさ（3 倍の画面の 440×956pt）
             image = await library.displayImage(for: asset, size: CGSize(width: 1320, height: 2868))
+        }
+        .onChange(of: active) { _, now in
+            // 離れたページは等倍に戻る（ZoomableImage）ので、細かい画像も手放す（48MP を何枚も持つとメモリを使いすぎる）
+            guard !now else { return }
+            detailed = false
+            detail = nil
         }
     }
 
@@ -304,7 +339,21 @@ private struct AssetImage: View {
         guard w > 0, h > 0 else { return }
         let scale = min(1, 6000 / max(w, h))
         guard let big = await library.displayImage(for: asset, size: CGSize(width: w * scale, height: h * scale)) else { return }
-        image = big
+        // 読んでいるあいだにページを離れたら使わない
+        guard detailed else { return }
+        detail = big
+    }
+}
+
+/// SwiftUI の側（VoiceOver の拡大・縮小）から、拡大できる写真の倍率を動かす
+@MainActor
+private final class ZoomControl {
+    weak var scrollView: UIScrollView?
+
+    func step(zoomIn: Bool) {
+        guard let sv = scrollView else { return }
+        let next = zoomIn ? min(sv.zoomScale * 2, sv.maximumZoomScale) : max(sv.zoomScale / 2, sv.minimumZoomScale)
+        sv.setZoomScale(next, animated: true)
     }
 }
 
@@ -376,8 +425,11 @@ private final class LayoutScrollView: UIScrollView {
 /// 等倍のあいだは横のスクロールを止めて、ビューアの左右のめくりに任せる
 private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    /// いま表示しているページか（離れたら等倍に戻す）
+    let active: Bool
     let highlight: Bool
     let liveText: Bool
+    let control: ZoomControl
     /// 拡大した（true）・等倍に戻った（false）
     let onZoom: (Bool) -> Void
 
@@ -397,6 +449,7 @@ private struct ZoomableImage: UIViewRepresentable {
         sv.addSubview(v)
         context.coordinator.imageView = v
         context.coordinator.scrollView = sv
+        control.scrollView = sv
         if liveText {
             let interaction = ImageAnalysisInteraction()
             interaction.preferredInteractionTypes = .automatic
@@ -414,9 +467,15 @@ private struct ZoomableImage: UIViewRepresentable {
         c.onZoom = onZoom
         c.layout()
         c.interaction?.selectableItemsHighlighted = highlight
+        // 離れたページは等倍に戻す（戻ってきたときに拡大したまま・横に動かせないままにしない）
+        if !active, sv.zoomScale != 1 { sv.setZoomScale(1, animated: false) }
         guard let v = c.imageView, v.image !== image else { return }
         // 細かい画像に替えるときは、いまの拡大のまま差し替える（見え方は同じ縦横比）
         v.image = image
+        // 拡大したまま画面の大きさの画像に替わったときは、細かい画像をもう一度頼む（画面の更新の外で）
+        if sv.zoomScale > 1.01 {
+            Task { @MainActor in c.onZoom(true) }
+        }
         guard liveText else { return }
         c.interaction?.analysis = nil
         c.task?.cancel()

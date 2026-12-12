@@ -204,7 +204,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 夜（重ね撮り。F41）
     let night = NightStacker()
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
-    private var nightLocks: (exposure: Bool, whiteBalance: Bool, focus: Bool)?
+    /// device は固定したカメラ（戻すときは、そのカメラに戻す）
+    private var nightLocks: (device: AVCaptureDevice, exposure: Bool, whiteBalance: Bool, focus: Bool)?
     /// どれかの経路で録画中
     private var isRecording: Bool { movieOutput.isRecording || lutRecording || timelapseRecording }
     /// 撮る向きの固定（F33）。固定しているあいだの記録の角度。nil は持ち方に合わせる
@@ -247,6 +248,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var observingErrors = false
     private var subjectObserver: NSObjectProtocol?
     private var runtimeObserver: NSObjectProtocol?
+    private var interruptionObservers: [NSObjectProtocol] = []
+    /// アプリがカメラを動かしたい（start から stop まで）。中断が終わったときに動かし直すかに使う
+    private var wantsRunning = false
     /// 画面の表示の倍率 = videoZoomFactor × displayScale
     private var displayScale: Double = 1
     /// 48MP の単体カメラの構成か（F3）
@@ -378,6 +382,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             self.wantTorch = torch
             self.config = c
+            self.wantsRunning = true
             self.reconfigure(c, zoom: zoom)
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
@@ -394,6 +399,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+            self.wantsRunning = false
             self.night.cancel(reason: "カメラが止まったので、夜（重ね撮り）をやめました")
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
@@ -680,7 +686,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 合わせすぎないように、0.3 秒に 1 回まで、少し動いたときだけ
     func exposeTracked(at point: CGPoint) {
         queue.async {
-            guard self.trackingOn, self.state.tracking, let d = self.device, !self.exposureHeld,
+            // 夜（F41）でコマを集めているあいだは、固定した明るさを動かさない
+            guard self.trackingOn, self.state.tracking, self.nightLocks == nil, let d = self.device, !self.exposureHeld,
                   d.isExposurePointOfInterestSupported, d.isExposureModeSupported(.continuousAutoExposure) else { return }
             let center = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
             let now = CACurrentMediaTime()
@@ -767,6 +774,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
         // 呼び出し側は組み直しのあとで publish するので、画面には組み直しが終わってから届く
         state.configGeneration &+= 1
+        // レンズやカメラが変わると、送りの途中のピントは前のカメラの値なので止める
+        rackToken += 1
         state.cinematicFailed = false
         let photoOptions = computePhotoOptions()
         state.photoOptions = photoOptions
@@ -1917,8 +1926,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
-                // 追従（F40）のあいだは中央に戻さない（追っている物から外れる）
-                guard !self.state.locked, !self.trackingOn else { return }
+                // 追従（F40）のあいだは中央に戻さない（追っている物から外れる）。
+                // 夜（F41）でコマを集めているあいだも、固定した明るさ・ピントを自動に戻さない
+                guard !self.state.locked, !self.trackingOn, self.nightLocks == nil else { return }
                 self.resetFocus()
                 self.publish()
             }
@@ -1951,15 +1961,39 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         ) { [weak self] note in
             guard let self else { return }
             let err = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
-            // メディアの仕組みが作り直されたときは動かし直す
-            if err?.code == .mediaServicesWereReset {
-                self.queue.async {
-                    if !self.session.isRunning { self.session.startRunning() }
-                    self.state.running = self.session.isRunning
-                    self.publish()
+            self.queue.async {
+                // 止まったカメラでは夜（F41）のコマが集まらない
+                if !self.session.isRunning { self.night.cancel(reason: "カメラが止まったので、夜（重ね撮り）をやめました") }
+                // メディアの仕組みが作り直されたときは動かし直す（アプリがカメラを使っているときだけ）
+                if err?.code == .mediaServicesWereReset, self.wantsRunning, !self.session.isRunning {
+                    self.session.startRunning()
                 }
+                self.state.running = self.session.isRunning
+                self.publish()
             }
         }
+        // 着信・ほかのアプリがカメラを使ったときなどの中断。中断中は止まっていると画面に伝え、夜（F41）の集めはやめる
+        interruptionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                self.night.cancel(reason: "カメラが中断されたので、夜（重ね撮り）をやめました")
+                self.state.running = false
+                self.publish()
+            }
+        })
+        interruptionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                // ふつうはセッションが自分で動き直す。動いていなければ、アプリがカメラを使っているときだけ動かし直す
+                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.state.running = self.session.isRunning
+                self.publish()
+            }
+        })
     }
 
     // MARK: - ライト（F6）
@@ -2053,6 +2087,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             guard self.state.mode == .video, !self.isRecording,
                   let conn = self.movieOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
+                // 外部ストレージの行き先は今回の録画のためのもの。残すと次の録画（LUT・タイムラプス）が断られる
+                self.externalURL = nil
                 Task { @MainActor in finished(.failure("録画の準備ができていません")) }
                 return
             }
@@ -2269,13 +2305,20 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         let maxFrames = timelapseLength > 0 ? max(1, Int((timelapseLength / timelapseInterval).rounded(.down))) : nil
+        // 記録の向きは、ほかの出力と同じくつながりで回す（コマを立てた向きで受け取る）。
+        // 横向きのコマを左右反転してから記録の回転を掛けると、前面のカメラで上下が逆さになる
+        var rotation = recordAngle() ?? 90
+        if let conn = timelapse.output.connection(with: .video), conn.isVideoRotationAngleSupported(rotation) {
+            if conn.videoRotationAngle != rotation { conn.videoRotationAngle = rotation }
+            rotation = 0
+        }
         timelapseRecording = true
         // 最初のコマが届かないまま（着信などでカメラが止まったとき）だと止めるボタンも押せないので、3 秒待っても始まらなければ閉じて知らせる
         queue.asyncAfter(deadline: .now() + 3) {
             guard self.timelapseRecording, !self.state.recording else { return }
             self.timelapse.stop()
         }
-        timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: recordAngle() ?? 90, started: {
+        timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: rotation, started: {
             self.queue.async {
                 self.state.recording = true
                 self.publish()
@@ -2513,7 +2556,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 固定できなくても重ねられる（明るさが変わったコマは、違う所として重ねない）ので、そのまま続ける
             return
         }
-        var locks = (exposure: false, whiteBalance: false, focus: false)
+        var locks = (device: d, exposure: false, whiteBalance: false, focus: false)
         if !exposureHeld, d.exposureMode == .continuousAutoExposure, d.isExposureModeSupported(.locked) {
             d.exposureMode = .locked
             locks.exposure = true
@@ -2532,7 +2575,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 集め終わったら、固定したものを自動に戻す（そのあいだに手で変えられたものはそのまま）
     private func unlockAfterNight() {
-        guard let locks = nightLocks, let d = device else { return }
+        guard let locks = nightLocks else { return }
+        let d = locks.device
         nightLocks = nil
         do {
             try d.lockForConfiguration()
@@ -2800,7 +2844,8 @@ extension CaptureEngine {
 
     /// ピント送りの 1 歩（キューの上で）。両端をゆっくりにする
     private func rackStep(token: Int, from: Float, to: Float, step: Int, steps: Int, interval: Double) {
-        guard token == rackToken, let d = device, state.pro.on else { return }
+        // 手動のピントに対応しないカメラで lensPosition を指定すると例外で落ちる（Apple の説明）
+        guard token == rackToken, let d = device, state.pro.on, d.isLockingFocusWithCustomLensPositionSupported else { return }
         if step >= steps {
             changeManual({ $0.lensPosition = to }, fromControl: false)
             return
@@ -2830,6 +2875,8 @@ extension CaptureEngine {
         var next = manual
         change(&next)
         let r = state.pro.ranges
+        // 絞りを変えられないレンズ（F36）では絞りを持たない。持つと明るさの組み合わせが使えず、手動の明るさが自動に戻る
+        if r.apertureStops.isEmpty { next.aperture = nil }
         if let s = next.duration { next.duration = min(max(s, r.minDuration), r.maxDuration) }
         if let i = next.iso { next.iso = min(max(i, r.minISO), r.maxISO) }
         next.tint = min(max(next.tint, -150), 150)

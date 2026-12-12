@@ -569,7 +569,8 @@ final class AppSettings {
                        guideLine: guideLine.rawValue, guideFrame: guideFrame.rawValue,
                        triangleTurn: triangleTurn, spiralTurn: spiralTurn,
                        mirrorFront: mirrorFront, distortionCorrection: distortionCorrection,
-                       lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue, smudgeNotice: smudgeNotice)
+                       lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue, smudgeNotice: smudgeNotice,
+                       autoStill: autoStill)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -619,6 +620,8 @@ final class AppSettings {
         lockWBOnRecord = c.lockWBOnRecord ?? false
         dropAction = c.dropAction.flatMap(DropAction.init(rawValue:)) ?? .notify
         smudgeNotice = c.smudgeNotice ?? true
+        // 録画中に写真を自動で撮る（F42）。F42 より前のアプリが渡した設定には無いので、そのときは既定（しない）
+        autoStill = c.autoStill.flatMap { Self.autoStillChoices.contains($0) ? $0 : nil } ?? 0
         torch = false
         onboarded = true
     }

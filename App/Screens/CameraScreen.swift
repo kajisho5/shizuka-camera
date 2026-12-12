@@ -367,7 +367,7 @@ struct CameraScreen: View {
     }
 
     /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
-    private var showsAspect: Bool { settings.mode == .photo && !model.cam.raw && !model.bayerOn }
+    private var showsAspect: Bool { settings.mode == .photo && !model.rawOn && !model.bayerOn }
 
     /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9
     private var aspectChip: some View {
@@ -687,7 +687,11 @@ struct CameraScreen: View {
                     if model.proVideo && !model.dualRunning && model.cam.running {
                         // スレート（左）とタイムコード（右）（F35）
                         HStack {
-                            SlateChip(slate: settings.slate) { showSlate = true }
+                            // 録画中はスレートを開かない（シートを開くと音量ボタン・カメラコントロールで止められなくなる。
+                            // スレートは次の録画に入る情報なので、録り終えてから変える）
+                            if !model.cam.recording {
+                                SlateChip(slate: settings.slate) { showSlate = true }
+                            }
                             Spacer()
                             TimecodeChip(recording: model.cam.recording, fps: model.timecodeFps,
                                          seconds: { model.currentTimecodeSeconds(at: $0) })

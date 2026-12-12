@@ -194,7 +194,7 @@ private struct ProColorSection: View {
             } footer: {
                 Text(sheet.current.log
                      ? "Log は ProRes で記録します（Apple Log）。色は編集アプリで仕上げる前提の淡い色になります。"
-                     : "HDR は HEVC だけです（Dolby Vision）。")
+                     : "HDR は HEVC だけです（HLG）。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }

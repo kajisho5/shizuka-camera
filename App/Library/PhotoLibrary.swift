@@ -12,6 +12,8 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 追加のみの許可のあいだに保存した写真（読み書きの許可が出たらアルバムへ入れる）
     private let pendingKey = "library.pendingAssetIDs"
     private let lock = NSLock()
+    /// アルバムを作っている途中の処理（lock の中で触る）
+    private var albumCreation: Task<PHAssetCollection, Error>?
 
     /// ロック中の拡張（F10）で使うときの置き場。nil ならアプリ本体。
     /// ロック中は写真アプリに入れられたものだけを今回の分として覚え、入れられなかったものはここに書いて、
@@ -275,8 +277,24 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     /// アルバム「しずかカメラ」。名前を変えられても見つけられるよう、作ったときの識別子を覚える。
+    /// 保存が重なっても 1 つだけ作るように、作っている途中なら、その結果を待つ
     func albumCollection() async throws -> PHAssetCollection {
         if let found = existingAlbum() { return found }
+        let task: Task<PHAssetCollection, Error> = lock.withLock {
+            if let running = albumCreation { return running }
+            let t = Task {
+                // 前の作成が終わった直後に来たときは、作ったアルバムを使う
+                if let found = self.existingAlbum() { return found }
+                return try await self.createAlbum()
+            }
+            albumCreation = t
+            return t
+        }
+        defer { lock.withLock { if albumCreation == task { albumCreation = nil } } }
+        return try await task.value
+    }
+
+    private func createAlbum() async throws -> PHAssetCollection {
         let box = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
             let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)

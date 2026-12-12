@@ -67,4 +67,6 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var dropAction: String?
     /// レンズの汚れを知らせる（F38）
     var smudgeNotice: Bool?
+    /// 録画中に写真を自動で撮る間隔（F42。秒、0 はしない）
+    var autoStill: Double?
 }
