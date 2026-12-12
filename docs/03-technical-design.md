@@ -1539,3 +1539,24 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P98 写り：写り（本体）・日付・LUT（プロ）が保存した写真に入っているか。日付が切り抜いた写真の右下にあるか。
 - P99 行き来：同時のまま写真とビデオを行き来して、ビデオは今までどおり 1080p で録れ、写真に戻ると大きい形式に戻るか。ポートレート・パノラマへ移ると同時が切れ、戻ると戻るか。
 - P100 重さ：同時の写真のプレビューが遅れないか、続けて 10 枚撮って落ちないか、熱くならないか。
+
+## F55 後ろのレンズ全部で同時（2026-12-12。実装した。実機での確認待ち。実機で無音を確かめるまで提出に入れない）
+
+作り：
+
+- 設定は AppSettings.allLenses（"camera.allLenses"、既定オフ。「設定を最初に戻す」で戻る。拡張には渡さない）。記録形式のシートの撮り方の 1 つで、ほかの撮り方（連写・長時間露光・ベストショット・夜・ProRAW・Bayer RAW・写真の同時）とは選ぶときに片方を外す。
+- CameraModel.allLensesWanted（写真・背面・おまかせ・ポートレート／パノラマ／同時／ProRAW／コマから作る撮り方／拡張以外）→ CaptureConfig.allLenses と standardPhoto（まとめたカメラを機種の標準の大きさ・写真のプリセットで使う）。
+- CaptureEngine.reconfigure：フォーマットを確定したあとで AVCapturePhotoOutput.isVirtualDeviceConstituentPhotoDeliverySupported を読み、変わるときだけ isVirtualDeviceConstituentPhotoDeliveryEnabled を当てる（組み直しが長くかかる。Apple の説明）。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isvirtualdeviceconstituentphotodeliveryenabled
+  出せない構成なら、その後は選べなくし（CameraState.allLensesAvailable = false）、画面が 1 枚に戻して知らせる。
+- captureAllLenses：AVCapturePhotoSettings.virtualDeviceConstituentPhotoDeliveryEnabledDevices にまとめたカメラの constituentDevices を全部渡す（iOS 13）。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/virtualdeviceconstituentphotodeliveryenableddevices
+  受け取りはブラケットと同じ BracketProcessor（1 回の撮影で何枚も届く。willCapturePhotoFor で ShutterSound.suppress、F54 の正式な消音の指定も同じ）。
+  届いた 1 枚ごとに finish（写り・縦横比・撮影場所・保存）。仕上げ中の数はレンズの数だけ増やし、届かなかった分を戻す。
+- 記録形式のボタンは「HEIF 全レンズ」。
+
+確かめること（iPhone で）：
+
+- P101 無音：全レンズで撮るとき、音が鳴らないか（消音スイッチのオン・オフ、音量 0% と 50%）。1 回のシャッターでレンズの数だけ合図が出るのか（振動・暗くなる）も見る。
+- P102 枚数と中身：1 回押すと、レンズの数（17 Pro Max なら 3 枚）の写真がアルバムに入るか。それぞれの画角（超広角・広角・望遠）と寸法を記録する。倍率を 0.5・1・5 倍にしたときに中身が変わるかも記録する。
+- P103 そのほか：縦横比 1:1・写り（本体）が 3 枚とも当たるか。続けて押すと、仕上げ中はシャッターが薄くなり、落ちないか。前面・プロ・ProRAW にすると撮り方の「全レンズ」が出ない（または外れる）か。

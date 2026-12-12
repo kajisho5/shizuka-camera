@@ -48,6 +48,11 @@ struct FormatSheet: View {
                 } else if model.panoramaOn {
                     // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
                     row(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで", selected: true) {}
+                } else if model.allLensesWanted {
+                    // 全レンズ（F55）：まとめたカメラの機種の標準の大きさで、レンズごとに 1 枚ずつ
+                    row(title: "HEIF 全レンズ",
+                        detail: cam.allLenses ? "\(cam.allLensesCount) 枚・\(cam.photoWidth) × \(cam.photoHeight) まで" : "準備中",
+                        selected: true) {}
                 } else if model.framePhotoOn {
                     // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
                     row(title: "\(model.framePhotoName ?? "") HEIF",
@@ -149,6 +154,9 @@ struct FormatSheet: View {
                         Text("長時間露光").tag(ShootKind.longExposure)
                         Text("ベストショット").tag(ShootKind.bestShot)
                     }
+                    if allLensesChoice {
+                        Text("全レンズ").tag(ShootKind.allLenses)
+                    }
                     if bracketChoice {
                         Text("AE ブラケット").tag(ShootKind.bracket)
                     }
@@ -175,7 +183,12 @@ struct FormatSheet: View {
     // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
 
     private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
-    private enum ShootKind: Hashable { case single, burst, bracket, longExposure, bestShot }
+    private enum ShootKind: Hashable { case single, burst, bracket, longExposure, bestShot, allLenses }
+
+    /// 全レンズ（F55）を出すか：背面のまとめたカメラがあり、おまかせ（プロはレンズ 1 本で撮る）・ロック中の拡張以外のとき
+    private var allLensesChoice: Bool {
+        cam.allLensesAvailable && !settings.front && !model.proActive && !model.host.locked
+    }
 
     /// RAW（合成なし）を出すか：プロのレンズ 1 本で、そのレンズに Bayer の形式があるとき
     private var bayerChoice: Bool { cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
@@ -201,11 +214,12 @@ struct FormatSheet: View {
         } set: { kind in
             settings.raw = kind == .proRAW
             settings.proBayer = kind == .bayer
-            // 夜（重ね撮り）・長時間露光は HEIF だけ
+            // 夜（重ね撮り）・長時間露光・全レンズは HEIF だけ
             if kind != .heif {
                 settings.night = false
                 settings.longExposure = false
                 settings.bestShot = false
+                settings.allLenses = false
             }
         }
     }
@@ -214,6 +228,7 @@ struct FormatSheet: View {
         Binding {
             if model.longExposureOn { return .longExposure }
             if model.bestShotOn { return .bestShot }
+            if model.allLensesWanted { return .allLenses }
             if model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
@@ -221,8 +236,9 @@ struct FormatSheet: View {
             settings.bracket = kind == .bracket
             settings.longExposure = kind == .longExposure
             settings.bestShot = kind == .bestShot
-            if kind == .longExposure || kind == .bestShot {
-                // 長時間露光・ベストショットは HEIF だけで、夜とは同時に使わない
+            settings.allLenses = kind == .allLenses
+            if kind == .longExposure || kind == .bestShot || kind == .allLenses {
+                // 長時間露光・ベストショット・全レンズは HEIF だけで、夜とは同時に使わない
                 settings.raw = false
                 settings.proBayer = false
                 settings.night = false
@@ -244,6 +260,7 @@ struct FormatSheet: View {
                 settings.bracket = false
                 settings.longExposure = false
                 settings.bestShot = false
+                settings.allLenses = false
             }
             settings.night = on
         }
@@ -276,6 +293,12 @@ struct FormatSheet: View {
     }
 
     private var shootNote: String {
+        if model.allLensesWanted {
+            return """
+            1 回押すと、後ろのレンズ（超広角・広角・望遠など）で同時に撮り、レンズごとに 1 枚ずつ保存します。
+            大きさは機種の標準（24MP・48MP は使いません）。ProRAW・連写・夜は使えません。保存に少し時間がかかります。
+            """
+        }
         if model.bestShotOn {
             return """
             押す前の約 1 秒と押したあとの約 0.5 秒のコマから、ぶれの少なさと、顔があれば目の開き・向きなどの写りで、いちばん良い 1 枚を選んで保存します。
@@ -314,6 +337,9 @@ struct FormatSheet: View {
     private var photoNote: String {
         if model.dualPhotoOn {
             return "同時のあいだは、後ろのカメラの画に前のカメラの小窓を重ねた 1 枚を、プレビューのコマから作って保存します。前のカメラの小窓は縦横比の枠の内側に入ります。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。上の「同時」を切ると使えます。"
+        }
+        if model.allLensesWanted {
+            return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、撮り方を 1 枚にすると元に戻ります。"
         }
         if model.panoramaOn {
             return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。"

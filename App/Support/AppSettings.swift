@@ -110,6 +110,7 @@ final class AppSettings {
         static let bestShot = "camera.bestShot"
         static let panorama = "camera.panorama"
         static let compositionCoach = "settings.compositionCoach"
+        static let allLenses = "camera.allLenses"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -127,7 +128,7 @@ final class AppSettings {
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
             lockWBOnRecord, autoStill, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
-            longExposure, longExposureSeconds, bestShot, panorama, compositionCoach,
+            longExposure, longExposureSeconds, bestShot, panorama, compositionCoach, allLenses,
         ]
     }
 
@@ -204,6 +205,9 @@ final class AppSettings {
     var panorama: Bool { didSet { defaults.set(panorama, forKey: Key.panorama) } }
     /// 構図のアドバイス（F47。構図の線と枠の画面で切り替える）：写真のプレビューに短い助言を 1 つ出す。既定はオフ
     var compositionCoach: Bool { didSet { defaults.set(compositionCoach, forKey: Key.compositionCoach) } }
+    /// 後ろのレンズ全部で同時（F55）：写真の撮り方の 1 つ。1 回押すと、まとめたカメラのレンズごとに 1 枚ずつ保存する。既定はオフ。
+    /// ロック中の拡張には渡さない（1 回に何枚も仕上げるので、拡張のメモリでは重い。夜と同じ判断）
+    var allLenses: Bool { didSet { defaults.set(allLenses, forKey: Key.allLenses) } }
     /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
     var video: VideoSpec {
         didSet {
@@ -406,7 +410,7 @@ final class AppSettings {
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
             Key.distortionCorrection: true, Key.smudgeNotice: true,
-            Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false,
+            Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
@@ -434,6 +438,7 @@ final class AppSettings {
         bestShot = defaults.bool(forKey: Key.bestShot)
         panorama = defaults.bool(forKey: Key.panorama)
         compositionCoach = defaults.bool(forKey: Key.compositionCoach)
+        allLenses = defaults.bool(forKey: Key.allLenses)
         guideLine = GuideLine(rawValue: defaults.string(forKey: Key.guideLine) ?? "") ?? .thirds
         triangleTurn = defaults.integer(forKey: Key.triangleTurn) & 1
         spiralTurn = defaults.integer(forKey: Key.spiralTurn) & 3
@@ -541,7 +546,7 @@ final class AppSettings {
         timer = d.timer; torch = d.torch; front = d.front; zoom = d.zoom; mode = d.mode
         photoResolution = d.photoResolution; docAuto = d.docAuto; aspect = d.aspect; raw = d.raw; burst = d.burst; night = d.night
         longExposure = d.longExposure; longExposureSeconds = d.longExposureSeconds; bestShot = d.bestShot; panorama = d.panorama
-        compositionCoach = d.compositionCoach
+        compositionCoach = d.compositionCoach; allLenses = d.allLenses
         video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
         stabilization = d.stabilization; flicker = d.flicker
         timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength

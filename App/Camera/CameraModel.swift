@@ -141,7 +141,7 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn,
+                             standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn || allLensesWanted,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !framePhotoOn,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
                              bayer: bayerWanted, control: settings.controlAssignment,
@@ -153,7 +153,7 @@ final class CameraModel {
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
-                             coach: coachWanted)
+                             coach: coachWanted, allLenses: allLensesWanted)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -524,6 +524,7 @@ final class CameraModel {
                 settings.night = false
                 settings.longExposure = false
                 settings.bestShot = false
+                settings.allLenses = false
             }
         } else {
             settings.dual.toggle()
@@ -776,6 +777,12 @@ final class CameraModel {
         if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable || s.cinematicFailed {
             settings.videoKind = .normal
             show(notice: "この機種・構成ではシネマティックを使えませんでした。ふつうのビデオにします")
+            applyConfig()
+        }
+        // 全レンズ（F55）をこの機種・構成で使えないと分かったら、1 枚に戻して知らせる（黙って 1 枚にしない）
+        if s.running, s.mode == .photo, settings.allLenses, !s.allLensesAvailable {
+            settings.allLenses = false
+            show(notice: "この機種では全レンズで撮れませんでした。1 枚ずつ撮ります")
             applyConfig()
         }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
@@ -1075,6 +1082,10 @@ final class CameraModel {
             takeBracket()
             return
         }
+        if allLensesWanted && cam.allLenses {
+            takeAllLenses()
+            return
+        }
         inFlight += 1
         let style = currentStyle()
         engine.capturePhoto(willCapture: { [weak self] in
@@ -1125,6 +1136,37 @@ final class CameraModel {
             // 届かなかった分を戻す
             self.inFlight -= max(0, n - got)
             if let error { self.show(notice: got > 0 ? "AE ブラケットの一部を撮れませんでした（\(error)）" : error) }
+        })
+    }
+
+    // MARK: - 後ろのレンズ全部で同時（F55）
+
+    /// 全レンズで撮りたい（写真で選んでいて、使える撮り方のとき）。カメラに頼む構成はこれで決める（撮れるかはカメラの状態 cam.allLenses）。
+    /// 背面のまとめたカメラを機種の標準の大きさで使うので、前面・プロ（レンズ 1 本）・ポートレート・パノラマ・前後同時・ProRAW・
+    /// コマから作る撮り方・ロック中の拡張では使わない
+    var allLensesWanted: Bool {
+        settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
+            && !host.locked && !proActive && !settings.raw && !framePhotoOn
+    }
+
+    /// 全レンズ（F55）：1 回押すと、レンズごとの写真を 1 枚ずつ仕上げて保存する（写り・縦横比は 1 枚ずつ当てる）
+    private func takeAllLenses() {
+        let n = cam.allLensesCount
+        inFlight += n
+        let style = currentStyle()
+        engine.captureAllLenses(count: n, willCapture: { [weak self] in
+            self?.signalCaptured()
+        }, each: { [weak self] photo in
+            guard let self else { return }
+            Task { await self.finish(photo, style) }
+        }, done: { [weak self] got, error in
+            guard let self else { return }
+            self.inFlight -= max(0, n - got)
+            if let error {
+                self.show(notice: got > 0 ? "一部のレンズで撮れませんでした（\(error)）" : error)
+            } else {
+                self.show(notice: "\(got) つのレンズで 1 枚ずつ撮りました", seconds: 2)
+            }
         })
     }
 

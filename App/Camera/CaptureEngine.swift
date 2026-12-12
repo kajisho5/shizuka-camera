@@ -126,6 +126,12 @@ struct CameraState: Equatable {
     var bestShotReady = false
     /// パノラマ（F45）のコマを受け取れる（出力をつないだ）
     var panoramaReady = false
+    /// 後ろのレンズ全部で同時（F55）を選べるか（背面にレンズを 2 本以上まとめたカメラがあり、この機種で断られていない）
+    var allLensesAvailable = false
+    /// いま全レンズで撮る構成になっている（写真の出力がレンズごとの写真を出す）
+    var allLenses = false
+    /// 全レンズで 1 回に撮る枚数（まとめたカメラのレンズの数）
+    var allLensesCount = 0
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -158,6 +164,8 @@ struct CameraState: Equatable {
             // 写真の前後同時撮影（F48）：合成の土台（後ろのカメラのコマの中央 3:4）の大きさ
             if dual { return photoWidth > 0 ? "HEIF \(Int(mp))MP 同時" : "同時" }
             if raw { return photoWidth > 0 ? "RAW \(rawMegapixels)MP" : "RAW" }
+            // 全レンズ（F55）：レンズごとに 1 枚ずつ
+            if allLenses { return "HEIF 全レンズ" }
             if portrait48 { return PhotoResolution.mp48.label }
             if let photoResolution { return photoResolution.label }
             return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
@@ -312,6 +320,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var proResUnsupported = false
     /// 空間ビデオのフォーマットを使っても、記録の側で空間ビデオにできなかった。以後出さない
     private var spatialUnsupported = false
+    /// 全レンズ（F55）を選んだのに、この構成でレンズごとの写真を出せなかった（それからは選べなくする）
+    private var allLensesUnsupported = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
     /// 奥行きを取るあいだ使える倍率の範囲（ポートレート。空なら制限なし）
@@ -1436,6 +1446,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             if photoOutput.isDepthDataDeliveryEnabled { depthZoom = ranges }
         }
+        // 後ろのレンズ全部で同時（F55）：まとめたカメラ（機種の標準の大きさ・写真のプリセット）で、写真の出力がレンズごとの写真も出すようにする。
+        // 有効にすると組み直しが長くかかる（Apple の説明）ので、変わるときだけ当てる。対応するかはプリセットとフォーマットで決まるので確定のあとで読む。
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isvirtualdeviceconstituentphotodeliveryenabled
+        let wantAllLenses = c.allLenses && c.mode == .photo && !portrait && photoRes == nil && device.position == .back
+            && device.isVirtualDevice && session.outputs.contains(photoOutput)
+        let allLensesOK = wantAllLenses && photoOutput.isVirtualDeviceConstituentPhotoDeliverySupported
+        if photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled != allLensesOK {
+            session.beginConfiguration()
+            photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled = allLensesOK
+            session.commitConfiguration()
+        }
+        // 出せなかったら、この機種では選べなくする（画面がふつうの 1 枚に戻して知らせる。1 枚をレンズごとと偽らない）
+        if wantAllLenses && !photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled { allLensesUnsupported = true }
+        state.allLensesAvailable = !allLensesUnsupported && (virtualBack()?.constituentDevices.count ?? 0) >= 2
+        state.allLenses = photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled
+        state.allLensesCount = state.allLenses ? device.constituentDevices.count : 0
         state.cinematic = cinematicOn
         if !cinematicOn { state.cinematicAperture = nil }
         state.portrait = portrait
@@ -2619,6 +2645,39 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// 後ろのレンズ全部で同時（F55）：1 回の撮影で、まとめたカメラのレンズごとの写真を 1 枚ずつ受け取る。
+    /// 写真の出力を使うので、無音の処理はほかの撮影と同じ（willCapturePhotoFor で ShutterSound.suppress、F54 の正式な消音も重ねる）。
+    /// count は画面が数えている枚数（CameraState.allLensesCount）。いまの構成と違えば撮らない。each は 1 枚ごと、done は全部終わったとき
+    /// https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/virtualdeviceconstituentphotodeliveryenableddevices
+    func captureAllLenses(count: Int, willCapture: @escaping @MainActor () -> Void, each: @escaping @MainActor (CapturedPhoto) -> Void,
+                          done: @escaping @MainActor (Int, String?) -> Void) {
+        queue.async {
+            guard let d = self.device, self.photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled,
+                  d.constituentDevices.count == count, count > 0,
+                  let conn = self.photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
+                Task { @MainActor in done(0, "全レンズで撮る準備ができていません") }
+                return
+            }
+            if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            }
+            let settings = self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
+                ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc]) : AVCapturePhotoSettings()
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            settings.photoQualityPrioritization = .quality
+            settings.flashMode = .off
+            settings.virtualDeviceConstituentPhotoDeliveryEnabledDevices = d.constituentDevices
+            let id = settings.uniqueID
+            let processor = BracketProcessor(willCapture: willCapture, each: each) { n, error in
+                self.queue.async { self.processors[id] = nil }
+                Task { @MainActor in done(n, error) }
+            }
+            self.processors[id] = processor
+            ShutterSound.requestOfficialSuppression(settings, output: self.photoOutput)
+            self.photoOutput.capturePhoto(with: settings, delegate: processor)
+        }
+    }
+
     // MARK: - 夜（重ね撮り。F41）
 
     /// コマを集めて重ねる（夜・星空・長時間露光。plan で選ぶ）。写真の出力は使わない（シャッターの音の経路を通らない）。
@@ -3321,7 +3380,7 @@ extension CaptureEngine: AVCaptureSessionControlsDelegate {
     }
 }
 
-/// ブラケット（F27）の受け取り。1 回の撮影で何枚も届く。無音の処理は本体と同じく ShutterSound を通す
+/// 1 回の撮影で何枚も届く撮り方（ブラケット F27・全レンズ F55）の受け取り。無音の処理は本体と同じく ShutterSound を通す
 private final class BracketProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let willCapture: @MainActor () -> Void
     private let each: @MainActor (CapturedPhoto) -> Void

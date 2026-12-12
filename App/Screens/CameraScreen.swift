@@ -154,6 +154,8 @@ struct CameraScreen: View {
         .onChange(of: settings.night) { _, _ in model.applyConfig() }
         .onChange(of: settings.longExposure) { _, _ in model.applyConfig() }
         .onChange(of: settings.bestShot) { _, _ in model.applyConfig() }
+        // 全レンズ（F55）
+        .onChange(of: settings.allLenses) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
