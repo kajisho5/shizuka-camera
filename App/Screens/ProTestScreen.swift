@@ -50,7 +50,7 @@ struct ProTestScreen: View {
     @State private var capturing = false
     @State private var rawLines: [String] = []
     @State private var switchLines: [String] = []
-    /// 4 枚同時（F68）の組み合わせと負荷
+    /// カメラごとの同時撮影（F68）の組み合わせと負荷
     @State private var quadLines: [String] = []
     @State private var quadBusy = false
     @State private var copied = false
@@ -338,7 +338,7 @@ struct ProTestScreen: View {
         t.append("【P5 範囲（\(state.lens?.name ?? "—")・\(state.shot.name)）】")
         t += state.ranges.isEmpty ? ["読めていません"] : state.ranges
         t.append("")
-        t.append("【4 枚同時（F68）】")
+        t.append("【カメラごとの同時撮影（F68）】")
         t += quadLines.isEmpty ? ["調べていません"] : quadLines
         return t.joined(separator: "\n")
     }
@@ -397,14 +397,14 @@ struct ProTestScreen: View {
             .disabled(quadBusy || state.busy || capturing || !state.running)
             ForEach(quadLines, id: \.self) { Text($0).font(.footnote) }
         } header: {
-            Text("4 枚同時（F68）")
+            Text("カメラごとの同時撮影（F68）")
         } footer: {
-            Text("この機種で同時に使えるカメラの組み合わせと、後ろの超広角・広角・望遠と前の 4 つをつないだときの負荷（hardwareCost・systemPressureCost。1 以下なら動かせる）を調べます。調べるあいだ、上のプレビューは止まります。結果はコピーにも入ります。")
+            Text("この機種で同時に使えるカメラの組み合わせと、超広角・広角・望遠・前から選べる組（2〜4 つ）を 1 組ずつつないだときの負荷（hardwareCost・systemPressureCost。1 以下なら動かせる）を調べます。調べるあいだ、上のプレビューは止まります。結果はコピーにも入ります。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }
 
-    /// 試験のセッションを止めてから、4 つのカメラを別のセッションにつないで負荷を読み、試験のセッションを動かし直す
+    /// 試験のセッションを止めてから、選べる組を 1 組ずつ別のセッションにつないで負荷を読み、試験のセッションを動かし直す
     /// （同じカメラの形式を 2 つのセッションで同時に変えないため）
     private func probeQuad() {
         quadBusy = true
@@ -416,8 +416,8 @@ struct ProTestScreen: View {
                 test.start(lens: lens, shot: shot)
                 test.setExposure(manual: manual, duration: duration, iso: iso)
             }
-            guard QuadCamera.plan != nil else {
-                quadLines = sets + ["4 つをつなぐ組が無いので、負荷は調べていません"]
+            guard QuadCamera.isSupported else {
+                quadLines = sets + ["同時に使える組が無いので、負荷は調べていません"]
                 resume()
                 return
             }

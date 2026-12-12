@@ -20,12 +20,14 @@ final class CameraModel {
     private(set) var dualSwapped = false
     /// 同時撮影を写真（F48）の形式で動かしているか
     @ObservationIgnored private var dualPhotoRunning = false
-    /// 4 枚同時（F68。後ろの超広角・広角・望遠と前）。写真の同時で「4 枚」を選んだとき、dual の代わりに動かす
+    /// カメラごとの同時撮影（F68。超広角・広角・望遠・前から選んだ 2〜4 つ）。写真の同時で「カメラごと」を選んだとき、dual の代わりに動かす
     let quad = QuadCamera()
-    /// 同時撮影のうち、いま動かしているのが 4 枚同時か（dualRunning も true）
+    /// 同時撮影のうち、いま動かしているのがカメラごとの同時撮影か（dualRunning も true）
     private(set) var quadRunning = false
-    /// 4 枚同時がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
+    /// カメラごとの同時撮影がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
     @ObservationIgnored private var quadTouchedFormats = false
+    /// カメラごとの同時撮影で、最後に動いた組（選び直した組が負荷で動かなかったとき、ここへ戻す）
+    @ObservationIgnored private var quadLastGood: Set<QuadCamera.Lens>?
     let library = PhotoLibrary()
     /// 水準器と、端末が止まっているか（F43 長時間露光・F46 星空）。CMMotionManager はアプリに 1 つにするので、ここで持つ
     let level = LevelMonitor()
@@ -597,18 +599,36 @@ final class CameraModel {
     /// 写真で同時撮影にしているか（F48）
     var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
 
-    /// 写真の同時に「4 枚」（F68）を出すか：確認用のビルド（Experimental.enabled）で、機種の組み合わせに後ろの 3 本と前があり、
-    /// 負荷で断られていないとき。ロック中の拡張では写真の同時そのものを出さない（dualAvailable）
+    /// 写真の同時に「カメラごと」（F68）を出すか：確認用のビルド（Experimental.enabled）で、機種の組み合わせに
+    /// 同時に使える 2 つ以上のカメラがあるとき。ロック中の拡張では写真の同時そのものを出さない（dualAvailable）
     var quadAvailable: Bool { Experimental.enabled && dualPhotoOn && QuadCamera.isSupported }
 
-    /// いま 4 枚同時にしているか（F68）
-    var quadOn: Bool { quadAvailable && settings.dualQuad }
+    /// 「カメラごと」で使うカメラ。まだ選んでいなければ機種の既定の組（4 つが使えれば 4 つ）
+    var quadLenses: Set<QuadCamera.Lens> {
+        if let raw = settings.dualLenses { return Set(raw.compactMap(QuadCamera.Lens.init(rawValue:))) }
+        return QuadCamera.defaultLenses ?? []
+    }
 
-    /// 写真の同時を「小窓」（F48）と「4 枚」（F68）で切り替える
+    /// いまカメラごとの同時撮影にしているか（F68）。選んでいる組が使えないときは小窓のまま（記録形式のシートに理由を出す）
+    var quadOn: Bool { quadAvailable && settings.dualQuad && QuadCamera.usable(quadLenses) == .ok }
+
+    /// 写真の同時を「小窓」（F48）と「カメラごと」（F68）で切り替える
     func setQuad(_ on: Bool) {
         guard quadAvailable, settings.dualQuad != on, !recordBusy else { return }
+        if on && QuadCamera.usable(quadLenses) != .ok { return }
         settings.dualQuad = on
         syncBackend()
+    }
+
+    /// 「カメラごと」で使うカメラを入れる・外す。機種で同時に使えない組になるとき（QuadCamera.blockReason）は変えない。
+    /// 動いていれば、新しい組でつなぎ直す
+    func setQuadLens(_ lens: QuadCamera.Lens, on: Bool) {
+        guard quadAvailable, !recordBusy, quadLenses.contains(lens) != on,
+              QuadCamera.blockReason(toggling: lens, in: quadLenses) == nil else { return }
+        var next = quadLenses
+        if on { next.insert(lens) } else { next.remove(lens) }
+        settings.dualLenses = next.map(\.rawValue).sorted()
+        if quadRunning { startDual() }
     }
 
     func toggleDual() {
@@ -652,7 +672,7 @@ final class CameraModel {
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
         if wantsDual && dualRunning && quadRunning != quadOn {
-            // 小窓（F48）と 4 枚（F68）を入れ替える。同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
+            // 小窓（F48）とカメラごと（F68）を入れ替える。同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             let toQuad = quadOn
             quadRunning = toQuad
             let next: @MainActor () -> Void = { [weak self] in
@@ -694,18 +714,27 @@ final class CameraModel {
         let photo = settings.mode == .photo
         dualPhotoRunning = photo
         if quadRunning {
-            // 4 枚同時（F68）：写真だけ。音は録らない。断られたら（負荷が上限を超えるなど）小窓の同時に戻す
+            // カメラごとの同時撮影（F68）：写真だけ。音は録らない。
+            // 選び直した組が負荷で動かなければ、前に動いた組へ戻す。それ以外で断られたら小窓の同時に戻す
             quadTouchedFormats = true
-            quad.start(mirrorFront: settings.mirrorFront) { [weak self] why in
+            let tried = quadLenses
+            quad.start(lenses: tried, mirrorFront: settings.mirrorFront) { [weak self] why in
                 guard let self else { return }
                 self.show(notice: why)
-                self.settings.dualQuad = false
-                self.syncBackend()
+                // 待つあいだに組を選び直した・同時をやめたときは、新しいほうの結果に任せる
+                guard self.quadRunning, self.quadLenses == tried else { return }
+                if QuadCamera.usable(tried) == .overload, let good = self.quadLastGood, good != tried, QuadCamera.usable(good) == .ok {
+                    self.settings.dualLenses = good.map(\.rawValue).sorted()
+                    self.startDual()
+                } else {
+                    self.settings.dualQuad = false
+                    self.syncBackend()
+                }
             }
             return
         }
         if quadTouchedFormats {
-            // 4 枚同時が同じカメラの形式を変えたので、小窓の同時の形式を当て直させる
+            // カメラごとの同時撮影が同じカメラの形式を変えたので、小窓の同時の形式を当て直させる
             quadTouchedFormats = false
             dual.formatsChanged()
         }
@@ -869,6 +898,7 @@ final class CameraModel {
         }
         quad.onState = { [weak self] s in
             guard let self, self.dualRunning, self.quadRunning else { return }
+            if s.running { self.quadLastGood = Set(s.quadLenses) }
             self.cam = s
         }
         engine.onDocument = { [weak self] q in
@@ -1362,19 +1392,18 @@ final class CameraModel {
         }
     }
 
-    /// 4 枚同時（F68）：最後に届いた 4 つのカメラのコマを 1 枚ずつ HEIF にし、ふつうの写真と同じ仕上げ（写り・縦横比・撮影場所）で保存する。
+    /// カメラごとの同時撮影（F68）：いま動いているカメラの最後のコマを 1 枚ずつ HEIF にし、ふつうの写真と同じ仕上げ（写り・縦横比・撮影場所）で保存する。
     /// 写真の出力は使わない（コマから作るので、シャッターの音の決まりに関わらない）
     private func takeQuadPhoto() {
-        let n = QuadCamera.Lens.allCases.count
-        inFlight += n
+        // 何枚になるかはコマを読んでから分かるので、まず 1 つ数えておき、届いた枚数に合わせて直す
+        inFlight += 1
         signalCaptured()
         let style = currentStyle()
-        quad.snapshot { [weak self] shots in
+        quad.snapshot { [weak self] shots, missing in
             guard let self else { return }
-            self.inFlight -= n - shots.count
-            if shots.count < n {
-                let missing = QuadCamera.Lens.allCases.filter { l in !shots.contains { $0.lens == l } }.map(\.name)
-                self.show(notice: shots.isEmpty ? "写真を撮れませんでした" : "\(missing.joined(separator: "・"))のカメラでは撮れませんでした")
+            self.inFlight += shots.count - 1
+            if !missing.isEmpty {
+                self.show(notice: shots.isEmpty ? "写真を撮れませんでした" : "\(missing.map(\.name).joined(separator: "・"))のカメラでは撮れませんでした")
             }
             for shot in shots {
                 Task { await self.finish(CapturedPhoto(data: shot.data, isProxy: false), style) }

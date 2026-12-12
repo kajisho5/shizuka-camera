@@ -304,7 +304,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 }
                 self.session.beginConfiguration()
                 if self.frontStale {
-                    // 4 枚同時（F68）が前のカメラの形式を変えたので、1080p・30fps に戻す
+                    // カメラごとの同時撮影（F68）が前のカメラの形式を変えたので、1080p・30fps に戻す
                     self.frontStale = false
                     if let front = self.devices.first(where: { $0.position == .front }), let fmt = Self.format(front) {
                         do {
@@ -344,10 +344,10 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 4 枚同時（F68）の形式を変えたカメラの印。次に動かすときに後ろと前の形式を当て直す（sessionQueue の上で触る）
+    /// カメラごとの同時撮影（F68）が形式を変えたカメラの印。次に動かすときに後ろと前の形式を当て直す（sessionQueue の上で触る）
     private var frontStale = false
 
-    /// ほかのセッション（4 枚同時。F68）が同じカメラの形式を変えたあとに呼ぶ。次に動かすときに、後ろと前の形式を当て直す
+    /// ほかのセッション（カメラごとの同時撮影。F68）が同じカメラの形式を変えたあとに呼ぶ。次に動かすときに、後ろと前の形式を当て直す
     func formatsChanged() {
         sessionQueue.async {
             guard self.configured else { return }

@@ -701,7 +701,7 @@ final class FramePresenter: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 層の画素の大きさ（どのスレッドからでもよい）。まだ分からなければ zero（4 枚同時の 2×2 のプレビューを画面の形で作るのに使う。F68）
+    /// 層の画素の大きさ（どのスレッドからでもよい）。まだ分からなければ zero（カメラごとの同時撮影の並べたプレビューを画面の形で作るのに使う。F68）
     var layerSize: CGSize {
         lock.lock()
         defer { lock.unlock() }

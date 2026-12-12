@@ -41,6 +41,7 @@ final class AppSettings {
         static let dualCorner = "camera.dualCorner"
         static let dualPhoto = "camera.dualPhoto"
         static let dualQuad = "camera.dualQuad"
+        static let dualLenses = "camera.dualLenses"
         static let lookBody = "camera.lookBody"
         static let lookLens = "camera.lookLens"
         static let lookStrengths = "camera.lookStrengths"
@@ -129,7 +130,7 @@ final class AppSettings {
         static let all: [String] = [
             onboarded, grid, level, haptic, dim, timer, torch, front, zoom, mode, photoResolution,
             videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
-            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner, dualPhoto, dualQuad,
+            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner, dualPhoto, dualQuad, dualLenses,
             lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
             numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
             peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
@@ -441,9 +442,12 @@ final class AppSettings {
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
     /// 写真の前後同時撮影（F48）のオン／オフ。写真のモードだけで効く（ビデオの同時とは別に覚える）。既定はオフ
     var dualPhoto: Bool { didSet { defaults.set(dualPhoto, forKey: Key.dualPhoto) } }
-    /// 写真の同時を「4 枚」（F68。後ろの超広角・広角・望遠と前を 1 枚ずつ）にするか。既定はオフ（小窓の 1 枚）。
+    /// 写真の同時を「カメラごと」（F68。選んだカメラで 1 枚ずつ）にするか。既定はオフ（小窓の 1 枚）。
     /// 機種が対応して Experimental.enabled のときだけ効く。ロック中の拡張へは渡さない（写真の同時を拡張で出さないため）
     var dualQuad: Bool { didSet { defaults.set(dualQuad, forKey: Key.dualQuad) } }
+    /// 「カメラごと」で使うカメラ（QuadCamera.Lens の rawValue。小さい順）。まだ選んでいなければ nil で、
+    /// そのときは機種で使える既定の組（4 つが使えれば 4 つ。前の「4 枚」はこれで 4 つともオンになる）を使う
+    var dualLenses: [Int]? { didSet { if let dualLenses { defaults.set(dualLenses, forKey: Key.dualLenses) } else { defaults.removeObject(forKey: Key.dualLenses) } } }
     /// 小窓の置き場所。既定は左上（design-spec §2）
     var dualCorner: PiPCorner { didSet { defaults.set(dualCorner.rawValue, forKey: Key.dualCorner) } }
 
@@ -560,6 +564,7 @@ final class AppSettings {
         dual = defaults.bool(forKey: Key.dual)
         dualPhoto = defaults.bool(forKey: Key.dualPhoto)
         dualQuad = defaults.bool(forKey: Key.dualQuad)
+        dualLenses = defaults.array(forKey: Key.dualLenses) as? [Int]
         dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
         lookBody = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
         lookLens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
@@ -641,7 +646,7 @@ final class AppSettings {
         brightnessMeter = d.brightnessMeter; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
         videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
-        dual = d.dual; dualCorner = d.dualCorner; dualPhoto = d.dualPhoto; dualQuad = d.dualQuad
+        dual = d.dual; dualCorner = d.dualCorner; dualPhoto = d.dualPhoto; dualQuad = d.dualQuad; dualLenses = d.dualLenses
         lockWBOnRecord = d.lockWBOnRecord; autoStill = d.autoStill; dropAction = d.dropAction; mirrorFront = d.mirrorFront
         distortionCorrection = d.distortionCorrection; smudgeNotice = d.smudgeNotice
         contentAwareDistortion = d.contentAwareDistortion

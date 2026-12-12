@@ -578,7 +578,7 @@ struct CameraScreen: View {
             .background(Theme.surf)
             .overlay {
                 // 前後同時撮影（F16）：2 つのカメラを合成したプレビュー
-                // 4 枚同時（F68）は 4 つのカメラを 2×2 に並べたプレビュー（描く層を持ち替えるので、切り替えで作り直す）
+                // カメラごとの同時撮影（F68）は選んだカメラを並べたプレビュー（描く層を持ち替えるので、切り替えで作り直す）
                 if model.dualRunning {
                     FramePreview(presenter: model.quadRunning ? model.quad.presenter : model.dual.presenter)
                         .id(model.quadRunning)
@@ -645,7 +645,7 @@ struct CameraScreen: View {
                 if isVideo, let z = settings.safeZone.insets {
                     SafeZoneOverlay(insets: z, name: settings.safeZone.name)
                 }
-                // 4 枚同時（F68）は 2×2 に並べるので、画面全体の覆いは出さない（縦横比は保存する 1 枚ずつに当てる）
+                // カメラごとの同時撮影（F68）は並べて出すので、画面全体の覆いは出さない（縦横比は保存する 1 枚ずつに当てる）
                 if showsAspect && settings.aspect != .r4x3 && !model.quadRunning {
                     AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
@@ -700,7 +700,7 @@ struct CameraScreen: View {
                     .allowsHitTesting(false)
                 }
                 if model.quadRunning {
-                    QuadLabels()
+                    QuadLabels(lenses: model.cam.quadLenses)
                 } else if model.dualRunning {
                     // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
                     let area = model.dualPhotoOn && settings.aspect != .r4x3
@@ -1267,7 +1267,7 @@ struct CameraScreen: View {
                         .accessibilityHint("撮ったページを確かめて PDF にします")
                 }
             } else if model.quadRunning {
-                // 4 枚同時（F68）は入れ替えるものが無いので、場所だけ空けておく
+                // カメラごとの同時撮影（F68）は入れ替えるものが無いので、場所だけ空けておく
                 Color.clear.frame(width: 48, height: 48)
             } else if model.dualRunning {
                 // 同時撮影のあいだは「前後の入れ替え」（録画中もできる。F16）
@@ -1968,32 +1968,34 @@ private struct AspectMask: View {
     }
 }
 
-/// 4 枚同時（F68）のプレビューの区画の名前（左上 超広角・右上 広角・左下 望遠・右下 前）。
+/// カメラごとの同時撮影（F68）のプレビューの区画の名前（2 つは上下、3 つは上に 2 つ・下に 1 つ、4 つは 2×2。QuadCamera.cells）。
 /// プレビューは操作を受けないので、読み上げ用にここで並びを伝える
 private struct QuadLabels: View {
+    /// 並べているカメラ（プレビューの順）
+    let lenses: [QuadCamera.Lens]
+
     var body: some View {
         GeometryReader { geo in
-            // QuadCamera.grid とほぼ同じ区画（間を少し空けた 2×2）。各区画の中央に保存する範囲（3:4）を収めて描いているので、その下端の内側に名前を置く
-            let cw = (geo.size.width - 2) / 2
-            let ch = (geo.size.height - 2) / 2
-            let w = min(cw, ch * 3 / 4)
-            let h = w * 4 / 3
-            ForEach(QuadCamera.Lens.allCases, id: \.rawValue) { lens in
-                let col = CGFloat(lens.rawValue % 2)
-                let row = CGFloat(lens.rawValue / 2)
-                Text(lens.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.black.opacity(0.5)))
-                    .position(x: col * (cw + 2) + cw / 2, y: row * (ch + 2) + ch / 2 + h / 2 - 16)
+            // QuadCamera.grid と同じ区画。各区画の中央に保存する範囲（3:4）を収めて描いているので、その下端の内側に名前を置く
+            let cells = QuadCamera.cells(count: lenses.count, size: geo.size)
+            ForEach(Array(lenses.enumerated()), id: \.element.rawValue) { n, lens in
+                if n < cells.count {
+                    let fit = QuadCamera.fitted(cells[n])
+                    Text(lens.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.black.opacity(0.5)))
+                        .position(x: fit.midX, y: fit.maxY - 16)
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("4 枚同時のプレビュー")
-        .accessibilityValue("左上 超広角、右上 広角、左下 望遠、右下 前のカメラ")
+        .accessibilityLabel("カメラごとの同時撮影のプレビュー")
+        .accessibilityValue(zip(QuadCamera.placeNames(count: lenses.count), lenses)
+            .map { "\($0.0) \($0.1.longName)" }.joined(separator: "、"))
     }
 }
 

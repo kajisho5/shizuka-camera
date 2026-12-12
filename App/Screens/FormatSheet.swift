@@ -42,18 +42,33 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             if model.quadAvailable {
-                // 写真の同時の撮り方（F48 の小窓・F68 の 4 枚）。4 枚は機種が対応する確認用のビルドだけ
+                // 写真の同時の撮り方（F48 の小窓・F68 のカメラごと）。カメラごとは機種が対応する確認用のビルドだけ
+                let lenses = model.quadLenses
+                let usable = QuadCamera.usable(lenses)
                 Section {
                     row(title: "小窓", detail: "後ろの画に前の小窓を重ねた 1 枚", selected: !model.quadOn) {
                         model.setQuad(false)
                     }
-                    row(title: "4 枚", detail: "超広角・広角・望遠・前のカメラで 1 枚ずつ", selected: model.quadOn) {
+                    row(title: "カメラごと",
+                        detail: usable == .ok ? "\(QuadCamera.label(lenses))で 1 枚ずつ（\(lenses.count) 枚）" : "選んだ組は使えません：\(usable.text)",
+                        selected: model.quadOn) {
                         model.setQuad(true)
                     }
+                    .disabled(usable != .ok || model.recordBusy)
                 } header: {
                     Text("同時")
                 } footer: {
-                    Text("4 枚は、1 回押すと後ろの 3 つのレンズと前のカメラで同時に撮り、カメラごとに 1 枚ずつ保存します。4 つのカメラを同時に動かすので、1 枚の大きさは小さくなります（プレビューのコマから作ります）。試験中の機能です。")
+                    Text("カメラごとは、1 回押すと下で選んだカメラで同時に撮り、カメラごとに 1 枚ずつ保存します。いくつものカメラを同時に動かすので、1 枚の大きさは小さくなります（プレビューのコマから作ります）。試験中の機能です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Section {
+                    ForEach(QuadCamera.Lens.allCases, id: \.rawValue) { lens in
+                        quadLensRow(lens, in: lenses)
+                    }
+                } header: {
+                    Text("カメラごとに使うカメラ")
+                } footer: {
+                    Text("2〜4 つ選べます。この機種で同時に使えない組み合わせは選べず、理由を出します。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
@@ -360,7 +375,7 @@ struct FormatSheet: View {
 
     private var photoNote: String {
         if model.quadOn {
-            return "4 枚のあいだは、広角のコマの中央 3:4 の大きさで、カメラごとに 1 枚ずつ保存します（ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
+            return "カメラごとのあいだは、それぞれのカメラのコマの中央 3:4 で 1 枚ずつ保存します（上の大きさは広角の値。広角を使わないときは最初のカメラの値で、ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
         }
         if model.dualPhotoOn {
             return "同時のあいだは、後ろのカメラの画に前のカメラの小窓を重ねた 1 枚を、プレビューのコマから作って保存します。前のカメラの小窓は縦横比の枠の内側に入ります。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。上の「同時」を切ると使えます。"
@@ -415,6 +430,25 @@ struct FormatSheet: View {
 
     private var megapixels: Int {
         PhotoResolution.nominalMegapixels(width: cam.photoWidth, height: cam.photoHeight)
+    }
+
+    /// 「カメラごと」で使うカメラの 1 行。入れる・外すと使えない組になるときは押せず、理由を出す（2 つ未満になるときは下の説明で伝える）
+    private func quadLensRow(_ lens: QuadCamera.Lens, in lenses: Set<QuadCamera.Lens>) -> some View {
+        let on = lenses.contains(lens)
+        let reason = QuadCamera.blockReason(toggling: lens, in: lenses)
+        let shown = reason == QuadCamera.Usable.tooFew.text ? nil : reason
+        return Toggle(isOn: Binding(get: { on }, set: { model.setQuadLens(lens, on: $0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(lens.longName)
+                if let shown {
+                    Text(shown)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+        }
+        .disabled(reason != nil || model.recordBusy)
+        .accessibilityHint(reason ?? "")
     }
 
     func row(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
