@@ -34,6 +34,10 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     static let maxBuffers = Int((before + after) / interval) + 2
     /// 保存の長い辺の上限（12MP 以下）
     static let maxLongSide = 4032
+    /// 顔の写りを測るときの長い辺（12MP のまま Vision に渡すと重い。C14）
+    static let faceLongSide: CGFloat = 1280
+    /// 押してから、集め終わらなくても選ぶ（コマが届かなくなっても待ち続けない）までの秒数（C7）
+    static let timeout = after + 1
 
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.bestshot", qos: .userInitiated)
@@ -61,9 +65,11 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// シャッターを押したあと、集め終わるのを待っている
     private struct Pending {
+        let id: Int
         let shutter: Double
         let finished: (BestShotResult) -> Void
     }
+    private var nextPendingID = 0
     private var pending: Pending?
     /// 比べて書き出している（そのあいだはコマを写さない）
     private var busy = false
@@ -90,6 +96,8 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         queue.async {
             self.ring.removeAll()
             self.lastKept = -Double.infinity
+            // 前のコマの時刻を押した時刻にしない（C7）
+            self.lastSeen = nil
         }
     }
 
@@ -98,6 +106,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         queue.async {
             self.ring.removeAll()
             self.lastKept = -Double.infinity
+            self.lastSeen = nil
             guard let p = self.pending else { return }
             self.pending = nil
             p.finished(because.map { .failure("\($0)ので、ベストショットをやめました") } ?? .cancelled)
@@ -115,7 +124,25 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 finished(.failure("コマを受け取れていません。もう一度試してください"))
                 return
             }
-            self.pending = Pending(shutter: now, finished: finished)
+            let id = self.nextPendingID
+            self.nextPendingID &+= 1
+            self.pending = Pending(id: id, shutter: now, finished: finished)
+            // コマが届かなくなった（止まった・組み直した）ときも、選び終えるか失敗にして、ベストショットが「選んでいる」のまま残らないようにする（C7）
+            self.queue.asyncAfter(deadline: .now() + Self.timeout) {
+                guard let p = self.pending, p.id == id else { return }
+                self.pending = nil
+                let candidates = self.ring.filter { $0.time >= p.shutter - Self.before }
+                self.ring.removeAll()
+                self.lastKept = -Double.infinity
+                guard !candidates.isEmpty else {
+                    p.finished(.failure("コマが届かなくなったので、ベストショットをやめました"))
+                    return
+                }
+                self.busy = true
+                let result = self.pick(candidates, shutter: p.shutter)
+                self.busy = false
+                p.finished(result)
+            }
         }
     }
 
@@ -264,7 +291,8 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             image = scaled
         }
         let rect = image.extent.integral
-        guard let cg = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: Self.displayP3) else {
+        // アルファの面を持たない画像で書く（A10）
+        guard let cg = OpaqueImage.cgImage(image, from: rect, context: context, colorSpace: Self.displayP3) else {
             return .failure("選んだコマを仕上げられませんでした")
         }
         guard let data = NightStacker.heif(cg) else { return .failure("選んだコマを HEIF にできませんでした") }
@@ -272,9 +300,15 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// 顔の写りの良さの平均（顔が無い・測れなければ nil）。コマは記録の向きで立っている
+    /// 12MP のまま渡すと重いので、長い辺 1280 に縮めた画で測る（C14）
     private func faceQuality(_ buffer: CVPixelBuffer) -> Double? {
         let request = VNDetectFaceCaptureQualityRequest()
-        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:])
+        var image = CIImage(cvPixelBuffer: buffer)
+        let long = max(image.extent.width, image.extent.height)
+        if long > Self.faceLongSide, let scaled = LookRender.scaled(image, by: Double(Self.faceLongSide / long)) {
+            image = scaled
+        }
+        let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [.ciContext: context])
         do {
             try handler.perform([request])
         } catch {

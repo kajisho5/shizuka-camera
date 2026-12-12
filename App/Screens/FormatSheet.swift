@@ -691,7 +691,8 @@ struct FormatSheet: View {
             lines.append("この機器は録画に向かないとシステムが知らせています（\(model.external.notRecommended.joined(separator: "・"))）。途中で止まることがあります。")
         }
         if current.log || current.resolution == .uhd {
-            lines.append("ProRes の 4K 60 は毎秒 220MB 以上、4K 120 は 440MB 以上書ける機器が要ります。")
+            // ProRes は 4K 30・1080p 60 までしか出さない（B11）
+            lines.append("ProRes の 4K 30 は、毎秒 100MB ほどを書き続けられる機器が要ります（目安）。")
         }
         return lines.joined(separator: "\n")
     }

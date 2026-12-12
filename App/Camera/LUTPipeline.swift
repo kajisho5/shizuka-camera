@@ -501,14 +501,10 @@ final class LUTMovieWriter {
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
-            // カメラから届くそばから書く（書き手がリアルタイム向けに動く。書き始める前に決める。A1）
-            // https://developer.apple.com/documentation/avfoundation/avassetwriterinput/expectsmediadatainrealtime
-            v.expectsMediaDataInRealTime = true
             guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
             if let audioSettings {
                 let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-                ai.expectsMediaDataInRealTime = true
                 if w.canAdd(ai) { audio = w.inputReceiver(for: ai) }
             }
             let attrs: [String: Any] = [

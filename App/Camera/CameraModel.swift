@@ -177,6 +177,11 @@ final class CameraModel {
     }
     var recordEnabled: Bool { permission == .allowed && cam.running && !recordBusy }
 
+    /// 空間ビデオを選んでいて、縦に持っている（横に持つまで録らない。Apple の決まり。B9）
+    var spatialNeedsLandscape: Bool {
+        settings.mode == .video && cam.video?.kind == .spatial && !capturesLandscape
+    }
+
     /// 画面の設定から作る、カメラに頼む構成
     var config: CaptureConfig {
         // 4:3 以外の縦横比では 24MP（後から仕上げる方式）を切り抜けないので 48MP で撮る（F14。仮の画像は写真アプリが仕上げるため）
@@ -340,6 +345,8 @@ final class CameraModel {
     /// 外部ストレージに録れる構成か：プロのビデオで、MovieFileOutput で録るとき（LUT・写りを当てる録画は本体）
     var externalRecordable: Bool {
         proActive && settings.mode == .video && external.device != nil && !dualRunning
+            // タイムラプスも自前で書く録画なので本体だけ（B1）
+            && settings.videoKind != .timelapse
             && !((lutActive && !lutMonitorOnly) || lookActive || cinematicOn)
     }
     /// 次の録画を外部ストレージに録る
@@ -813,6 +820,8 @@ final class CameraModel {
                 v.hdr = false
                 v.log = false
                 if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
+                // LUT を当てる録画は 60fps まで（1 コマずつ Core Image で当てて書くので、120fps は間に合わない。B7。写りは lookMaxFps）
+                if lutActive && !lutMonitorOnly && v.fps > 60 { v.fps = 60 }
                 // LUT・写りを当てる録画は 16:9 で書く
                 if v.resolution == .openGate { v.resolution = .uhd }
             }
@@ -1573,7 +1582,8 @@ final class CameraModel {
     // MARK: - パノラマ（F45）
 
     /// パノラマを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
-    var panoramaOn: Bool { settings.mode == .photo && settings.panorama && !portraitOn && !host.locked }
+    /// 後ろのカメラだけ（動かす向きの決まりが後ろのカメラの向きで作ってある。前のカメラでは出さない。C10）
+    var panoramaOn: Bool { settings.mode == .photo && settings.panorama && !settings.front && !portraitOn && !host.locked }
 
     /// 撮っているあいだの様子（撮っていなければ nil）
     private(set) var panoramaStatus: PanoramaStatus?
@@ -1948,6 +1958,11 @@ final class CameraModel {
             return
         }
         guard recordEnabled else { return }
+        // 空間ビデオは横向きでだけ録る（B9）
+        if spatialNeedsLandscape {
+            show(notice: CaptureEngine.spatialLandscapeNote)
+            return
+        }
         recordBusy = true
         Task { await beginRecording() }
     }
@@ -2263,7 +2278,9 @@ final class CameraModel {
     /// 録画中の静止画を撮れるか。無音の備え（F69）では、コマの出力をつながない録画（スロー・空間ビデオ）では撮れない
     /// （同時・写り・シネマティックは記録しているコマから作るので撮れる）
     var stillWhileRecordingAvailable: Bool {
-        !SilentFallback.framesOnly || dualRunning || lookActive || cam.cinematic || cam.frameStill
+        // スロー（240fps）の録画中は出さない（B13）
+        if cam.video?.kind == .slow { return false }
+        return !SilentFallback.framesOnly || dualRunning || lookActive || cam.cinematic || cam.frameStill
     }
 
     /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）

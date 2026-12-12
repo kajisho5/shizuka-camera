@@ -840,6 +840,10 @@ struct CameraScreen: View {
                         }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
+                    if model.spatialNeedsLandscape && !model.cam.recording && model.cam.running && model.notice == nil {
+                        // 空間ビデオは横向きでだけ録る（B9）
+                        chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
+                    }
                     if model.panoramaOn && model.panoramaStatus == nil && model.cam.running && model.notice == nil {
                         chip(Label("縦に持って押し、右へ動かします", systemImage: "arrow.right"))
                     }
@@ -1184,8 +1188,8 @@ struct CameraScreen: View {
                 modeLabel("ポートレート", on: model.portraitOn) { model.setPortrait(true) }
             }
             modeLabel("写真", on: settings.mode == .photo && !model.portraitOn && !model.panoramaOn) { model.setPortrait(false) }
-            // パノラマ（F45）。ロック中の拡張では出さない
-            if !model.host.locked {
+            // パノラマ（F45）。ロック中の拡張では出さない。後ろのカメラだけ（C10）
+            if !model.host.locked && !settings.front {
                 modeLabel("パノラマ", on: model.panoramaOn) { model.setPanorama() }
             }
             kindButton("ビデオ", .normal)

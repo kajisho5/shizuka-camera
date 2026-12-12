@@ -45,6 +45,8 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     static let minAdvanceRatio = 0.1
     /// 照らし合わせの違いの上限（明るさ 0〜255 の平均の差）。これより大きければ位置が合わなかったとする
     static let maxMismatch = 24.0
+    /// つないだ画の置き場を広げる幅（画素）。上限の幅を最初から取ると、短いパノラマでも 70MB 以上を確保して 0 で埋めることになる（C9）
+    static let growStep = 2000
 
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.panorama", qos: .userInitiated)
@@ -88,9 +90,11 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         var small = CGSize.zero
         var workPool: CVPixelBufferPool?
         var smallPool: CVPixelBufferPool?
-        /// つないだ画（BGRA・Display P3。上が 0 行目）
-        var canvas: UnsafeMutablePointer<UInt8>?
+        /// つないだ画（BGRA・Display P3。上が 0 行目）。幅は allocatedWidth（必要になったら growStep ずつ広げる。C9）
+        var canvas: UnsafeMutableRawPointer?
+        /// canvasWidth はつなぐ幅の上限、allocatedWidth はいま確保している幅（1 行のバイト数は allocatedWidth × 4）
         var canvasWidth = 0, canvasHeight = 0, margin = 0
+        var allocatedWidth = 0
         /// 手本と、手本に対するいまのコマのずれ（小さい画の画素、右と下が正）・1 コマあたりの動き（次のコマの見当に使う）
         var anchor: Anchor?
         var relative = SIMD2<Double>(0, 0)
@@ -215,15 +219,33 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         job.margin = Int((Double(height) * Self.marginRatio).rounded())
         job.canvasWidth = Self.maxWidth
         job.canvasHeight = height + job.margin * 2
-        let bytes = job.canvasWidth * job.canvasHeight * 4
         guard job.workPool != nil, job.smallPool != nil else {
             fail(job, "つなぐ場所を用意できませんでした（メモリが足りない可能性があります）")
             return false
         }
-        let canvas = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes)
-        canvas.initialize(repeating: 0, count: bytes)
-        job.canvas = canvas
+        // 置き場は最初のコマ 1 枚分から（足りなくなったら広げる）
+        grow(job, toFit: workWidth)
         return true
+    }
+
+    /// つないだ画の置き場を、x が width までの列を置ける幅に広げる（growStep 単位。上限の幅まで）。広げた所は黒（0）
+    private func grow(_ job: Job, toFit width: Int) {
+        guard width > job.allocatedWidth else { return }
+        let newWidth = min(job.canvasWidth, ((width + Self.growStep - 1) / Self.growStep) * Self.growStep)
+        guard newWidth > job.allocatedWidth else { return }
+        let newRow = newWidth * 4
+        let bytes = newRow * job.canvasHeight
+        let next = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16)
+        next.initializeMemory(as: UInt8.self, repeating: 0, count: bytes)
+        if let old = job.canvas {
+            let oldRow = job.allocatedWidth * 4
+            for y in 0..<job.canvasHeight {
+                (next + y * newRow).copyMemory(from: old + y * oldRow, byteCount: oldRow)
+            }
+            old.deallocate()
+        }
+        job.canvas = next
+        job.allocatedWidth = newWidth
     }
 
     // MARK: - つなぐ
@@ -413,7 +435,9 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     /// 作業の大きさのコマ（いまの位置）から、パノラマの x が from..<to の列を置く。
     /// 前に置いた所（placed）より左の feather 画素は、前の画となだらかに混ぜる
     private func paste(_ work: CVPixelBuffer, job: Job, from: Int, to: Int) {
-        guard let canvas = job.canvas, to > from else { return }
+        guard to > from else { return }
+        grow(job, toFit: to)
+        guard let canvas = job.canvas?.assumingMemoryBound(to: UInt8.self) else { return }
         guard CVPixelBufferLockBaseAddress(work, .readOnly) == kCVReturnSuccess else { return }
         defer { CVPixelBufferUnlockBaseAddress(work, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(work) else { return }
@@ -424,7 +448,7 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         // Core Image の上が正 → つないだ画の行（上が 0）。上に動いたコマは上（行が小さいほう）に置く
         let top = job.margin - Int(job.position.y.rounded())
         let blendEnd = job.placed
-        let dstRow = job.canvasWidth * 4
+        let dstRow = job.allocatedWidth * 4
         for r in 0..<h {
             let cy = top + r
             guard cy >= 0, cy < job.canvasHeight else { continue }
@@ -487,17 +511,26 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             job.finished(.failure(job.note ?? "短すぎます。押したあと、右へもう少し長く動かしてください"))
             return
         }
-        let start = canvas + job.coveredTop * job.canvasWidth * 4
-        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        guard let ctx = CGContext(data: start, width: width, height: height, bitsPerComponent: 8, bytesPerRow: job.canvasWidth * 4,
-                                  space: Self.displayP3, bitmapInfo: info),
-              let cg = ctx.makeImage() else {
+        // つないだ画をそのまま読む画像にする（写しを作らない。C9）。置き場は画像が要らなくなったときに手放す（job からは外す）
+        let rowBytes = job.allocatedWidth * 4
+        let start = canvas + job.coveredTop * rowBytes
+        let size = rowBytes * (height - 1) + width * 4
+        guard let provider = CGDataProvider(dataInfo: canvas, data: start, size: size, releaseData: { info, _, _ in info?.deallocate() }) else {
+            setJob(nil)
+            job.finished(.failure("パノラマを仕上げられませんでした"))
+            return
+        }
+        job.canvas = nil
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                               space: Self.displayP3, bitmapInfo: info, provider: provider, decode: nil,
+                               shouldInterpolate: false, intent: .defaultIntent) else {
             setJob(nil)
             job.finished(.failure("パノラマを仕上げられませんでした"))
             return
         }
         let note = job.note
-        // 撮り終えた（次のコマを受け取らない）。つないだ画（job.canvas）は、このメソッドを抜けるまで job が持つ
+        // 撮り終えた（次のコマを受け取らない）
         setJob(nil)
         guard let data = NightStacker.heif(cg) else {
             job.finished(.failure("パノラマを HEIF にできませんでした"))

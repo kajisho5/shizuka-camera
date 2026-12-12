@@ -371,7 +371,9 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             guard job.fullSize.width >= 64, job.smallSize.width >= 16, job.smallSize.height >= 16 else {
                 return fail(job, "コマが小さすぎて重ねられません")
             }
-            job.accPool = Self.makePool(job.fullSize, format: kCVPixelFormatType_64RGBAHalf, count: 2)
+            // 重ねる枚数が多い（星空・長時間露光）ときは 32 ビットの浮動小数で重ねる。16 ビットでは足し続けると細かい差が丸められる（C8）
+            let accFormat = job.plan.target > 12 ? kCVPixelFormatType_128RGBAFloat : kCVPixelFormatType_64RGBAHalf
+            job.accPool = Self.makePool(job.fullSize, format: accFormat, count: 2)
             if usesSmall {
                 job.smallPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_64RGBAHalf, count: 3)
                 job.visionPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_32BGRA, count: 3)
@@ -653,7 +655,8 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let full = CGRect(origin: .zero, size: job.fullSize)
         let accImage = CIImage(cvPixelBuffer: acc, options: [.colorSpace: NSNull()])
         guard let toned = k.tone.apply(extent: full, arguments: [accImage, Double(gain)]),
-              let cg = context.createCGImage(toned, from: full, format: .RGBA8, colorSpace: Self.displayP3) else {
+              // アルファの面を持たない画像で書く（A10）
+              let cg = OpaqueImage.cgImage(toned, from: full, context: context, colorSpace: Self.displayP3) else {
             self.job = nil
             job.finished(.failure("重ねた写真を仕上げられませんでした"))
             return
@@ -693,6 +696,8 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             kCGImagePropertyOrientation: CGImagePropertyOrientation.up.rawValue,
             kCGImagePropertyExifDictionary: exif,
             kCGImageDestinationLossyCompressionQuality: 0.92,
+            // 縮小画像も入れる（写真アプリやサムネイルが全体を展開しなくてよい。C12）
+            kCGImageDestinationEmbedThumbnail: true,
         ]
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }

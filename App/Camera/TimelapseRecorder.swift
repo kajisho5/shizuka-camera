@@ -23,6 +23,10 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var nextAt: CMTime?
     private var frames = 0
     private var finishing = false
+    /// 書き手が大きさを決める前に捨てるコマの残り（向きを変えた直後のコマが前の向きで届くことがある。C3）
+    private var warmup = 0
+    /// 届くはずのコマの形（縦長なら true。分からなければ nil）
+    private var portrait: Bool?
 
     override init() {
         super.init()
@@ -31,8 +35,9 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     /// 撮り始める。interval は 1 コマの間隔（秒）、maxFrames は撮る長さに当たるコマ数（nil は止めるまで）。
-    /// rotation は記録の向き（RotationCoordinator の水平の角度）。started は最初のコマを書いたとき、finished は閉じたとき
-    func start(to url: URL, interval: Double, maxFrames: Int?, rotation: CGFloat,
+    /// rotation は記録の向き（RotationCoordinator の水平の角度）。portrait は届くはずのコマが縦長か（つながりで回すとき。分からなければ nil）。
+    /// started は最初のコマを書いたとき、finished は閉じたとき
+    func start(to url: URL, interval: Double, maxFrames: Int?, rotation: CGFloat, portrait: Bool?,
                started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         queue.async {
             guard !self.recording else {
@@ -51,6 +56,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             self.video = nil
             self.nextAt = nil
             self.frames = 0
+            self.warmup = 2
+            self.portrait = portrait
             self.report()
         }
     }
@@ -65,7 +72,14 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if let nextAt, CMTimeCompare(pts, nextAt) < 0 { return }
         if writer == nil {
-            begin(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
+            let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+            // 書き手はこのコマの大きさで決まる。始めた直後の 2 コマと、向きの合わないコマでは決めない（C3）
+            if warmup > 0 {
+                warmup -= 1
+                return
+            }
+            if let portrait, w != h, (h > w) != portrait { return }
+            begin(width: w, height: h)
         }
         guard let w = writer, let video else { return }
         if w.status == .failed {

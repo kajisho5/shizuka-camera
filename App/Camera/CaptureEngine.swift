@@ -302,8 +302,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 音の記録の設定（F35。nil はカメラの標準）
     private var audioRecord: AudioRecordSettings?
-    /// 音の設定を変える前の値（戻すときに使う）
-    private var audioDefaults: [String: Any]?
+    /// 音の設定をこちらで変えている（やめるときはセッションが決める設定に戻す。B4）
+    private var audioSettingsChanged = false
+    /// 選んだマイクのために、アプリが音声の設定を有効にしている（ビデオから離れたらやめる。B6）
+    private var manualAudioActive = false
     /// 次の録画のファイルに入れる情報（F35。スレートと始まりのタイムコード）
     private var nextMetadata: [AVMetadataItem] = []
     /// 明るさをカメラの自動に任せていない（手動の明るさか、ちらつき防止で合わせている）
@@ -1009,6 +1011,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             photoOutput.isAutoDeferredPhotoDeliveryEnabled = false
         }
 
+        // 選んだマイク（F17）でビデオを撮るあいだは、アプリが音声を受け持つ（ほかのモードへ移ったらやめる。B6）
+        if c.mode == .video && c.manualAudio && !c.noAudio { manualAudioActive = true }
         let autoAudio = !c.manualAudio
         if session.automaticallyConfiguresApplicationAudioSession != autoAudio {
             session.automaticallyConfiguresApplicationAudioSession = autoAudio
@@ -1163,7 +1167,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(bestShot.output)
         }
         // パノラマ（F45）：撮っているあいだだけコマを流す出力をつなぐ（写真の出力は使わない）
-        let wantPanorama = c.panorama && c.mode == .photo && !portrait
+        // パノラマは後ろのカメラだけ（右へ動かす向きの決まりが後ろのカメラの向きで作ってあるため。C10）
+        let wantPanorama = c.panorama && c.mode == .photo && !portrait && !c.front
         if wantPanorama {
             if !session.outputs.contains(panorama.output), session.canAddOutput(panorama.output) {
                 session.addOutput(panorama.output)
@@ -1266,8 +1271,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 detachAudio()
             } else {
                 attachAudioIfAllowed()
-                setWindNoise(c.windNoise)
+                // 風の音を減らすのは、録り方（多チャンネルかどうか）で効き方が変わるので、録り方を決めてから当てる（B5）
                 setMicChannels(c)
+                setWindNoise(c.windNoise)
             }
         } else {
             detachAudio()
@@ -1338,6 +1344,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // レンズの汚れの検出（F38）は、フォーマットを決めたのと同じ組み直しの中で（有効にすると組み直しが長くかかるため）
             applySmudgeDetection(device, want: c.smudgeDetection)
             session.commitConfiguration()
+            // 選んだマイクでビデオを撮っていた（アプリが音声を受け持って有効にしていた）なら、マイクを外したあとでやめる（B6）
+            if manualAudioActive {
+                manualAudioActive = false
+                if let why = MicRouter.release() { announce(why) }
+            }
             if photoDims == nil {
                 // 機種の標準：Phase 0 で無音を確かめた 12MP（4032×3024）以下で一番大きいもの。
                 // プリセットで決まるフォーマットは確定のあとで読む
@@ -1436,11 +1447,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // プロ（F33）：記録できる形式と ProRes の種類。ProRes は 4K 30・1080p 60 まで（4K 60 の ProRes は本体への記録で落ちた。Phase 0 の T7g1）
                 let proResOK = spec.map { $0.resolution == .hd ? $0.rate < 61 : $0.rate < 31 } ?? false
                 let kinds = proResOK ? ProResKind.allCases.filter { codecs.contains($0.codec) } : []
+                // H.264 は SDR で、4K（と全面 4:3）は 60fps まで（それより速いと H.264 の決まりを超える。B14）
+                let h264OK = codecs.contains(.h264) && spec?.hdr != true && spec?.log != true
+                    && !(spec.map { $0.resolution != .hd && $0.rate > 61 } ?? false)
                 if c.pro, spec?.kind == .normal {
                     var list: [VideoCodecChoice] = []
                     if codecs.contains(.hevc) { list.append(.hevc) }
                     // HDR は HEVC だけ
-                    if codecs.contains(.h264) && spec?.hdr != true && spec?.log != true { list.append(.h264) }
+                    if h264OK { list.append(.h264) }
                     if !kinds.isEmpty && spec?.hdr != true { list.append(.prores) }
                     state.pro.codecs = list
                     state.pro.proResKinds = kinds
@@ -1460,7 +1474,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     movieOutput.setOutputSettings([AVVideoCodecKey: c.proRes.codec], for: conn)
                     state.pro.codec = .prores
                     state.pro.proResKind = c.proRes
-                } else if c.pro, spec?.kind == .normal, c.codec == .h264, spec?.hdr != true, codecs.contains(.h264) {
+                } else if c.pro, spec?.kind == .normal, c.codec == .h264, h264OK {
                     applyCompressed(.h264, c, spec, conn)
                     state.pro.codec = .h264
                 } else if codecs.contains(.hevc) {
@@ -1478,6 +1492,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     reconfigure(sdr, zoom: zoom)
                     return
                 }
+                // ProRes を本体に録るとき（F60）は ProRes 用の領域を使う。使えるかは記録の形式で変わるので、形式を決めたすぐあとで当てる
+                // （録り始める直前に組み直すと、録画の開始が遅れてプレビューも止まる。B3）
+                applyProVideoStorage(proRes: state.pro.codec == .prores)
                 if spec?.kind == .spatial {
                     // 手ぶれ補正を cinematicExtendedEnhanced にすると空間ビデオを記録できるようになる（Phase 0 の T7h）
                     if conn.isVideoStabilizationSupported {
@@ -1666,6 +1683,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.contentAware = photoOutput.isContentAwareDistortionCorrectionEnabled
         applyLowLightVideo(c, device: device)
         applyLensSwitching(c, device: device)
+        // 録画中で後回しにした ProRes 用の領域の戻し（F60・B2）
+        replenishIfIdle()
         // あとからピント直し（F61）：シネマティックを有効にしたあとで、MovieFileOutput がピントの情報を書けるかを読み、自動に任せず必ず書くようにする。
         // 書けない構成なら、この機種では選べなくして、ぼかしたコマを書く今までの録り方で組み直す（情報なしをピント直しと偽らない）。
         // 自動（既定）を外してから当てる（自動のまま当てると例外。Apple の説明）
@@ -1918,7 +1937,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let movieConn = c.mode == .video && session.outputs.contains(movieOutput) ? movieOutput.connection(with: .video) : nil
         let spec = state.video
         let movieNormal = movieConn != nil && spec?.kind == .normal && !session.outputs.contains(lut.videoOutput)
-        let fpsOK = spec?.fps == 30 || spec?.fps == 60
+        // Log・ProRes には使わない（あとで色を作る素材のフレームレートが暗さで変わると困る。B8）
+        let fpsOK = (spec?.fps == 30 || spec?.fps == 60) && spec?.log != true && state.pro.codec != .prores
         let autoSupported = movieNormal && fpsOK && !c.pro && device.activeFormat.isAutoVideoFrameRateSupported
         if autoSupported { autoFrameRateSeen = true }
         let wantAuto = c.autoFrameRate && autoSupported
@@ -2023,9 +2043,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    /// 空間ビデオを記録できるフォーマット（Phase 0 の T7h）
+    /// 空間ビデオを記録できるフォーマット（Phase 0 の T7h）。画面の表示（VideoSpec.spatial）どおり 1080p で 30fps を出せるものだけ（B12）
     private static func spatialFormat(_ d: AVCaptureDevice) -> AVCaptureDevice.Format? {
-        d.formats.last { $0.isSpatialVideoCaptureSupported }
+        let s = VideoSpec.spatial
+        return d.formats.last { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return f.isSpatialVideoCaptureSupported && dim.width == s.resolution.width && dim.height == s.resolution.height
+                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= s.rate && s.rate <= $0.maxFrameRate }
+        }
     }
 
     /// その記録形式で録れるフォーマット。SDR は 8bit、HDR は 10bit（x420）を優先し、同じなら静止画が大きいもの。
@@ -2500,6 +2525,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         })
     }
 
+    /// 空間ビデオを縦向きで録ろうとしたとき（B9）
+    static let spatialLandscapeNote = "横に持って撮ってください"
+
     /// カメラが中断されて、自前で書いている録画を閉じたときの知らせ（A2）
     static let interruptedNote = "カメラが中断されたので、そこまでを保存しました。"
 
@@ -2556,7 +2584,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.audio = false
     }
 
-    /// 風の音を減らす（F52。iOS 18）。対応する入力（内蔵マイク）だけ。beginConfiguration の中で呼ぶ
+    /// 風の音を減らす（F52。iOS 18）。対応する入力（内蔵マイク）だけ。beginConfiguration の中で、録り方（setMicChannels）を決めたあとで呼ぶ。
+    /// 既定のモノラルでは効かないことがある（多チャンネルの録り方で効く処理とみられる。実機で未確認）
     /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iswindnoiseremovalsupported
     private func setWindNoise(_ on: Bool) {
         guard let audioInput, audioInput.isWindNoiseRemovalSupported else { return }
@@ -2604,8 +2633,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.session.beginConfiguration()
             self.attachAudioIfAllowed()
             if let c = self.config {
-                self.setWindNoise(c.windNoise)
                 self.setMicChannels(c)
+                self.setWindNoise(c.windNoise)
             }
             self.session.commitConfiguration()
             self.publish()
@@ -2647,6 +2676,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in finished(.failure("録画の準備ができていません")) }
                 return
             }
+            // 空間ビデオは横向きで録る（Apple の決まり。縦では左右のカメラが上下に並び、立体にならない。B9）
+            if self.state.video?.kind == .spatial {
+                let a = Int((self.recordAngle() ?? 90).rounded()) % 180
+                guard a == 0 else {
+                    self.externalURL = nil
+                    Task { @MainActor in finished(.failure(Self.spatialLandscapeNote)) }
+                    return
+                }
+            }
             if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
@@ -2655,8 +2693,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.movieOutput.metadata = self.nextMetadata.isEmpty ? nil : self.nextMetadata
             self.nextMetadata = []
             // ProRes を本体に録るとき（F60）：ProRes 用に取っておいた領域（設定アプリで決める）に書く。外部ストレージ（F29）へは使わない
-            // （ProRes かは reconfigure が記録の設定に当てた形式。Apple Log も ProRes で録る）
-            if let reason = self.applyProVideoStorage(proRes: self.state.pro.codec == .prores, external: self.externalURL != nil) {
+            // （領域を使うかは reconfigure が形式を決めたときに当ててある。ここでは準備中でないかを見る）
+            if let reason = self.proVideoStorageBusy(external: self.externalURL != nil) {
                 self.externalURL = nil
                 Task { @MainActor in finished(.failure(reason)) }
                 return
@@ -2746,16 +2784,25 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    /// ProRes を本体に録る録画で、ProRes 用の領域（AVProVideoStorage、iOS 27）を使うかを決める（キューの上で、録り始める直前に）。
-    /// 使える構成（isProVideoStorageSupported）のときだけ usesProVideoStorage を true にする（対応しないときに true にすると例外。Apple の説明）。
-    /// 領域を作り直している最中（busyReasons が空でない）は録り始めが失敗するので、録らずに理由を返す
+    /// ProRes を本体に録る録画で、ProRes 用の領域（AVProVideoStorage、iOS 27）を使うかを決める（reconfigure の中で、記録の形式を決めたすぐあと）。
+    /// 使える構成（isProVideoStorageSupported）のときだけ usesProVideoStorage を true にする（対応しないときに true にすると例外。Apple の説明）
     /// https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/usesprovideostorage
-    /// https://developer.apple.com/documentation/avfoundation/avprovideostorage/busyreasons
-    private func applyProVideoStorage(proRes: Bool, external: Bool) -> String? {
-        let use = proRes && !external && movieOutput.isProVideoStorageSupported
+    private func applyProVideoStorage(proRes: Bool) {
+        let use = proRes && movieOutput.isProVideoStorageSupported
         if movieOutput.usesProVideoStorage != use {
             session.beginConfiguration()
             movieOutput.usesProVideoStorage = use
+            session.commitConfiguration()
+        }
+    }
+
+    /// 録り始める直前（キューの上）：ProRes 用の領域を使う録画で、領域を作り直している最中（busyReasons が空でない）なら録り始めが失敗するので、理由を返す。
+    /// 外部ストレージ（F29）へ録るときは領域を使わない（この場合だけ、録り始める前に外す）
+    /// https://developer.apple.com/documentation/avfoundation/avprovideostorage/busyreasons
+    private func proVideoStorageBusy(external: Bool) -> String? {
+        if external, movieOutput.usesProVideoStorage {
+            session.beginConfiguration()
+            movieOutput.usesProVideoStorage = false
             session.commitConfiguration()
         }
         proVideoStorageUsed = movieOutput.usesProVideoStorage
@@ -2767,19 +2814,29 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 直近の録画で ProRes 用の領域を使ったか（F60）
     private var proVideoStorageUsed = false
+    /// 領域を戻すのを、録画中だったので後回しにした（次に録画していないときの組み直しで戻す。B2）
+    private var replenishPending = false
 
     /// ProRes 用の領域を使った録画を写真アプリに入れ終えたら呼ぶ（F60）。録った分だけ減った領域を、設定アプリで決めた大きさに戻す（できる範囲で）
     /// https://developer.apple.com/documentation/avfoundation/avprovideostorage/replenishcapacity(completionhandler:)
     func replenishProVideoStorageIfUsed() {
         queue.async {
-            guard self.proVideoStorageUsed, let storage = AVProVideoStorage.shared else { return }
+            guard self.proVideoStorageUsed else { return }
             self.proVideoStorageUsed = false
-            storage.replenishCapacity { _, error in
-                guard let error else { return }
-                self.queue.async {
-                    self.announce("ProRes 用の領域を戻せませんでした（\(error.localizedDescription)）")
-                    self.publish()
-                }
+            self.replenishPending = true
+            self.replenishIfIdle()
+        }
+    }
+
+    /// 後回しにした領域の戻しを、録画していなければ行う（キューの上で）。録画中に戻すと、録っている分の書き込みとぶつかる（B2）
+    private func replenishIfIdle() {
+        guard replenishPending, !movieOutput.isRecording, let storage = AVProVideoStorage.shared else { return }
+        replenishPending = false
+        storage.replenishCapacity { _, error in
+            guard let error else { return }
+            self.queue.async {
+                self.announce("ProRes 用の領域を戻せませんでした（\(error.localizedDescription)）")
+                self.publish()
             }
         }
     }
@@ -2887,15 +2944,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let settable = [AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey].allSatisfy { keys.contains($0) }
         guard settable else { return false }
         guard let a = audioRecord else {
-            // プロをやめたときなど：変える前の設定（受け付けるキーだけ）に戻す
-            if let d = audioDefaults {
-                movieOutput.setOutputSettings(d, for: conn)
-                audioDefaults = nil
+            // プロをやめたときなど：セッションが決める設定に戻す（nil。Apple の説明）。
+            // 変える前の設定を覚えて当て直すと、そのときの録り方（モノラルなど）のチャンネル数が残り、ステレオ・空間オーディオ（F62）が崩れる（B4）
+            // https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/setoutputsettings(_:for:)
+            if audioSettingsChanged {
+                movieOutput.setOutputSettings(nil, for: conn)
+                audioSettingsChanged = false
             }
             return true
-        }
-        if audioDefaults == nil {
-            audioDefaults = movieOutput.outputSettings(for: conn).filter { keys.contains($0.key) }
         }
         var s: [String: Any] = [AVNumberOfChannelsKey: a.channels, AVSampleRateKey: a.sampleRate]
         switch a.format {
@@ -2908,6 +2964,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             for (k, v) in pcm where keys.contains(k) { s[k] = v }
         }
         movieOutput.setOutputSettings(s, for: conn)
+        audioSettingsChanged = true
         return true
     }
 
@@ -2934,8 +2991,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // 記録の向きは、ほかの出力と同じくつながりで回す（コマを立てた向きで受け取る）。
         // 横向きのコマを左右反転してから記録の回転を掛けると、前面のカメラで上下が逆さになる
         var rotation = recordAngle() ?? 90
+        // つながりで回すときは、届くコマの形（縦長か）が分かる（センサーの横長のコマを 90・270 度回すと縦長。C3）
+        var portrait: Bool?
         if let conn = timelapse.output.connection(with: .video), conn.isVideoRotationAngleSupported(rotation) {
             if conn.videoRotationAngle != rotation { conn.videoRotationAngle = rotation }
+            portrait = Int(rotation.rounded()) % 180 == 90
             rotation = 0
         }
         timelapseRecording = true
@@ -2949,7 +3009,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         // 撮っているあいだはカメラのコマを減らす（コマは間隔ごとに 1 枚しか使わない。電池と熱。C3）
         let slowed = slowForTimelapse()
-        timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: rotation, started: {
+        timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: rotation, portrait: portrait, started: {
             self.queue.async {
                 self.state.recording = true
                 self.publish()
@@ -3347,13 +3407,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// パノラマを撮り終えて、ここまでを保存する
+    /// 始めるとき（startPanorama）と同じキューを通す。すぐに 2 回押したとき、始める前に終える頼みが届いて無視されないように（C6）
     func finishPanorama() {
-        panorama.finish()
+        queue.async { self.panorama.finish() }
     }
 
-    /// パノラマをやめる（保存しない）
+    /// パノラマをやめる（保存しない）。終えるときと同じく、始めるときと同じキューを通す（C6）
     func cancelPanorama() {
-        panorama.cancel()
+        queue.async { self.panorama.cancel() }
     }
 
     // MARK: - ベストショット（F44）

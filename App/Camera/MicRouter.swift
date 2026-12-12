@@ -75,8 +75,22 @@ enum MicRouter {
     private static func options(mix: Bool, highQuality: Bool) -> AVAudioSession.CategoryOptions {
         var o: AVAudioSession.CategoryOptions = [.allowBluetoothHFP]
         if highQuality { o.insert(.bluetoothHighQualityRecording) }
-        if mix { o.insert(.mixWithOthers) }
+        // ほかのアプリの音と混ぜるときは、音を受話口ではなくスピーカーから出す（playAndRecord の既定は受話口。B6）
+        // https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/defaulttospeaker
+        if mix { o.formUnion([.mixWithOthers, .defaultToSpeaker]) }
         return o
+    }
+
+    /// アプリが受け持っていた音声の設定をやめる（選んだマイクでビデオを撮ったあと、ほかのモードへ移ったとき。B6）。
+    /// ほかのアプリに知らせて、止めていた音楽などを戻せるようにする。失敗したら理由の文を返す
+    /// https://developer.apple.com/documentation/avfaudio/avaudiosession/setactive(_:options:)
+    static func release() -> String? {
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            return nil
+        } catch {
+            return "マイクの設定を戻せませんでした（\(error.localizedDescription)）"
+        }
     }
 
     /// Bluetooth のマイクが高音質の録音に対応するか（F51。iOS 26）

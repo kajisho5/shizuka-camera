@@ -19,6 +19,8 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.framestill", qos: .userInitiated)
+    /// HEIF に書くキュー（コマを受け取るキューで書くと、そのあいだのコマが落ちる。C13）
+    private let encodeQueue = DispatchQueue(label: "shizuka.framestill.encode", qos: .userInitiated)
 
     private let context: CIContext = {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: [.cacheIntermediates: false]) }
@@ -55,7 +57,7 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         return (Int((Double(width) * s).rounded()), Int((Double(height) * s).rounded()))
     }
 
-    /// 次に届いたコマで 1 枚撮る。willCapture はコマを決めたとき、finished は HEIF ができたとき（撮れなければ nil）。どちらも queue の上で呼ぶ
+    /// 次に届いたコマで 1 枚撮る。willCapture はコマを決めたとき（queue の上）、finished は HEIF ができたとき（撮れなければ nil。書くキューか queue の上）
     func capture(portrait: Bool?, willCapture: @escaping () -> Void, finished: @escaping (Data?) -> Void) {
         queue.async {
             let id = self.nextID
@@ -90,8 +92,11 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         let ids = Set(ready.map(\.id))
         requests.removeAll { ids.contains($0.id) }
         ready.forEach { $0.willCapture() }
-        let data = heif(pb)
-        ready.forEach { $0.finished(data) }
+        // 書くのは別のキューで（このコマのバッファは書き終えるまで持つ。1 枚だけ）
+        encodeQueue.async {
+            let data = self.heif(pb)
+            ready.forEach { $0.finished(data) }
+        }
     }
 
     /// コマを HEIF にする（色は Display P3。長い辺 4032 まで）
@@ -102,7 +107,8 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             guard let scaled = LookRender.scaled(image, by: Double(CGFloat(Self.maxLongSide) / long)) else { return nil }
             image = scaled
         }
-        guard let cg = context.createCGImage(image, from: image.extent.integral, format: .RGBA8, colorSpace: Self.displayP3) else { return nil }
+        // アルファの面を持たない画像で書く（A10）
+        guard let cg = OpaqueImage.cgImage(image, from: image.extent.integral, context: context, colorSpace: Self.displayP3) else { return nil }
         return NightStacker.heif(cg)
     }
 }

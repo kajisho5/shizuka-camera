@@ -200,6 +200,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     private let sessionQueue = DispatchQueue(label: "shizuka.quad.session")
     private let queue = DispatchQueue(label: "shizuka.quad.frames", qos: .userInitiated)
+    /// 写真の HEIF を書くキュー（C1）
+    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .utility)
     /// Lens の順の出力
     private let outputs: [AVCaptureVideoDataOutput] = Lens.allCases.map { _ in AVCaptureVideoDataOutput() }
     /// いまつないでいる組（sessionQueue の上で触る）。つないでいなければ nil
@@ -569,7 +571,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         guard i == clock?.rawValue else { return }
         let size = presenter.layerSize
         guard size.width > 0, size.height > 0 else { return }
-        presenter.present(Self.grid(latest, lenses: active, size: size))
+        // 大きいコマを描く順番待ちのあいだ持ち続けないよう、画面の大きさの写しを作ってから描く（C5 と同じ）
+        presenter.present(Self.grid(latest, lenses: active, size: size), detach: true)
     }
 
     /// 区画の間
@@ -639,7 +642,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// カメラの写真の出力は使わない。撮れなかったカメラ（コマが届いていない・HEIF にできない）は missing で返す
     func snapshot(_ done: @escaping @MainActor (_ shots: [Shot], _ missing: [Lens]) -> Void) {
         queue.async {
-            var shots: [Shot] = []
+            // コマはこのキューで受け取り、HEIF に書くのは別のキューで（書くあいだのコマが落ちないように。C1）
+            var crops: [(Lens, CIImage)] = []
             var missing: [Lens] = []
             for lens in self.active {
                 guard let image = self.latest[lens.rawValue] else {
@@ -649,15 +653,25 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 let base = DualCamera.photoBase(image.extent).integral.intersection(image.extent)
                 let cropped = image.cropped(to: base)
                     .transformed(by: CGAffineTransform(translationX: -base.minX, y: -base.minY))
-                if let data = self.presenter.context.heifRepresentation(of: cropped, format: .RGBA8, colorSpace: LUTApply.colorSpace) {
-                    shots.append(Shot(lens: lens, data: data))
-                } else {
-                    missing.append(lens)
-                }
+                crops.append((lens, cropped))
             }
-            let result = shots
-            let lost = missing
-            Task { @MainActor in done(result, lost) }
+            let context = self.presenter.context
+            let lostBefore = missing
+            self.encodeQueue.async {
+                var shots: [Shot] = []
+                var lost = lostBefore
+                for (lens, image) in crops {
+                    // 写り・LUT は保存の前の仕上げで当てるので、ここではカメラの色のまま Display P3 で書く（C11）。アルファなし（A10）
+                    if let data = OpaqueImage.heif(image, context: context, colorSpace: FramePresenter.displayP3) {
+                        shots.append(Shot(lens: lens, data: data))
+                    } else {
+                        lost.append(lens)
+                    }
+                }
+                let result = shots
+                let missingNow = lost
+                Task { @MainActor in done(result, missingNow) }
+            }
         }
     }
 

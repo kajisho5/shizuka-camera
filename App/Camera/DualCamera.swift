@@ -47,6 +47,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     static let spec = VideoSpec(resolution: .hd, fps: 30, hdr: false)
+    /// 録るフレームレート（形式に当てる値）
+    static let specFps = Int32(spec.fps)
 
     let session = AVCaptureMultiCamSession()
     let presenter = FramePresenter()
@@ -113,6 +115,16 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var eraStart: CMTime?
     private var recordingDate: String?
     private var heldFrame: CIImage?
+    /// これより前の時刻のコマは使わない（止める前・形式を当て直す前のコマを写真にしない。C2。queue の上で触る）
+    private var acceptFrom = CMTime.zero
+    /// 前のカメラの最後のコマの時刻（queue の上で触る）
+    private var latestFrontTime = CMTime.invalid
+    /// 熱いときに下げたフレームレート（C15。sessionQueue の上で触る）。nil は下げていない
+    private var heatFps: Int32?
+    /// 後ろのカメラの形式を当てたときのフレームレート（写真で 15fps にしたときなど。sessionQueue の上で触る）
+    private var fitFps: Int32 = DualCamera.specFps
+    /// 写真の HEIF を書くキュー（コマのキューで書くと、そのあいだのコマが落ちる。C1）
+    private let encodeQueue = DispatchQueue(label: "shizuka.dual.encode", qos: .utility)
 
     override init() {
         super.init()
@@ -334,6 +346,10 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.setAudio(withAudio)
             self.applyWindNoise()
             if !self.session.isRunning { self.session.startRunning() }
+            // 熱いあいだは下げたフレームレートのまま（C15）
+            self.applyFrameRate()
+            // 動かし直した（形式を当て直した）あとのコマだけを使う（C2）
+            self.forgetFrames(before: CMClockGetTime(self.session.synchronizationClock ?? CMClockGetHostTimeClock()))
             self.state.running = self.session.isRunning
             self.state.audio = self.micInput != nil
             self.state.mode = photo ? .photo : .video
@@ -364,9 +380,23 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         sessionQueue.async {
             self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
+            // 止める前のコマを持ち続けない（次に動かしたときに古いコマを写真にしない。カメラのバッファも返す。C2）
+            self.forgetFrames(before: CMClockGetTime(self.session.synchronizationClock ?? CMClockGetHostTimeClock()))
             self.state.running = false
             self.publish()
             if let then { Task { @MainActor in then() } }
+        }
+    }
+
+    /// 持っているコマを捨て、time より前のコマを使わないようにする（C2）
+    private func forgetFrames(before time: CMTime) {
+        queue.async {
+            self.latestBack = nil
+            self.latestFront = nil
+            self.latestComposite = nil
+            self.heldFrame = nil
+            self.latestFrontTime = .invalid
+            self.acceptFrom = time
         }
     }
 
@@ -470,9 +500,42 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 }
             }
             self.sessionQueue.async {
+                // 2 つのカメラを動かすと熱くなりやすいので、熱くなったらフレームレートを下げる（serious で 24、critical 以上で 15。C15）
+                let want: Int32? = stop ? 15 : hot ? 24 : nil
+                if self.heatFps != want {
+                    self.heatFps = want
+                    self.applyFrameRate()
+                }
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
                 self.publish()
+            }
+        }
+    }
+
+    /// 2 つのカメラのフレームレートを、形式を当てたときの値と熱で下げた値の小さいほうにする（sessionQueue の上で。C15）。
+    /// 形式が出せない値は当てない
+    private func applyFrameRate() {
+        let fps = min(fitFps, heatFps ?? fitFps)
+        for d in devices {
+            let rate = d === backDevice ? fps : min(Self.specFps, heatFps ?? Self.specFps)
+            guard d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(rate) && Double(rate) <= $0.maxFrameRate }) else { continue }
+            let dur = CMTime(value: 1, timescale: CMTimeScale(rate))
+            guard d.activeVideoMinFrameDuration != dur || d.activeVideoMaxFrameDuration != dur else { continue }
+            do {
+                try d.lockForConfiguration()
+                if d.isAutoVideoFrameRateEnabled { d.isAutoVideoFrameRateEnabled = false }
+                // 遅くするときは最長から、速くするときは最短から
+                if dur > d.activeVideoMaxFrameDuration {
+                    d.activeVideoMaxFrameDuration = dur
+                    d.activeVideoMinFrameDuration = dur
+                } else {
+                    d.activeVideoMinFrameDuration = dur
+                    d.activeVideoMaxFrameDuration = dur
+                }
+                d.unlockForConfiguration()
+            } catch {
+                notice("フレームレートを変えられませんでした（\(error.localizedDescription)）")
             }
         }
     }
@@ -482,8 +545,11 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     /// 後ろのカメラに形式を当てる（sessionQueue の上で、構成の変更のあいだに呼ぶ）。候補を順に試し、
-    /// 2 つのカメラの負荷（hardwareCost）が 1 以下に収まった形式で止める。収まらなければ false
+    /// 2 つのカメラの負荷（hardwareCost）と熱の負荷（systemPressureCost）がどちらも 1 以下に収まった形式で止める。
+    /// 写真で 30fps では収まらなければ 15fps でも試し、それでも熱の負荷が収まらなければ、hardwareCost だけ収まる最初の形式にする
+    /// （QuadCamera.fit と同じ考え。C4）。hardwareCost が収まらなければ false
     /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost
+    /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost
     private func fitBackFormat(_ dev: AVCaptureDevice, photo: Bool) -> Bool {
         configuredPhoto = nil
         let candidates = photo ? Self.photoFormats(dev) : (Self.format(dev).map { [$0] } ?? [])
@@ -491,31 +557,54 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         // ビデオはいままでどおり BGRA
         let pixel = photo ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_32BGRA
         backOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: pixel]
-        for f in candidates {
-            do {
-                try dev.lockForConfiguration()
-                dev.activeFormat = f
-                // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
-                if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
-                let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
-                dev.activeVideoMinFrameDuration = d
-                dev.activeVideoMaxFrameDuration = d
-                dev.unlockForConfiguration()
-            } catch {
-                notice("カメラを設定できませんでした。同時撮影を切って、もう一度入れてください（\(error.localizedDescription)）")
-                return false
-            }
-            if session.hardwareCost <= 1 {
-                configuredPhoto = photo
-                // 縦向きで受け取るので、形式の幅と高さを入れ替えた大きさの中央 3:4 が保存の土台
-                let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-                let size = Self.photoBase(CGRect(x: 0, y: 0, width: Int(dim.height), height: Int(dim.width))).size
-                state.photoWidth = Int32(size.width)
-                state.photoHeight = Int32(size.height)
-                return true
+        // 写真はコマを 1 枚使うだけなので、15fps に下げてもよい。ビデオは 30fps で録る
+        let rates: [Int32] = photo ? [Self.specFps, 15] : [Self.specFps]
+        var fallback: (AVCaptureDevice.Format, Int32)?
+        for fps in rates {
+            for f in candidates where f.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) && Double(fps) <= $0.maxFrameRate }) {
+                guard setBack(dev, format: f, fps: fps) else { return false }
+                guard session.hardwareCost <= 1 else { continue }
+                if session.systemPressureCost <= 1 {
+                    return fitted(f, fps: fps, photo: photo)
+                }
+                if fallback == nil { fallback = (f, fps) }
             }
         }
+        if let fb = fallback, setBack(dev, format: fb.0, fps: fb.1) {
+            return fitted(fb.0, fps: fb.1, photo: photo)
+        }
         return false
+    }
+
+    /// 後ろのカメラに形式とフレームレートを当てる。当てられなければ知らせて false
+    private func setBack(_ dev: AVCaptureDevice, format f: AVCaptureDevice.Format, fps: Int32) -> Bool {
+        do {
+            try dev.lockForConfiguration()
+            dev.activeFormat = f
+            // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
+            if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
+            let d = CMTime(value: 1, timescale: CMTimeScale(fps))
+            dev.activeVideoMinFrameDuration = d
+            dev.activeVideoMaxFrameDuration = d
+            dev.unlockForConfiguration()
+            return true
+        } catch {
+            notice("カメラを設定できませんでした。同時撮影を切って、もう一度入れてください（\(error.localizedDescription)）")
+            return false
+        }
+    }
+
+    /// 形式が決まった：写真の寸法を出し、熱で下げたフレームレートを当て直す
+    private func fitted(_ f: AVCaptureDevice.Format, fps: Int32, photo: Bool) -> Bool {
+        configuredPhoto = photo
+        fitFps = fps
+        applyFrameRate()
+        // 縦向きで受け取るので、形式の幅と高さを入れ替えた大きさの中央 3:4 が保存の土台
+        let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        let size = Self.photoBase(CGRect(x: 0, y: 0, width: Int(dim.height), height: Int(dim.width))).size
+        state.photoWidth = Int32(size.width)
+        state.photoHeight = Int32(size.height)
+        return true
     }
 
     /// 写真（F48）で受け取るコマの大きさの上限（1200 万画素。夜・ベストショットと同じくらい）
@@ -530,7 +619,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return f.isMultiCamSupported
                 && (t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
                 && Int(dim.width) * Int(dim.height) <= maxPhotoPixels
-                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
+                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 15 && 30 <= $0.maxFrameRate }
         }
         func pixels(_ f: AVCaptureDevice.Format) -> (base: CGFloat, full: Int) {
             let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
@@ -637,16 +726,21 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // 動かし直す前（形式を当て直す前）のコマは使わない（C2）
+        let framePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if framePTS.isValid, framePTS < acceptFrom { return }
         let image = Self.upright(CIImage(cvPixelBuffer: pb), front: output === frontOut, mirrored: connection.isVideoMirrored)
         if output === frontOut {
             latestFront = image
+            latestFrontTime = framePTS
             return
         }
         // 後ろのカメラのコマを時計にして合成する
         latestBack = image
         latestBackSeconds = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         guard let front = latestFront else {
-            presenter.present(image)
+            // 写真（F48）の大きいコマは、画面の大きさの写しを作ってから描く（カメラのバッファを描く順番待ちのあいだ持ち続けない。C5）
+            presenter.present(image, detach: photoAspectNow)
             return
         }
         lock.lock()
@@ -667,7 +761,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                                   dateText: date ? EraDate.text(for: Date()) : nil)
             let out = Self.photoComposite(back: image, front: front, swap: swap, corner: corner, aspect: photoAspect,
                                           scale: scale, effects: fx, clock: clock)
-            presenter.present(out.image)
+            // 1200 万画素のコマを描く順番待ちのあいだ持ち続けないよう、画面の大きさの写しを作ってから描く（C5）
+            presenter.present(out.image, detach: true)
             return
         }
         // ガラケー風は同じコマを 2 回ずつ出して 15fps 相当に見せる
@@ -693,13 +788,21 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         latestComposite = out
         writer?.appendVideo(out, width: Int(out.extent.width), height: Int(out.extent.height), at: pts, context: presenter.context)
-        presenter.present(out)
+        // 録画中は、カメラのバッファをすぐ返せるように写しを作ってから描く（A6）
+        presenter.present(out, detach: writer != nil)
     }
 
     /// カメラの出力が、合成が遅れたコマを捨てたとき。後ろのカメラ（記録の時計）のコマなら、記録から抜けたコマとして数える（F37）
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === backOut else { return }
         writer?.frameDropped(at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+    }
+
+    /// 写真（F48）で動いているか（lock の中で読む）
+    private var photoAspectNow: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return photoAspect != nil
     }
 
     /// 縦向きのコマにそろえる。つながりで 90 度の回転を頼んでいても、横長のコマが届くことがある
@@ -805,18 +908,27 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             let fx = PhotoEffects(body: self.body, bodyStrength: self.bodyStrength, light: self.light, cube: self.cube,
                                   strength: self.strength, dateText: self.date ? EraDate.text(for: Date()) : nil)
             self.lock.unlock()
-            var data: Data?
-            if let back = self.latestBack, let front = self.latestFront, let aspect {
-                let seconds = self.latestBackSeconds.isFinite ? self.latestBackSeconds : 0
-                let clock = EraClock(seconds: seconds, frame: self.eraFrame, seed: self.eraSeed)
-                let out = Self.photoComposite(back: back, front: front, swap: swap, corner: corner, aspect: aspect,
-                                              scale: 1, effects: fx, clock: clock)
-                let area = out.area.integral.intersection(out.image.extent)
-                let cropped = out.image.cropped(to: area)
-                    .transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
-                data = self.presenter.context.heifRepresentation(of: cropped, format: .RGBA8, colorSpace: LUTApply.colorSpace)
+            // 動かし直した（形式を当て直した）あとの 2 つのコマがそろっているときだけ撮る（C2）
+            guard let back = self.latestBack, let front = self.latestFront, let aspect,
+                  self.latestFrontTime.isValid, self.latestFrontTime >= self.acceptFrom else {
+                Task { @MainActor in done(nil) }
+                return
             }
-            Task { @MainActor in done(data) }
+            let seconds = self.latestBackSeconds.isFinite ? self.latestBackSeconds : 0
+            let clock = EraClock(seconds: seconds, frame: self.eraFrame, seed: self.eraSeed)
+            let out = Self.photoComposite(back: back, front: front, swap: swap, corner: corner, aspect: aspect,
+                                          scale: 1, effects: fx, clock: clock)
+            let area = out.image.extent.intersection(out.area.integral)
+            let cropped = out.image.cropped(to: area)
+                .transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
+            // 写り・LUT を当てないときは Display P3 で書く（カメラの色を sRGB に切り詰めない。C11）
+            let space = fx.body == nil && fx.cube == nil ? FramePresenter.displayP3 : LUTApply.colorSpace
+            // HEIF に書くのは別のキューで（このキューで書くと、そのあいだのコマが落ちる。C1）
+            let context = self.presenter.context
+            self.encodeQueue.async {
+                let data = OpaqueImage.heif(cropped, context: context, colorSpace: space)
+                Task { @MainActor in done(data) }
+            }
         }
     }
 
@@ -888,14 +1000,24 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 録画中の静止画：いま画面に出している合成のコマを HEIF にする（F16 の決定：合成した画面をそのまま撮る）
+    /// 録画中の静止画：いま画面に出している合成のコマを HEIF にする（F16 の決定：合成した画面をそのまま撮る）。
+    /// コマはこのキューで受け取り、HEIF に書くのは別のキューで（書くあいだのコマが記録から落ちないように。C1）
     func snapshot(_ done: @escaping @MainActor (Data?) -> Void) {
         queue.async {
-            var data: Data?
-            if let img = self.latestComposite {
-                data = self.presenter.context.heifRepresentation(of: img, format: .RGBA8, colorSpace: LUTApply.colorSpace)
+            guard let img = self.latestComposite else {
+                Task { @MainActor in done(nil) }
+                return
             }
-            Task { @MainActor in done(data) }
+            self.lock.lock()
+            let plain = self.body == nil && self.cube == nil
+            self.lock.unlock()
+            // 写り・LUT を当てないときは Display P3 で書く（C11）
+            let space = plain ? FramePresenter.displayP3 : LUTApply.colorSpace
+            let context = self.presenter.context
+            self.encodeQueue.async {
+                let data = OpaqueImage.heif(img, context: context, colorSpace: space)
+                Task { @MainActor in done(data) }
+            }
         }
     }
 }
