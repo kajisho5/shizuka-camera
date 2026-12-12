@@ -1,0 +1,6 @@
+# Sotto のしるし（Blender）
+
+- `points.py`：粒の位置を作って `points.json` に書く（App/Screens/BrandMark.swift と同じ並べ方。近すぎる粒を置かない）。
+- `render.py`：Blender（Cycles）で、少し盛り上がったインクの滴として描く。
+  `SAMPLES=128 blender -b -P render.py -- light|dark 出力.png 1024`
+- `sotto-mark-light.png` / `sotto-mark-dark.png`：描いた結果（1024 × 1024）。
