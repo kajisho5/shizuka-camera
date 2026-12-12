@@ -3,6 +3,7 @@ import SwiftUI
 
 /// S-07 設定（カメラから開くシート。変えた設定はすぐに効く）。
 /// 並びは design-spec の S-07（解像度、数値を表示、LUT、構図の線、水準器、合図、撮影場所、保存先、注意、バージョン）。
+/// おまかせのときは、LUT とプロ向けの行を「くわしい設定」の 1 行にまとめる（2026-12-12）。
 /// SNS の目安（F18）は F32 で「構図の線」の画面（S-12）の枠の並びへ移した。
 struct SettingsScreen: View {
     @Bindable var settings: AppSettings
@@ -60,12 +61,8 @@ struct SettingsScreen: View {
                         .pickerStyle(.menu)
                     }
                     Toggle("数値を表示", isOn: $settings.numbers)
-                    // LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
-                    NavigationLink {
-                        LUTManageScreen(store: LUTStore.shared, deleteLUT: deleteLUT)
-                    } label: {
-                        LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
-                    }
+                    // LUT の一覧・読み込み・削除（F15、S-09）。LUT はプロのときだけ使うので、おまかせでは「くわしい設定」の中
+                    if !simple { lutRow }
                     // 写りの一覧（F19、S-10）。見るだけ。選ぶのはカメラの「写り」のボタン
                     NavigationLink {
                         LookListScreen()
@@ -82,39 +79,23 @@ struct SettingsScreen: View {
                 } header: {
                     Text("撮影")
                 } footer: {
-                    Text("LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
+                    Text(simple ? "「数値を表示」をオンにすると、明るさなどの数値を画面の上に出します。"
+                                : "LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
                         .foregroundStyle(Theme.secondaryText)
                 }
-                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported)
-                Section {
-                    Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
-                        ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
+                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported,
+                                     part: simple ? .basic : .all)
+                if simple {
+                    // おまかせのときは、プロ向けの設定を 1 行にまとめて画面をすっきりさせる（2026-12-12、利用者の依頼）
+                    Section {
+                        NavigationLink("くわしい設定") { advancedScreen }
+                    } footer: {
+                        Text("LUT、録画の細かい決まり、プロの表示と記録の設定です。プロにすると、ここにも並びます。")
+                            .foregroundStyle(Theme.secondaryText)
                     }
-                    .pickerStyle(.menu)
-                    Picker("白とびの縞を出す明るさ", selection: $settings.zebraLevel) {
-                        ForEach(ProStops.zebraLevels, id: \.self) { Text("\($0)%").tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    Picker("ビデオの明るさの表示", selection: $settings.videoMeter) {
-                        ForEach(VideoMeter.allCases) { Text($0.name).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    if controlsSupported {
-                        Picker("カメラコントロール", selection: $settings.controlAssignment) {
-                            ForEach(ControlAssignment.allCases) { Text($0.name).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                    }
-                } header: {
-                    Text("プロの表示")
-                } footer: {
-                    Text(controlsSupported
-                         ? "どれもプレビューに重ねるだけで、写真とビデオには写りません。カメラコントロールは、なぞって値を変えます（プロのとき）。"
-                         : "どれもプレビューに重ねるだけで、写真とビデオには写りません。")
-                        .foregroundStyle(Theme.secondaryText)
+                } else {
+                    proSections
                 }
-                // プロの追加（F34〜F36）の行
-                ProExtraSettingsSections(settings: settings)
                 Section {
                     Toggle("振動", isOn: $settings.haptic)
                     Toggle("画面を一瞬暗くする", isOn: $settings.dim)
@@ -196,6 +177,69 @@ struct SettingsScreen: View {
 }
 
 extension SettingsScreen {
+    /// おまかせのときは、プロ向けの行を「くわしい設定」にまとめる（2026-12-12）。ロック中の拡張もおまかせ扱い
+    var simple: Bool { !settings.pro }
+
+    /// LUT の一覧・読み込み・削除（F15、S-09）。選ぶのはカメラの LUT のボタン
+    var lutRow: some View {
+        NavigationLink {
+            LUTManageScreen(store: LUTStore.shared, deleteLUT: deleteLUT)
+        } label: {
+            LabeledContent("LUT", value: "\(LUTStore.shared.all.count) 個")
+        }
+    }
+
+    /// プロの表示（F25・F30）とプロの追加（F34〜F36）の行
+    @ViewBuilder var proSections: some View {
+        Section {
+            Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
+                ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Picker("白とびの縞を出す明るさ", selection: $settings.zebraLevel) {
+                ForEach(ProStops.zebraLevels, id: \.self) { Text("\($0)%").tag($0) }
+            }
+            .pickerStyle(.menu)
+            Picker("ビデオの明るさの表示", selection: $settings.videoMeter) {
+                ForEach(VideoMeter.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            if controlsSupported {
+                Picker("カメラコントロール", selection: $settings.controlAssignment) {
+                    ForEach(ControlAssignment.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+        } header: {
+            Text("プロの表示")
+        } footer: {
+            Text(controlsSupported
+                 ? "どれもプレビューに重ねるだけで、写真とビデオには写りません。カメラコントロールは、なぞって値を変えます（プロのとき）。"
+                 : "どれもプレビューに重ねるだけで、写真とビデオには写りません。")
+                .foregroundStyle(Theme.secondaryText)
+        }
+        ProExtraSettingsSections(settings: settings)
+    }
+
+    /// おまかせのときの「くわしい設定」
+    var advancedScreen: some View {
+        Form {
+            Section {
+                lutRow
+            } footer: {
+                Text("LUT はプロのときだけ使えます。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported,
+                                 part: .advanced)
+            proSections
+        }
+        .navigationTitle("くわしい設定")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension SettingsScreen {
     /// オンにしたときに許可を求める。断られている・断られたら、トグルをオフに戻して注記を出す（撮影は続けられる）
     private func checkLocation(turnedOn on: Bool) {
         guard on else { return }
@@ -229,36 +273,53 @@ enum SiteLinks {
 
 /// 撮影の決まり（F37）：録画の色の固定・コマ落ちの動き・前のカメラの左右・レンズの歪み補正
 private struct ShootingRulesSection: View {
+    /// どの行を出すか。おまかせは basic を設定の一覧に、advanced を「くわしい設定」に出す。プロは all
+    enum Part { case basic, advanced, all }
+
     @Bindable var settings: AppSettings
     let distortionSupported: Bool
     let smudgeSupported: Bool
+    var part: Part = .all
+
+    private var showsBasic: Bool { part != .advanced }
+    private var showsAdvanced: Bool { part != .basic }
 
     private var footer: String {
-        var t = "録画中の自動の写真は、録画中の白い丸のボタンと同じ写真を決まった間隔で撮ります（タイムラプスでは撮りません）。色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
-        if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
-        if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
+        var t = ""
+        if showsBasic {
+            t += "録画中の自動の写真は、録画中の白い丸のボタンと同じ写真を決まった間隔で撮ります（タイムラプスでは撮りません）。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
+            if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
+        }
+        if showsAdvanced {
+            t += "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。"
+            if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
+        }
         return t
     }
 
     var body: some View {
         Section {
-            Toggle("録画を始めたら色を固定", isOn: $settings.lockWBOnRecord)
-            Picker("録画中に写真を自動で撮る", selection: $settings.autoStill) {
-                ForEach(AppSettings.autoStillChoices, id: \.self) { s in
-                    Text(s == 0 ? "オフ" : s < 60 ? "\(Int(s)) 秒ごと" : "\(Int(s / 60)) 分ごと").tag(s)
+            if showsBasic {
+                Picker("録画中に写真を自動で撮る", selection: $settings.autoStill) {
+                    ForEach(AppSettings.autoStillChoices, id: \.self) { s in
+                        Text(s == 0 ? "オフ" : s < 60 ? "\(Int(s)) 秒ごと" : "\(Int(s / 60)) 分ごと").tag(s)
+                    }
+                }
+                .pickerStyle(.menu)
+                Toggle("前のカメラを鏡のまま保存", isOn: $settings.mirrorFront)
+                if smudgeSupported {
+                    Toggle("レンズの汚れを知らせる", isOn: $settings.smudgeNotice)
                 }
             }
-            .pickerStyle(.menu)
-            Picker("コマが落ちたとき", selection: $settings.dropAction) {
-                ForEach(DropAction.allCases) { Text($0.name).tag($0) }
-            }
-            .pickerStyle(.menu)
-            Toggle("前のカメラを鏡のまま保存", isOn: $settings.mirrorFront)
-            if distortionSupported {
-                Toggle("レンズの歪み補正", isOn: $settings.distortionCorrection)
-            }
-            if smudgeSupported {
-                Toggle("レンズの汚れを知らせる", isOn: $settings.smudgeNotice)
+            if showsAdvanced {
+                Toggle("録画を始めたら色を固定", isOn: $settings.lockWBOnRecord)
+                Picker("コマが落ちたとき", selection: $settings.dropAction) {
+                    ForEach(DropAction.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+                if distortionSupported {
+                    Toggle("レンズの歪み補正", isOn: $settings.distortionCorrection)
+                }
             }
         } header: {
             Text("撮影の決まり")
