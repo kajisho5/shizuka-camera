@@ -2182,6 +2182,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             state.displayZoom = clamped
             // プレビューのボケの大きさは画角で変わる（写真は撮った画像の値を使う。無いときの式と同じ：24mm × 倍率）
             lut.setLive(focal35: 24 * max(clamped, 0.5))
+            // おまかせのカメラコントロールのレンズの印（F66）も合わせる
+            syncLensPicker()
         } catch {
             // 設定できなかったときは今の倍率のまま（表示も変えない）
         }
@@ -3564,6 +3566,8 @@ extension CaptureEngine {
         controlRange = nil
         controlValues = nil
         controlAssignment = c.control
+        lensPicker = nil
+        lensPickerPresets = []
         if c.pro && state.pro.on && !cinematicOn, let control = makeControl(c.control, d) {
             if session.canAddControl(control) {
                 session.addControl(control)
@@ -3571,9 +3575,71 @@ extension CaptureEngine {
             } else {
                 announce("カメラコントロールに\(c.control.name)を割り当てられませんでした")
             }
+        } else if !c.pro && (c.mode == .photo || c.mode == .video) {
+            addSimpleControls(d)
         }
         session.commitConfiguration()
         syncControl(d)
+    }
+
+    /// おまかせのカメラコントロール（F66）：ズーム（AVCaptureSystemZoomSlider）とレンズ（AVCaptureIndexPicker。画面の倍率のボタンと同じ 0.5・1・2…）。
+    /// プロは今までどおり割り当てた 1 つ（F30）。組み直しの中（beginConfiguration のあと）で呼ぶ。
+    /// ズームのスライダーはカメラが勧める範囲で videoZoomFactor を直接変えるので、倍率に決まりがある構成（ポートレートの奥行きの倍率・
+    /// シネマティックの範囲・48MP のレンズの持ち替え・空間ビデオの固定）では出さない（範囲の外の倍率は例外になる・画面と合わなくなる）。
+    /// https://developer.apple.com/documentation/avfoundation/avcapturesystemzoomslider
+    /// https://developer.apple.com/documentation/avfoundation/avcaptureindexpicker
+    private func addSimpleControls(_ d: AVCaptureDevice) {
+        let constrained = !depthZoom.isEmpty || in48 || zoomLocked
+        if !constrained && !cinematicOn {
+            // action はスライダーが倍率を変えたときだけメインで呼ばれる。ここでは倍率を変えない（Apple の説明）。画面の倍率の表示だけ合わせる
+            let slider = AVCaptureSystemZoomSlider(device: d) { [weak self] factor in
+                guard let self else { return }
+                self.queue.async { self.zoomChangedByControl(factor) }
+            }
+            if session.canAddControl(slider) { session.addControl(slider) }
+        }
+        let presets = state.zoomPresets
+        if !constrained && presets.count >= 2 {
+            let titles = presets.map { Self.zoomTitle($0) }
+            let picker = AVCaptureIndexPicker("レンズ", symbolName: "camera", localizedIndexTitles: titles)
+            picker.setActionQueue(queue) { [weak self] i in
+                guard let self, self.lensPickerPresets.indices.contains(i) else { return }
+                self.applyZoom(display: self.lensPickerPresets[i], ramp: true, allowSwitch: false)
+                self.publish()
+            }
+            if session.canAddControl(picker) {
+                session.addControl(picker)
+                lensPicker = picker
+                lensPickerPresets = presets
+                syncLensPicker()
+            }
+        }
+    }
+
+    /// おまかせのレンズの選択（F66）と、その倍率の並び（queue だけで使う）
+    private var lensPicker: AVCaptureIndexPicker?
+    private var lensPickerPresets: [Double] = []
+
+    /// レンズの選択の印を、いまの倍率にいちばん近い倍率に合わせる（queue の上で。picker の action と同じキュー。Apple の説明）
+    private func syncLensPicker() {
+        guard let picker = lensPicker, !lensPickerPresets.isEmpty else { return }
+        let now = state.displayZoom
+        let nearest = lensPickerPresets.indices.min { abs(lensPickerPresets[$0] - now) < abs(lensPickerPresets[$1] - now) } ?? 0
+        if picker.selectedIndex != nearest { picker.selectedIndex = nearest }
+    }
+
+    /// ズームのスライダー（F66）が倍率を変えたとき：画面の倍率の表示とボケの目安を合わせる（queue の上で）
+    private func zoomChangedByControl(_ factor: CGFloat) {
+        let display = Double(factor) * displayScale
+        state.displayZoom = display
+        lut.setLive(focal35: 24 * max(display, 0.5))
+        syncLensPicker()
+        publish()
+    }
+
+    private static func zoomTitle(_ z: Double) -> String {
+        let r = (z * 10).rounded() / 10
+        return r == r.rounded() ? "\(Int(r))×" : String(format: "%.1f×", r)
     }
 
     private func makeControl(_ a: ControlAssignment, _ d: AVCaptureDevice) -> AVCaptureControl? {

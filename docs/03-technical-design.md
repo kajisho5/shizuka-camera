@@ -1766,3 +1766,25 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P127 ボタン：音量を上げるボタンを「写真とビデオを切り替え」にして、上げる・下げる・アクションボタン・カメラコントロールをそれぞれ押したとき、何が起きるかを記録する（上げる側だけが切り替えになるはず。逆なら設定の名前を直す）。録画中に上げるボタンで録画が止まるか。音量が変わらないか、音が鳴らないか。
 - P128 手のひら：手のひらでタイマーをオンにして、1〜3m 離れて手のひらを見せるとタイマーが始まり撮れるか（音が鳴らないか）。グー・ピース・手を振っただけでは始まらないか。見せ続けても 1 回だけか。暗い所でどうか。
 - P129 重さ：手のひらでタイマーをオンにしたまま 5 分プレビューしたとき、熱くなり方・電池の減り方がオフと比べてどうか。夜・ベストショット・構図のアドバイスと一緒にオンにしても出力がつながる（または使えない）か、落ちないか。
+
+## F66 カメラコントロールをおまかせでも（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- CaptureEngine.configureControls：プロの分岐（F30、makeControl）は変えない。おまかせ（!c.pro）の写真・ビデオでは addSimpleControls を呼ぶ。
+  - ズーム：AVCaptureSystemZoomSlider(device:action:)（iOS 18）。範囲はフォーマットの systemRecommendedVideoZoomRange で、カメラが videoZoomFactor を直接変える。
+    action はメインで呼ばれ、倍率を変えてはいけない（Apple の説明）ので、セッションのキューで画面の倍率の表示（displayZoom = 倍率 × displayScale）とボケの目安・レンズの印を合わせるだけ。
+    https://developer.apple.com/documentation/avfoundation/avcapturesystemzoomslider
+    https://developer.apple.com/documentation/avfoundation/avcapturesystemzoomslider/init(device:action:)
+    倍率に決まりがある構成（depthZoom があるポートレート・in48・zoomLocked の空間ビデオ）とシネマティック（cinematicZoom の範囲）では出さない（範囲の外は例外。画面の倍率とずれる）。
+  - レンズ：AVCaptureIndexPicker("レンズ", symbolName:localizedIndexTitles:)（iOS 18）。題は state.zoomPresets（画面の倍率のボタンと同じ）。setActionQueue でセッションのキュー（Apple の説明どおり、カメラを変える action は同じ実行の流れ）で applyZoom(display:ramp: true, allowSwitch: false)。
+    https://developer.apple.com/documentation/avfoundation/avcaptureindexpicker
+    https://developer.apple.com/documentation/avfoundation/avcaptureindexpicker/setactionqueue(_:action:)
+    画面のボタン・ピンチ・ズームのスライダーで倍率が変わったら、applyZoom・zoomChangedByControl が selectedIndex をいちばん近い倍率に合わせる（同じキューから。Apple の説明）。倍率が 1 つしかないとき（前のカメラなど）は出さない。
+  - canAddControl が false のときは足さない（プロのときのような知らせは出さない。おまかせで頼んでいない機能の失敗を毎回知らせないため。設定の「カメラコントロール」の行はプロだけ）。
+
+確かめること（iPhone 16 以降で）：
+
+- P130 ズーム：おまかせの写真・ビデオで、カメラコントロールを軽く 2 回押して「ズーム」を選び、なぞって倍率が変わるか。画面の倍率の表示が付いてくるか。撮った写真・録画の画角が画面と同じか。音が鳴らないか。
+- P131 レンズ：「レンズ」を選び、0.5・1・2（5）を選べるか。画面のボタンで倍率を変えたあと、カメラコントロールのレンズの印が合っているか。録画中も選べるか。
+- P132 出し分け：プロにすると今までどおり割り当てた 1 つだけになるか。ポートレート・48MP・空間ビデオでは何も出ないか、シネマティックではレンズだけか。前のカメラではズームだけか。ロック画面から開いたときも使えるか。
