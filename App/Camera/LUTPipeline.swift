@@ -337,7 +337,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             // 記録したコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）。
             // ただし日付が裏返る・隠れる所に出るときは、画面用のコマを別に描く
             let showWritten = !(previewMirrored || dateOnScreen)
-            // GPU で当てる処理を始めるだけで、このキューは待たない。書けたら書き込みのキューの上で written が呼ばれる（P241〜）
+            // GPU で当てる処理を始めるだけで、このキューは待たない。当て終わって書く列に並んだら、書き手のキューの上で written が呼ばれる（P241〜・P255〜）
             let submitted = writer.appendVideo(image, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), at: pts,
                                                context: context) { [weak self] written, time in
                 guard let self else { return }
@@ -456,15 +456,26 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 }
 
 /// AVAssetWriter で LUT を当てたコマを書く。iOS 27 の書き込みの受け口（inputPixelBufferReceiver・inputReceiver）を使う。
-/// 呼ぶのは持ち主のコマのキュー（LUTPipeline・DualCamera）。持ち主のキューでは GPU の処理を始めるだけで待たない。
-/// 当て終わるのを待つ・書く・閉じるのは、自前の書き込みのキュー（writeQueue）の上で順番どおりに行う。
-/// カメラのキューを GPU で止めると、そのあいだに届いたコマをカメラが捨てる（ビルド 70 の実機で 1080p 30 でも 24% が落ちた。docs/03 P241〜）
+/// 呼ぶのは持ち主のコマのキュー（LUTPipeline・DualCamera）。持ち主のキューでは GPU の処理を始めて、書く順番に並べるだけで待たない。
+/// 1. 当て終わるのを待つのは、自前のキュー（writeQueue。順番どおり）。当て終わったらカメラのバッファを放し、書く列（videoFeed）に並べる。
+/// 2. 書くのは、コマ・音それぞれ 1 つずつのタスク（順番どおり）。受け口が受け取れるようになるまで待ってから書く（append）。
+///    待つあいだに並んだコマは、時間（maxPendingSeconds）と数（メモリ）で決めた上限まで持ち、超えた新しいコマだけを落として数える。
+/// カメラのキューは書き手を待たない（ビルド 70・72 の実機の報告。docs/03 P241〜・P255〜）
 final class LUTMovieWriter: @unchecked Sendable {
     /// GPU で当てている途中のコマの上限。超えたコマは落として数える（当て終わるまでカメラのバッファを持つので、持ちすぎない）
     static let maxInFlight = 3
-    /// 書くバッファを前もって用意しておく数：当てている途中のコマ＋最後に書いたコマ（録画中の静止画）＋出し直すコマ（ガラケー風）＋画面の写しを作っている途中のコマ。
-    /// 足りない分は録画中に作る（作れなければ、そのコマを「書くバッファ不足」として数えて知らせる）
-    static let poolMinimum = maxInFlight + 3
+    /// 書く順番を待てるコマの時間（最も古いものから新しいものまで。秒）。受け口がしばらく受け取らないときの揺れを吸う
+    static let maxPendingSeconds = 0.35
+    /// 書く順番を待つコマに使ってよいメモリ（バイト）。4K（1 枚 33MB ほど）で 7 枚、1080p で上限の 12 枚
+    static let pendingBudget = 256 * 1024 * 1024
+    /// 書く順番を待てる音のかたまりの数（1 つが 20 ミリ秒ほどなので 2〜3 秒分）。超えたら落として数える（黙って捨てない）
+    static let maxPendingAudio = 128
+
+    /// コマの大きさから決める、書く順番を待てるコマの数（GPU で当てている途中の分を含む。4〜12）
+    static func maxPending(width: Int, height: Int) -> Int {
+        let bytes = max(1, width * height * 4)
+        return min(12, max(4, pendingBudget / bytes))
+    }
 
     private let url: URL
     private let rotation: CGFloat
@@ -473,20 +484,37 @@ final class LUTMovieWriter: @unchecked Sendable {
     private let effect: String
     private let started: () -> Void
     private let finished: (RecordingResult) -> Void
-    /// コマが落ちたときの動き（F37）と、録画中に知らせるとき 1 回だけ呼ぶもの（持ち主のキューか書き込みのキューの上で呼ぶ）
+    /// コマが落ちたときの動き（F37）と、録画中に知らせるとき 1 回だけ呼ぶもの（持ち主のキュー・当て終わりを待つキュー・書くタスクのどれかから呼ぶ）
     private let dropAction: DropAction
     private let onDrop: (() -> Void)?
     /// 録画の途中でマイクの音の形式（サンプルレート・チャンネル数）が変わったとき、1 回だけ呼ぶ（L5。持ち主のキューの上で呼ぶ）
     private let onAudioChanged: (() -> Void)?
 
-    /// 当て終わるのを待って書く・閉じるキュー（順番どおり）
+    /// GPU で当て終わるのを待って、書く列に並べるキュー（順番どおり）
     private let writeQueue = DispatchQueue(label: "shizuka.lut.write", qos: .userInitiated)
 
-    // 持ち主のキューで最初のコマのときに作り、そのあとは変えない（書き込みのキューからは、作ったあとに積んだ処理の中でだけ読む）
+    /// 当て終わったコマ（書くタスクの上でだけ中身を触る）
+    private struct VideoItem: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+        let time: CMTime
+    }
+    /// 書く音（書くタスクの上でだけ中身を触る）
+    private struct AudioItem: @unchecked Sendable {
+        let buffer: CMSampleBuffer
+    }
+    /// 書く列。コマは writeQueue から、音は持ち主のキューから並べ、それぞれのタスクが順番どおりに書く
+    private let videoFeed: AsyncStream<VideoItem>
+    private let videoInput: AsyncStream<VideoItem>.Continuation
+    private let audioFeed: AsyncStream<AudioItem>
+    private let audioInput: AsyncStream<AudioItem>.Continuation
+
+    // 持ち主のキューで最初のコマのときに作り、そのあとは変えない（書くタスクは、作ったあとに始めるので読むだけ）
     private var writer: AVAssetWriter?
     private var video: AVAssetWriterInput.PixelBufferReceiver?
     private var audio: AVAssetWriterInput.SampleBufferReceiver?
     private var pool: CVPixelBufferPool?
+    /// 書く順番を待てるコマの数（begin で決める）
+    private var maxPending = 4
 
     // 持ち主のキューの上だけで触る
     /// 記録が始まる（最初のコマの時刻が決まる）前に届いた音。始まったら、その時刻より後の分を書く（A4）。
@@ -496,11 +524,7 @@ final class LUTMovieWriter: @unchecked Sendable {
     /// 最初に届いた音の形式。違う形式の音を書くと書き手が失敗するので、変わったらそこからの音は書かない（L5）
     private var audioFormat: (rate: Double, channels: UInt32)?
 
-    // 書き込みのキューの上だけで触る
-    /// 閉じ始めた。このあとに積まれていたコマ・音は書かない
-    private var closed = false
-
-    // lock で守る（どちらのキューからも触る）
+    // lock で守る（どこからでも触る）
     private let lock = NSLock()
     private var startTime: CMTime?
     private var lastTime: CMTime?
@@ -508,8 +532,17 @@ final class LUTMovieWriter: @unchecked Sendable {
     private var prevTime: CMTime?
     /// 閉じる（止める・失敗した）と決めた。このあとのコマ・音は受け付けない
     private var stopping = false
-    /// GPU で当てている途中（書き込みのキューに積んだまま書き終えていない）のコマの数
+    /// 書き手が失敗した。並んでいるコマ・音は書かずに捨てる（書けないため）
+    private var failed = false
+    /// GPU で当てている途中のコマの数
     private var inFlight = 0
+    /// 受け付けてまだ書いていないコマの時刻（古い順。GPU で当てている途中の分も含む）
+    private var pendingTimes: [CMTime] = []
+    /// 並んでいてまだ書いていない音の数
+    private var audioPending = 0
+    /// コマ・音を書くタスク（記録が始まったときに作る）
+    private var videoTask: Task<Void, Never>?
+    private var audioTask: Task<Void, Never>?
     /// 落ちたコマの数（カメラ側・書き込み側に分けて。終わったら知らせる）
     private var drops = DropCounts()
     private var dropNotified = false
@@ -533,6 +566,12 @@ final class LUTMovieWriter: @unchecked Sendable {
         self.onAudioChanged = onAudioChanged
         self.started = started
         self.finished = finished
+        let v = AsyncStream.makeStream(of: VideoItem.self)
+        videoFeed = v.stream
+        videoInput = v.continuation
+        let a = AsyncStream.makeStream(of: AudioItem.self)
+        audioFeed = a.stream
+        audioInput = a.continuation
     }
 
     /// 最初のコマを書いて記録が始まったか（どのスレッドからでもよい）
@@ -567,7 +606,8 @@ final class LUTMovieWriter: @unchecked Sendable {
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
-            // 実時間の書き込みは、受け口の appendImmediately で行う（iOS 27 では expectsMediaDataInRealTime の代わり）
+            // 実時間の印（expectsMediaDataInRealTime）は iOS 27 で非推奨。印が無いと書き手は音とコマを交互に並べるため、
+            // コマの受け口は音が追いつくまで受け取らないことがある。その分は書くタスクで待つ（append。P255〜）
             guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
             if let audioSettings {
@@ -581,23 +621,27 @@ final class LUTMovieWriter: @unchecked Sendable {
                 kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
                 kCVPixelBufferMetalCompatibilityKey as String: true,
             ]
-            // 当てている途中のコマ・画面の写し・録画中の静止画が持つ分を、使い終わっても手放さずに持っておく
-            // （既定では 1 秒使わないバッファは捨てられ、次に要るときに 4K で 30MB ほどを作り直す）
+            // 書く順番を待つコマ（GPU で当てている途中の分を含む）＋最後に書いたコマ（録画中の静止画）＋出し直すコマ（ガラケー風）
+            // ＋画面の写しを作っている途中のコマ。使い終わっても手放さずに持っておく
+            // （既定では 1 秒使わないバッファは捨てられ、次に要るときに 4K で 30MB ほどを作り直す）。足りない分は録画中に作る
             // https://developer.apple.com/documentation/corevideo/kcvpixelbufferpoolminimumbuffercountkey
-            let poolAttrs: [String: Any] = [kCVPixelBufferPoolMinimumBufferCountKey as String: Self.poolMinimum]
+            let pending = Self.maxPending(width: width, height: height)
+            let minimum = pending + 3
+            let poolAttrs: [String: Any] = [kCVPixelBufferPoolMinimumBufferCountKey as String: minimum]
             var p: CVPixelBufferPool?
             guard CVPixelBufferPoolCreate(nil, poolAttrs as CFDictionary, attrs as CFDictionary, &p) == kCVReturnSuccess, let p else {
                 return fail("録画の準備ができませんでした")
             }
             // 録画の最中に作らないよう、準備のあいだに作っておく（作れなかった分は録画中に作る）
             var warm: [CVPixelBuffer] = []
-            for _ in 0..<Self.poolMinimum {
+            for _ in 0..<minimum {
                 var b: CVPixelBuffer?
                 guard CVPixelBufferPoolCreatePixelBuffer(nil, p, &b) == kCVReturnSuccess, let b else { break }
                 warm.append(b)
             }
             warm.removeAll()
             pool = p
+            maxPending = pending
             // 書き手の準備（数十〜数百ミリ秒）のあいだにカメラが捨てたコマは、記録の始まりより前なので数えない。
             // そのため記録は、準備が終わったあとの次のコマから始める（appendVideo）
             // 2 秒ごとに断片を書く。アプリや拡張が途中で終わっても、書いた所までは読めるファイルが残る（L2・L6）
@@ -610,8 +654,32 @@ final class LUTMovieWriter: @unchecked Sendable {
         }
     }
 
-    /// 1 コマ当てて書く（持ち主のキューから）。GPU で当てる処理を始めるだけで、終わるのを待たない。
-    /// 書けたら written を書き込みのキューの上で呼ぶ（書いたコマの画素と時刻。画面に出す・録画中の静止画に使う）。
+    /// 記録を始める（持ち主のキューの上、最初に書くコマのとき）。まだ何も書いていないので、ここで記録の始まりを決めてから書くタスクを作る
+    private func startSession(_ w: AVAssetWriter, at time: CMTime) {
+        w.startSession(atSourceTime: time)
+        lock.withLock {
+            startTime = time
+            videoTask = Task.detached(priority: .userInitiated) { [self] in
+                for await item in videoFeed { await write(item) }
+            }
+            if audio != nil {
+                audioTask = Task.detached(priority: .userInitiated) { [self] in
+                    for await item in audioFeed { await write(item) }
+                    // 音をもう書かない（閉じる・マイクが変わった）。書き手が音を待ってコマを止めないよう、音の受け口を閉じる
+                    finishAudioInput()
+                }
+            }
+        }
+        started()
+        // 始まる前に届いていた音のうち、記録の始まりより後の分を書く（A4）
+        let waiting = pendingAudio
+        pendingAudio = []
+        for sb in waiting { appendAudio(sb) }
+    }
+
+    /// 1 コマ当てて書く（持ち主のキューから）。GPU で当てる処理を始めて並べるだけで、終わるのも書けるのも待たない。
+    /// 当て終わって書く列に並んだら、written を writeQueue の上で呼ぶ（そのコマの画素と時刻。画面に出す・録画中の静止画に使う。
+    /// 並んだコマは、書き手が失敗しない限り順番どおりにすべて書く）。
     /// 当て始めたら true（画面に出すのは written に任せる）。書き手の準備に使ったコマ・落としたコマは false
     @discardableResult
     func appendVideo(_ image: CIImage, width: Int, height: Int, at time: CMTime, context: CIContext,
@@ -621,40 +689,37 @@ final class LUTMovieWriter: @unchecked Sendable {
             begin(width: width, height: height)
             return false
         }
-        guard let w = writer, let video, let pool else { return false }
+        guard let w = writer, video != nil, let pool else { return false }
         if w.status == .failed {
             fail(stoppedMessage(w.error))
             return false
         }
-        let first = lock.withLock { () -> Bool in
-            guard startTime == nil else { return false }
-            startTime = time
-            return true
-        }
-        if first {
-            // 記録の始まりは書き込みのキューで決める（このあとに積む音・コマより先に）
-            writeQueue.async {
-                guard !self.closed else { return }
-                w.startSession(atSourceTime: time)
-            }
-            started()
-            // 始まる前に届いていた音のうち、記録の始まりより後の分を書く（A4）
-            let waiting = pendingAudio
-            pendingAudio = []
-            for sb in waiting { appendAudio(sb) }
-        }
-        let admitted = lock.withLock { () -> Bool in
-            guard inFlight < Self.maxInFlight else { return false }
+        if !hasStarted { startSession(w, at: time) }
+        enum Admit { case ok, stopped, gpuBusy, backlog }
+        let admit = lock.withLock { () -> Admit in
+            if stopping { return .stopped }
+            if inFlight >= Self.maxInFlight { return .gpuBusy }
+            // 書く順番を待つコマが上限（数か時間）を超えたら、新しいこのコマを落とす（並んでいるコマは順番どおりに書く）
+            if pendingTimes.count >= maxPending { return .backlog }
+            if let oldest = pendingTimes.first, (time - oldest).seconds > Self.maxPendingSeconds { return .backlog }
             inFlight += 1
-            return true
+            pendingTimes.append(time)
+            return .ok
         }
-        guard admitted else {
-            frameDropped(.queueFull)
+        switch admit {
+        case .ok: break
+        case .stopped: return false
+        case .gpuBusy:
+            frameDropped(.gpuBusy)
+            return false
+        case .backlog:
+            frameDropped(.backlog)
             return false
         }
         var made: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let pb = made else {
             lock.withLock { inFlight -= 1 }
+            release(time)
             frameDropped(.noBuffer)
             return false
         }
@@ -666,48 +731,91 @@ final class LUTMovieWriter: @unchecked Sendable {
             task = try context.startTask(toRender: image, from: CGRect(x: 0, y: 0, width: width, height: height), to: dest, at: .zero)
         } catch {
             lock.withLock { inFlight -= 1 }
+            release(time)
             frameDropped(.renderFailed)
             return false
         }
         writeQueue.async {
-            defer { self.lock.withLock { self.inFlight -= 1 } }
+            let rendered: Bool
             do {
-                // 当て終わるまで、もとのコマ（カメラのバッファ）を持つ。このブロックが終われば放す
+                // 当て終わるまで、もとのコマ（カメラのバッファ）を持つ。当て終われば放す（書く順番を待つあいだは持たない）
                 // https://developer.apple.com/documentation/coreimage/cirendertask/waituntilcompleted()
                 _ = try withExtendedLifetime(image) { try task.waitUntilCompleted() }
+                rendered = true
             } catch {
+                rendered = false
+            }
+            self.lock.withLock { self.inFlight -= 1 }
+            guard rendered else {
+                self.release(time)
                 self.frameDropped(.renderFailed)
                 return
             }
-            guard !self.closed else { return }
-            guard w.status == .writing else {
-                if w.status == .failed { self.fail(self.stoppedMessage(w.error)) }
+            // 書く列に並べる。閉じ始めたあと（止めたあとに届いたコマ）は並ばないので書かない
+            guard case .enqueued(_) = self.videoInput.yield(VideoItem(buffer: pb, time: time)) else {
+                self.release(time)
                 return
             }
-            do {
-                // 受け口が詰まっているときは false（そのコマは落とす。カメラのコマは待たせられない）
-                if try video.appendImmediately(CVReadOnlyPixelBuffer(unsafeBuffer: pb), with: time) {
-                    self.lock.withLock {
-                        self.prevTime = self.lastTime
-                        self.lastTime = time
-                    }
-                    written?(pb, time)
-                } else {
-                    self.frameDropped(.notReady)
-                }
-            } catch {
-                self.fail(self.stoppedMessage(w.error ?? error))
-            }
+            written?(pb, time)
         }
         return true
+    }
+
+    /// 受け付けたコマを、書いた・書かなかったので列から外す
+    private func release(_ time: CMTime) {
+        lock.withLock {
+            if let i = pendingTimes.firstIndex(of: time) { pendingTimes.remove(at: i) }
+        }
+    }
+
+    /// コマを書く（コマを書くタスクの上で、順番どおり）。受け口が受け取れるようになるまで待つ
+    /// https://developer.apple.com/documentation/avfoundation/avassetwriterinput/pixelbufferreceiver/append(_:with:)
+    private func write(_ item: VideoItem) async {
+        defer { release(item.time) }
+        guard !lock.withLock({ failed }), let w = writer, let video else { return }
+        guard w.status == .writing else {
+            if w.status == .failed { fail(stoppedMessage(w.error)) }
+            return
+        }
+        do {
+            try await video.append(CVReadOnlyPixelBuffer(unsafeBuffer: item.buffer), with: item.time)
+            lock.withLock {
+                prevTime = lastTime
+                lastTime = item.time
+            }
+        } catch {
+            fail(stoppedMessage(w.error ?? error))
+        }
+    }
+
+    /// 音を書く（音を書くタスクの上で、順番どおり）。受け口が受け取れるようになるまで待つ
+    /// https://developer.apple.com/documentation/avfoundation/avassetwriterinput/samplebufferreceiver/append(_:)
+    private func write(_ item: AudioItem) async {
+        defer { lock.withLock { audioPending -= 1 } }
+        guard !lock.withLock({ failed }), let w = writer, let audio else { return }
+        guard w.status == .writing else {
+            if w.status == .failed { fail(stoppedMessage(w.error)) }
+            return
+        }
+        do {
+            try await audio.append(CMReadySampleBuffer(unsafeBuffer: item.buffer))
+        } catch {
+            fail(stoppedMessage(w.error ?? error))
+        }
+    }
+
+    /// 音の受け口を閉じる（音を書くタスクの終わりに。1 回だけ）。書き手がもう書いていなければ何もしない
+    private func finishAudioInput() {
+        guard let w = writer, w.status == .writing, let audio else { return }
+        audio.finish()
     }
 
     /// 書き込み側でコマを落とした理由
     enum WriterDrop {
         /// GPU で当てている途中のコマが上限（maxInFlight）
-        case queueFull
-        /// 受け口が詰まっていた（appendImmediately が false）
-        case notReady
+        case gpuBusy
+        /// 書く順番を待つコマが上限（maxPending・maxPendingSeconds）
+        case backlog
         /// 書くバッファを作れなかった
         case noBuffer
         /// GPU で当てられなかった
@@ -738,8 +846,8 @@ final class LUTMovieWriter: @unchecked Sendable {
     private func frameDropped(_ kind: WriterDrop) {
         count(at: nil) { d, _ in
             switch kind {
-            case .queueFull: d.queueFull += 1
-            case .notReady: d.notReady += 1
+            case .gpuBusy: d.gpuBusy += 1
+            case .backlog: d.backlog += 1
             case .noBuffer: d.noBuffer += 1
             case .renderFailed: d.renderFailed += 1
             }
@@ -770,10 +878,9 @@ final class LUTMovieWriter: @unchecked Sendable {
         }
     }
 
-    /// 音を書く（持ち主のキューから）。書くのは書き込みのキューの上（記録の始まり・コマと順番どおり）
+    /// 音を書く（持ち主のキューから）。書くのは音を書くタスク（記録の始まりのあと、届いた順）
     func appendAudio(_ sb: CMSampleBuffer) {
-        guard !lock.withLock({ audioChanged }) else { return }
-        if lock.withLock({ stopping }) {
+        if lock.withLock({ stopping || audioChanged }) {
             pendingAudio = []
             return
         }
@@ -782,7 +889,11 @@ final class LUTMovieWriter: @unchecked Sendable {
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
             if let first = audioFormat {
                 if first.rate != asbd.mSampleRate || first.channels != asbd.mChannelsPerFrame {
-                    lock.withLock { audioChanged = true }
+                    lock.withLock {
+                        audioChanged = true
+                        // 並んでいる音を書き終えたら、音を書くタスクが音の受け口を閉じる（コマが音を待って止まらないように）
+                        audioInput.finish()
+                    }
                     pendingAudio = []
                     onAudioChanged?()
                     return
@@ -800,33 +911,56 @@ final class LUTMovieWriter: @unchecked Sendable {
             }
             return
         }
-        guard let w = writer, let audio, CMSampleBufferGetPresentationTimeStamp(sb) >= s else { return }
-        writeQueue.async {
-            guard !self.closed, w.status == .writing else { return }
-            do {
-                // 詰まっているときに落とした音は戻せないが、映像の時刻は保たれる
-                _ = try audio.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sb))
-            } catch {
-                self.fail(self.stoppedMessage(w.error ?? error))
+        guard audio != nil, CMSampleBufferGetPresentationTimeStamp(sb) >= s else { return }
+        // 止める・マイクが変わったと決めるのと同じ lock の中で並べる（閉じた列に並べて黙って捨てることがないように）
+        lock.withLock {
+            guard !stopping, !audioChanged else { return }
+            guard audioPending < Self.maxPendingAudio else {
+                // 書くのが追いつかない：この音は落として数える（閉じたときに知らせる）
+                drops.audio += 1
+                return
             }
+            audioPending += 1
+            if case .enqueued(_) = audioInput.yield(AudioItem(buffer: sb)) { return }
+            audioPending -= 1
         }
+    }
+
+    /// 閉じ始める（並べるのをやめる）。もう閉じ始めていたら false
+    private func beginStopping(failed: Bool) -> Bool {
+        let go = lock.withLock { () -> Bool in
+            if failed { self.failed = true }
+            guard !stopping else { return false }
+            stopping = true
+            // 音はここで列を閉じる（並べるのと同じ lock の中）
+            audioInput.finish()
+            return true
+        }
+        guard go else { return false }
+        // コマは、GPU で当て終わるのを待っている分を並べ終えてから列を閉じる
+        writeQueue.async { self.videoInput.finish() }
+        return true
+    }
+
+    /// 並んでいる音とコマを書き終えるまで待つ。音を先に終えて音の受け口を閉じる（書き手が音を待ってコマを止めないように）
+    private func drain() async {
+        let (a, v) = lock.withLock { (audioTask, videoTask) }
+        await a?.value
+        await v?.value
     }
 
     /// 録画を閉じる（どのスレッドからでもよい）。note は止めた理由（利用者が止めたのでなければ。保存したあとで知らせる）。
-    /// 書き込みのキューに積んであるコマ・音を書き終えてから閉じる
+    /// 並んでいるコマ・音を書き終えてから閉じる
     func finish(note: String? = nil) {
-        let go = lock.withLock { () -> Bool in
-            guard !stopping else { return false }
-            stopping = true
-            return true
+        guard beginStopping(failed: false) else { return }
+        Task.detached(priority: .userInitiated) { [self] in
+            await drain()
+            closeFinished(note: note)
         }
-        guard go else { return }
-        writeQueue.async { self.closeFinished(note: note) }
     }
 
-    /// 書き込みのキューの上で
+    /// 並んでいたコマ・音を書き終えたあとで
     private func closeFinished(note: String?) {
-        closed = true
         let last = lock.withLock { lastTime }
         if let w = writer, w.status == .failed {
             // 書き手がもう失敗している：理由をそのまま伝える（「コマを書く前に止まった」ではない）。断片を書いた所までは読めることがある（L2）
@@ -853,11 +987,11 @@ final class LUTMovieWriter: @unchecked Sendable {
         }
     }
 
-    /// 閉じたときに添える知らせ：抜けたコマ（F37）と、途中から音が無いこと（L5）。内訳は記録にだけ残す
+    /// 閉じたときに添える知らせ：抜けたコマ（F37）・落とした音と、途中から音が無いこと（L5）。内訳は記録にだけ残す
     private func closingNotes() -> [String] {
         let (counts, stopped, noAudio) = lock.withLock { (drops, stoppedForDrops, audioChanged) }
         var notes: [String] = []
-        if counts.total > 0 {
+        if counts.total > 0 || counts.audio > 0 {
             AppLog.note("録画で抜けたコマ（\(effect)）：\(counts.total)。\(counts.summary)")
         }
         // 「何もしない」を選んでいるときは、抜けた数も知らせない（F37）
@@ -871,22 +1005,25 @@ final class LUTMovieWriter: @unchecked Sendable {
                 notes.append(stopped ? "\(label)の処理が追いつかず \(counts.total) コマが抜けたので、録画を止めました。"
                                      : "\(label)の処理が追いつかず、\(counts.total) コマが抜けました。")
             }
-            // TestFlight で試しているあいだ（Experimental.enabled）は、内訳も知らせに添える。
-            // 利用者は Mac を持っておらず、ログ（Console.app）を読めないので、画面で書き写せるようにする。提出用では出さない
-            if Experimental.enabled { notes.append("（試験中の内訳：\(counts.summary)）") }
+        }
+        // 音を落としたときは、設定（F37 はコマのこと）にかかわらず知らせる（黙って欠けさせない）
+        if counts.audio > 0 { notes.append("書き込みが追いつかず、音が途切れた所があります。") }
+        // TestFlight で試しているあいだ（Experimental.enabled）は、内訳も知らせに添える。
+        // 利用者は Mac を持っておらず、ログ（Console.app）を読めないので、画面で書き写せるようにする。提出用では出さない
+        if Experimental.enabled, (counts.total > 0 && dropAction != .ignore) || counts.audio > 0 {
+            notes.append("（試験中の内訳：\(counts.summary)）")
         }
         if noAudio { notes.append(audioMissingNote) }
         return notes
     }
 
-    /// 書き込みのキューの上で
+    /// 並んでいたコマ・音を書き終えたあとで。音の受け口は音を書くタスクが閉じている
     private func close(_ w: AVAssetWriter, at last: CMTime, done: @escaping (Bool, Error?) -> Void) {
         // 最後のコマにも 1 コマ分の長さを持たせる（最後の時刻で閉じると、そのコマの長さが 0 になり、あとの音も切れる）
         var end = last
         if let prev = lock.withLock({ prevTime }), last > prev { end = last + (last - prev) }
         w.endSession(atSourceTime: end)
         video?.finish()
-        audio?.finish()
         w.finishWriting {
             done(w.status == .completed, w.error)
         }
@@ -898,20 +1035,17 @@ final class LUTMovieWriter: @unchecked Sendable {
         return "録画が途中で止まりました。"
     }
 
-    /// 失敗した（どのスレッドからでもよい）。閉じるのは書き込みのキューの上
+    /// 失敗した（どのスレッドからでもよい）。並んでいるコマ・音は書かずに捨ててから閉じる
     private func fail(_ message: String) {
-        let go = lock.withLock { () -> Bool in
-            guard !stopping else { return false }
-            stopping = true
-            return true
+        guard beginStopping(failed: true) else { return }
+        Task.detached(priority: .userInitiated) { [self] in
+            await drain()
+            closeFailed(message)
         }
-        guard go else { return }
-        writeQueue.async { self.closeFailed(message) }
     }
 
-    /// 書き込みのキューの上で
+    /// 並んでいたコマ・音を捨て終えたあとで
     private func closeFailed(_ message: String) {
-        closed = true
         let last = lock.withLock { lastTime }
         // 途中まで書けていれば、そこまでを残す（黙って捨てない）
         let extra = closingNotes()
@@ -938,7 +1072,7 @@ final class LUTMovieWriter: @unchecked Sendable {
 }
 
 /// 録画で落ちたコマの数。カメラ側（カメラの出力が捨てた。理由は kCMSampleBufferAttachmentKey_DroppedFrameReason）と
-/// 書き込み側（GPU で当てる・書く所で落とした）に分けて数える（P241〜）
+/// 書き込み側（GPU で当てる・書く順番を待つ所で落とした）に分けて数える（P241〜・P255〜）。落とした音は別に数える
 struct DropCounts {
     /// カメラ側：コマを受け取る処理が遅れた（FrameWasLate）
     var late = 0
@@ -949,28 +1083,31 @@ struct DropCounts {
     /// カメラ側：理由が付いていない・ほかの理由
     var cameraOther = 0
     /// 書き込み側：GPU で当てている途中のコマが上限だった
-    var queueFull = 0
-    /// 書き込み側：受け口が詰まっていた
-    var notReady = 0
+    var gpuBusy = 0
+    /// 書き込み側：書く順番を待つコマが上限だった（受け口がしばらく受け取らなかった）
+    var backlog = 0
     /// 書き込み側：書くバッファを作れなかった
     var noBuffer = 0
     /// 書き込み側：GPU で当てられなかった
     var renderFailed = 0
+    /// 音：書く順番を待つ音が上限だった（コマの数には入れない）
+    var audio = 0
 
     var camera: Int { late + outOfBuffers + discontinuity + cameraOther }
-    var writer: Int { queueFull + notReady + noBuffer + renderFailed }
+    var writer: Int { gpuBusy + backlog + noBuffer + renderFailed }
     var total: Int { camera + writer }
 
-    /// 記録に残す内訳（「カメラ側 200・書き込み側 50。カメラ側は遅れ 180・バッファ不足 20、書き込み側は詰まり 50」。画面には出さない）
+    /// 内訳（「カメラ側 200・書き込み側 50。カメラ側は遅れ 180・バッファ不足 20、書き込み側は順番待ち 50、音は順番待ち 3」）
     var summary: String {
         func items(_ list: [(String, Int)]) -> String {
             list.filter { $0.1 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: "・")
         }
         var parts = ["カメラ側 \(camera)・書き込み側 \(writer)"]
         let c = items([("遅れ", late), ("バッファ不足", outOfBuffers), ("切れ目", discontinuity), ("ほか", cameraOther)])
-        let w = items([("順番待ち", queueFull), ("詰まり", notReady), ("バッファ不足", noBuffer), ("GPU", renderFailed)])
+        let w = items([("GPU 待ち", gpuBusy), ("順番待ち", backlog), ("バッファ不足", noBuffer), ("GPU", renderFailed)])
         if !c.isEmpty { parts.append("カメラ側は\(c)") }
         if !w.isEmpty { parts.append("書き込み側は\(w)") }
+        if audio > 0 { parts.append("音は順番待ち \(audio)") }
         return parts.count == 1 ? parts[0] : parts[0] + "。" + parts.dropFirst().joined(separator: "、")
     }
 }
