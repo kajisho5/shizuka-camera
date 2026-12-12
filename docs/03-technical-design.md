@@ -1743,3 +1743,26 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 
 - P125 起動：アプリを閉じてから開いて、プレビューが出るまでの時間が F64 より前のビルドより短いか（ストップウォッチで 5 回ずつ）。開いてすぐ（1 秒以内）にシャッターを押しても撮れて、音が鳴らないか。QR がすぐ読めるか。
 - P126 レンズの切り替え：オンにして 2 倍（望遠の機種は 5 倍も）で暗い部屋を写したとき、画面が粗い広角の切り出しに変わらないか（オフでは変わる場面で比べる）。1 倍で 10cm まで寄ったとき、超広角に移らないか。0.5・1・2・5 のボタンは今までどおり効くか。録画中も同じか。
+
+## F65 音量ボタンの上下に別の役・手の形でタイマー（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 音量を上げるボタン：AppSettings.volumeUp（"settings.volumeUp"、VolumeUpAction：shutter・toggleMode・switchCamera、既定 shutter。「設定を最初に戻す」で戻る。拡張では既定のシャッター）。
+  CameraScreen の onCameraCaptureEvent を onCameraCaptureEvent(isEnabled:primaryAction:secondaryAction:)（SwiftUI、iOS 18。UIKit では AVCaptureEventInteraction(primary:secondary:)、iOS 17.2）に替え、
+  primary は今までどおり CameraModel.hardwareShutter、secondary は CameraModel.hardwareSecondary（設定の役。録画中・タイマー中・録画の準備中はシャッターと同じ）。
+  https://developer.apple.com/documentation/swiftui/view/oncameracaptureevent(isenabled:primaryaction:secondaryaction:)
+  https://developer.apple.com/documentation/avkit/avcaptureeventinteraction/init(primary:secondary:)
+  Apple の説明には、primary と secondary がどの物理ボタンかが書かれていない（音量を上げる＝secondary、音量を下げる・アクションボタン・カメラコントロール＝primary と考えて作った。P127 で確かめる）。
+  音量ボタンの音（F39 の defaultCaptureSoundDisabled）には触らない。
+- 手の形でタイマー：AppSettings.handTimer（"settings.handTimer"、既定オフ）→ CameraModel.handTimerWanted（写真・パノラマ／前後同時以外・拡張以外）→ CaptureConfig.handSignal。
+  CaptureEngine.reconfigure が写真のあいだ HandSignal.output（AVCaptureVideoDataOutput、画面の大きさのコマ、遅れたコマは捨てる）をつなぐ。つなげなければ CameraState.handSignal = false で使わない。
+  HandSignal（App/Camera/HandSignal.swift）：0.15 秒に 1 回、VNDetectHumanHandPoseRequest（手 2 つまで）。指 5 本とも「指先と手首の距離」が「途中の関節と手首の距離」の 1.15 倍より長い（関節の確からしさ 0.5 以上）手を開いた手のひらとし、0.5 秒続いたら 1 回知らせる。知らせたあとは手が見えなくなるまで次を出さない。熱いとき（serious 以上）は見ない。
+  https://developer.apple.com/documentation/vision/vndetecthumanhandposerequest
+  CameraModel.handSignaled：タイマー中・連写中・重ね撮り中・ベストショット中・シャッターを押せないときは何もしない。押せるときは今までのタイマー（startCountdown）を始める。撮るのは今までのシャッターと同じ道（無音の処理も同じ）。
+
+確かめること（iPhone で）：
+
+- P127 ボタン：音量を上げるボタンを「写真とビデオを切り替え」にして、上げる・下げる・アクションボタン・カメラコントロールをそれぞれ押したとき、何が起きるかを記録する（上げる側だけが切り替えになるはず。逆なら設定の名前を直す）。録画中に上げるボタンで録画が止まるか。音量が変わらないか、音が鳴らないか。
+- P128 手のひら：手のひらでタイマーをオンにして、1〜3m 離れて手のひらを見せるとタイマーが始まり撮れるか（音が鳴らないか）。グー・ピース・手を振っただけでは始まらないか。見せ続けても 1 回だけか。暗い所でどうか。
+- P129 重さ：手のひらでタイマーをオンにしたまま 5 分プレビューしたとき、熱くなり方・電池の減り方がオフと比べてどうか。夜・ベストショット・構図のアドバイスと一緒にオンにしても出力がつながる（または使えない）か、落ちないか。

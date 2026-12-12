@@ -350,6 +350,8 @@ private struct ShootingRulesSection: View {
         if showsBasic {
             t += "録画中の自動の写真は、録画中の白い丸のボタンと同じ写真を決まった間隔で撮ります（タイムラプスでは撮りません）。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
             if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
+            t += "音量を上げるボタンの役は、録画中・タイマー中はシャッター（止める・やめる）と同じです。音量を下げるボタンはいつもシャッターです。"
+            t += "手のひらでタイマーをオンにすると、写真のとき、カメラに開いた手のひらを 0.5 秒見せるとタイマー（設定の秒数。オフなら 3 秒）が始まります。"
             t += "顔・体・犬猫の枠は、写真（ポートレート以外）・ビデオ・シネマティックで、見つけた物に薄い枠を出します。枠をタップすると、その物にピントと明るさを合わせます。"
         }
         if showsAdvanced {
@@ -373,6 +375,11 @@ private struct ShootingRulesSection: View {
                 }
                 .pickerStyle(.menu)
                 Toggle("前のカメラを鏡のまま保存", isOn: $settings.mirrorFront)
+                Picker("音量を上げるボタン", selection: $settings.volumeUp) {
+                    ForEach(VolumeUpAction.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+                Toggle("手のひらでタイマー", isOn: $settings.handTimer)
                 Picker("顔・体・犬猫の枠", selection: $settings.subjectBoxes) {
                     ForEach(SubjectBoxesMode.allCases) { Text($0.name).tag($0) }
                 }

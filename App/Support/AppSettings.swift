@@ -119,6 +119,8 @@ final class AppSettings {
         static let audioZoom = "settings.audioZoom"
         static let subjectBoxes = "settings.subjectBoxes"
         static let lensSwitchOnlyOnZoom = "settings.lensSwitchOnlyOnZoom"
+        static let handTimer = "settings.handTimer"
+        static let volumeUp = "settings.volumeUp"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -145,6 +147,8 @@ final class AppSettings {
             audioZoom,
             subjectBoxes,
             lensSwitchOnlyOnZoom,
+            handTimer,
+            volumeUp,
         ]
     }
 
@@ -391,6 +395,8 @@ final class AppSettings {
     var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
     /// レンズの汚れを知らせる（F38。対応するカメラだけ）。既定はオン
     var smudgeNotice: Bool { didSet { defaults.set(smudgeNotice, forKey: Key.smudgeNotice) } }
+    /// 手の形でタイマー（F65。写真で、開いた手のひらを 0.5 秒見せるとタイマーを始める）。既定はオフ
+    var handTimer: Bool { didSet { defaults.set(handTimer, forKey: Key.handTimer) } }
     /// レンズを自動で切り替えない（F64。まとめたカメラで、倍率を変えたときだけレンズを替える）。既定はオフ（カメラの既定の自動）
     var lensSwitchOnlyOnZoom: Bool { didSet { defaults.set(lensSwitchOnlyOnZoom, forKey: Key.lensSwitchOnlyOnZoom) } }
     /// 内蔵マイクの録り方（F62。モノラル・ステレオ・空間オーディオ）。既定はモノラル（カメラの既定と同じ）
@@ -398,6 +404,8 @@ final class AppSettings {
     /// 音をズームに合わせる（F62。ステレオ・空間オーディオで、対応する機種だけ）。既定はオン（カメラの既定と同じ）
     var audioZoom: Bool { didSet { defaults.set(audioZoom, forKey: Key.audioZoom) } }
     /// 顔・体・犬猫の枠（F63）をいつ出すか。既定はプロのときだけ（おまかせの画面は簡素なまま、プロではピント合わせの手がかりに）
+    /// 音量を上げるボタンの役（F65）。既定はシャッター（今までどおり）
+    var volumeUp: VolumeUpAction { didSet { defaults.set(volumeUp.rawValue, forKey: Key.volumeUp) } }
     var subjectBoxes: SubjectBoxesMode { didSet { defaults.set(subjectBoxes.rawValue, forKey: Key.subjectBoxes) } }
     /// シネマティックをあとからピント直しできる形で録る（F61。MovieFileOutput にピントの情報を入れる。写り・LUT は当てない）。既定はオフ
     var cinematicRefocus: Bool { didSet { defaults.set(cinematicRefocus, forKey: Key.cinematicRefocus) } }
@@ -441,7 +449,7 @@ final class AppSettings {
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
-            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.lensSwitchOnlyOnZoom: false, Key.micChannels: MicChannelMode.mono.rawValue, Key.audioZoom: true, Key.subjectBoxes: SubjectBoxesMode.pro.rawValue, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
+            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.handTimer: false, Key.lensSwitchOnlyOnZoom: false, Key.micChannels: MicChannelMode.mono.rawValue, Key.audioZoom: true, Key.subjectBoxes: SubjectBoxesMode.pro.rawValue, Key.volumeUp: VolumeUpAction.shutter.rawValue, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
             Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
@@ -567,6 +575,8 @@ final class AppSettings {
         audioZoom = defaults.bool(forKey: Key.audioZoom)
         subjectBoxes = SubjectBoxesMode(rawValue: defaults.string(forKey: Key.subjectBoxes) ?? "") ?? .pro
         lensSwitchOnlyOnZoom = defaults.bool(forKey: Key.lensSwitchOnlyOnZoom)
+        handTimer = defaults.bool(forKey: Key.handTimer)
+        volumeUp = VolumeUpAction(rawValue: defaults.string(forKey: Key.volumeUp) ?? "") ?? .shutter
     }
 
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
@@ -615,6 +625,8 @@ final class AppSettings {
         audioZoom = d.audioZoom
         subjectBoxes = d.subjectBoxes
         lensSwitchOnlyOnZoom = d.lensSwitchOnlyOnZoom
+        handTimer = d.handTimer
+        volumeUp = d.volumeUp
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、

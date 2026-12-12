@@ -142,10 +142,14 @@ struct CameraScreen: View {
             Text(model.recordingAlert ?? "")
         }
         // シート・ビューア・書類のまとめを開いているあいだは受けない（見えていないカメラで撮らない。音量ボタンは音量に戻る）
-        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs || showSlate)) { event in
-            // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る
+        // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る。
+        // primary と secondary を分けて受ける（F65）：secondary（音量を上げるボタン。Apple の説明にはどのボタンかが書かれていないので実機で確かめる P127）は設定の役
+        // https://developer.apple.com/documentation/swiftui/view/oncameracaptureevent(isenabled:primaryaction:secondaryaction:)
+        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs || showSlate), primaryAction: { event in
             if event.phase == .ended { model.hardwareShutter() }
-        }
+        }, secondaryAction: { event in
+            if event.phase == .ended { model.hardwareSecondary() }
+        })
         .onChange(of: settings.photoResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
@@ -164,6 +168,7 @@ struct CameraScreen: View {
         .onChange(of: settings.audioZoom) { _, _ in model.applyConfig() }
         .onChange(of: settings.subjectBoxes) { _, _ in model.applyConfig() }
         .onChange(of: settings.lensSwitchOnlyOnZoom) { _, _ in model.applyConfig() }
+        .onChange(of: settings.handTimer) { _, _ in model.applyConfig() }
         .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }

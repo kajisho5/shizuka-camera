@@ -187,7 +187,8 @@ final class CameraModel {
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
                              micChannels: micChannelsWanted, audioZoom: settings.audioZoom,
-                             subjectBoxes: subjectBoxesWanted, lensSwitchOnlyOnZoom: settings.lensSwitchOnlyOnZoom)
+                             subjectBoxes: subjectBoxesWanted, lensSwitchOnlyOnZoom: settings.lensSwitchOnlyOnZoom,
+                             handSignal: handTimerWanted)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -790,6 +791,9 @@ final class CameraModel {
         }
         engine.onSubjects = { [weak self] list in
             self?.subjectsSeen(list)
+        }
+        engine.onHandSignal = { [weak self] in
+            self?.handSignaled()
         }
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
@@ -1563,6 +1567,42 @@ final class CameraModel {
         case .video: recordPressed()
         case .photo, .document: shutterPressed()
         }
+    }
+
+    /// 音量を上げるボタン（F65。onCameraCaptureEvent の secondary）。設定の役をする。録画中・タイマー中は切り替えずにシャッターと同じにする
+    /// （録画を止める・タイマーをやめる手段を残すため）
+    func hardwareSecondary() {
+        let busy = cam.recording || countdown != nil || recordBusy
+        switch settings.volumeUp {
+        case .shutter:
+            hardwareShutter()
+        case .toggleMode:
+            if busy { hardwareShutter(); return }
+            guard settings.mode != .document else { return }
+            setMode(settings.mode == .photo ? .video : .photo)
+            show(notice: settings.mode == .photo ? "写真" : "ビデオ", seconds: 1.5)
+        case .switchCamera:
+            if busy { hardwareShutter(); return }
+            guard permission == .allowed, cam.running else { return }
+            switchCamera()
+        }
+    }
+
+    // MARK: - 手の形でタイマー（F65）
+
+    /// 手の形でタイマーを使うか：写真（パノラマ・前後同時以外）で、設定がオン。ロック中の拡張では使わない（重い処理を入れない）
+    var handTimerWanted: Bool {
+        settings.handTimer && settings.mode == .photo && !panoramaOn && !wantsDual && !host.locked
+    }
+
+    /// 開いた手のひらを 0.5 秒見せたとき：タイマー（設定の秒数、0 なら 3 秒）を始める。撮っている途中・タイマー中は何もしない
+    private func handSignaled() {
+        guard handTimerWanted, cam.handSignal, countdown == nil, burstCount == nil, nightProgress == nil,
+              !bestShotBusy, shutterEnabled else { return }
+        let seconds = settings.timer > 0 ? settings.timer : 3
+        if settings.haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        show(notice: "手のひらを見つけました。\(seconds) 秒後に撮ります", seconds: 2)
+        startCountdown(seconds)
     }
 
     // MARK: - 書類（F7）

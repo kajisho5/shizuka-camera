@@ -81,6 +81,8 @@ struct CameraState: Equatable {
     var subjectBoxes = false
     /// レンズの切り替え方（F64）を決められるカメラを一度でも使った（設定に行を出す）
     var lensSwitchSettable = false
+    /// 手の形でタイマー（F65）の出力をつないでいるか
+    var handSignal = false
     /// 音をズームに合わせる（F62）に対応するマイクを一度でも見た
     var audioZoomAvailable = false
     /// シネマティックをあとからピント直しできる形で録っているか（F61）
@@ -255,6 +257,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let panorama = PanoramaStitcher()
     /// 構図のアドバイス（F47）
     let coach = CompositionCoach()
+    /// 手の形でタイマー（F65）
+    let hand = HandSignal()
+    /// 開いた手のひらを続けて見せたとき（F65。メインスレッドで呼ばれる）
+    var onHandSignal: (@MainActor () -> Void)?
     /// 構図のアドバイスで見た場面（メインスレッドで呼ぶ）
     var onCoach: (@MainActor (CoachObservation) -> Void)?
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
@@ -398,6 +404,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         qrReader.onTrackedBounds = { [weak self] b in self?.trackedBounds(b) }
+        hand.onOpenPalm = { [weak self] in
+            guard let cb = self?.onHandSignal else { return }
+            Task { @MainActor in cb() }
+        }
         coach.onObservation = { [weak self] o in
             guard let cb = self?.onCoach else { return }
             Task { @MainActor in cb(o) }
@@ -1147,6 +1157,19 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(coach.output) {
             session.removeOutput(coach.output)
         }
+        // 手の形でタイマー（F65）：写真のあいだ、画面の大きさのコマで手を探す出力をつなぐ（記録には使わない）。
+        // つなげない構成（ほかの出力で埋まっているなど）では使えないことにして、画面で知らせる
+        if c.handSignal && c.mode == .photo {
+            if !session.outputs.contains(hand.output), session.canAddOutput(hand.output) {
+                session.addOutput(hand.output)
+                hand.reset()
+            }
+            if session.outputs.contains(hand.output) { hand.configureFormat() }
+        } else if session.outputs.contains(hand.output) {
+            session.removeOutput(hand.output)
+            hand.reset()
+        }
+        state.handSignal = session.outputs.contains(hand.output)
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
                 session.addOutput(lut.videoOutput)

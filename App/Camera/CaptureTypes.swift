@@ -281,6 +281,28 @@ struct CaptureConfig: Equatable {
     var subjectBoxes = false
     /// レンズを自動で切り替えない（F64）：まとめたカメラで、倍率を変えたときだけレンズを替える（暗さ・近さでは替えない）
     var lensSwitchOnlyOnZoom = false
+    /// 手の形でタイマー（F65）：写真で、手を探すための小さいコマの出力をつなぐ
+    var handSignal = false
+}
+
+/// 音量を上げるボタンの役（F65）。もう一方（音量を下げる・アクションボタン・カメラコントロール）はシャッターのまま
+enum VolumeUpAction: String, CaseIterable, Identifiable, Sendable {
+    /// シャッター（今までどおり）
+    case shutter
+    /// 写真とビデオを切り替える
+    case toggleMode
+    /// 前と後ろのカメラを切り替える
+    case switchCamera
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .shutter: return "シャッター"
+        case .toggleMode: return "写真とビデオを切り替え"
+        case .switchCamera: return "前と後ろを切り替え"
+        }
+    }
 }
 
 /// 顔・体・犬猫の枠をいつ出すか（F63）
