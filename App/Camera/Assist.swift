@@ -135,6 +135,11 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     override init() {
         super.init()
         output.alwaysDiscardsLateVideoFrames = true
+        // 確認の表示は画面の大きさで足りるので、記録の大きさ（4K など）のコマは受け取らない。
+        // 記録の大きさで受け取ると、LUT・写りの録画と取り合ってコマが落ちる（ビルド 69 の実機。2026-12-12）
+        // https://developer.apple.com/documentation/avfoundation/avcapturevideodataoutput/deliverspreviewsizedoutputbuffers
+        output.automaticallyConfiguresOutputBufferDimensions = false
+        output.deliversPreviewSizedOutputBuffers = true
         output.setSampleBufferDelegate(self, queue: queue)
     }
 

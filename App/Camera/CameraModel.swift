@@ -860,8 +860,9 @@ final class CameraModel {
             if (lutActive && !lutMonitorOnly) || lookActive {
                 v.hdr = false
                 v.log = false
-                // LUT・写りを当てる録画は 24・30・60fps（120fps は 1 コマずつ当てて書くのが間に合わない。B7。写りは lookMaxFps）。
-                // ほかの値はいちばん近いものにする（25→24、48・50・100・120→60。T4）。理由は writerRateNote で帯に出す
+                // LUT・写りを当てる録画は 24・30fps。1 コマずつ当てて書くので、60fps 以上は間に合わない
+                // （ビルド 47 で 1080p 60 の写り、ビルド 69 で 4K 60 の LUT に確認の表示を重ねて、どちらもコマが大量に落ちた。2026-12-12）。
+                // ほかの値はいちばん近いものにする（25→24、48 以上→30）。理由は writerRateNote で帯に出す
                 v.fps = Self.writerFps(v.fps)
                 // LUT・写りを当てる録画は 16:9 で書く
                 if v.resolution == .openGate { v.resolution = .uhd }
@@ -878,7 +879,7 @@ final class CameraModel {
     }
 
     /// LUT・写りを当てる録画で録れるフレームレート（T4）
-    static let writerFrameRates = [24, 30, 60]
+    static let writerFrameRates = [24, 30]
 
     /// LUT・写りを当てる録画のフレームレート：録れる値のうち、いちばん近いもの（同じ近さなら小さいほう）
     static func writerFps(_ fps: Int) -> Int {
