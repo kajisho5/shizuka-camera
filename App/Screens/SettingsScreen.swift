@@ -29,6 +29,8 @@ struct SettingsScreen: View {
     var micChannelModes: [MicChannelMode] = [.mono]
     var audioZoomSupported = false
     var autoFrameRateSupported = false
+    /// レンズの切り替え方（F64）を決められるカメラを使った（無ければ行を出さない）
+    var lensSwitchSupported = false
     /// いまのカメラでレンズの汚れを検出できるか（F38。できなければ行を出さない）
     var smudgeSupported = false
     /// 録画中か（設定を最初に戻すボタンを押せなくする）
@@ -93,6 +95,7 @@ struct SettingsScreen: View {
                 }
                 ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, contentAwareSupported: contentAwareSupported,
                                      lowLightNRSupported: lowLightNRSupported, autoFrameRateSupported: autoFrameRateSupported,
+                                     lensSwitchSupported: lensSwitchSupported,
                                      smudgeSupported: smudgeSupported, part: simple ? .basic : .all)
                 SoundSection(settings: settings, recording: recording, micChannelModes: micChannelModes, audioZoomSupported: audioZoomSupported)
                 if simple {
@@ -242,6 +245,7 @@ extension SettingsScreen {
             }
             ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, contentAwareSupported: contentAwareSupported,
                                  lowLightNRSupported: lowLightNRSupported, autoFrameRateSupported: autoFrameRateSupported,
+                                 lensSwitchSupported: lensSwitchSupported,
                                  smudgeSupported: smudgeSupported, part: .advanced)
             proSections
         }
@@ -334,6 +338,7 @@ private struct ShootingRulesSection: View {
     let contentAwareSupported: Bool
     let lowLightNRSupported: Bool
     let autoFrameRateSupported: Bool
+    let lensSwitchSupported: Bool
     let smudgeSupported: Bool
     var part: Part = .all
 
@@ -350,6 +355,7 @@ private struct ShootingRulesSection: View {
         if showsAdvanced {
             t += "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。"
             if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
+            if lensSwitchSupported { t += "レンズを自動で切り替えないをオンにすると、暗い所や近い物を写すときにカメラがほかのレンズへ移らず、倍率を変えたときだけレンズを替えます（暗い所の望遠は粗くなることがあります）。" }
             if lowLightNRSupported { t += "暗い所のノイズ低減は、対応する形式のビデオ（LUT・写り・シネマティック・前後同時の録画以外）で、暗いときにカメラが自動で使います。電池を少し多く使います。" }
             if autoFrameRateSupported { t += "フレームレートを下げるをオンにすると、おまかせの 30・60fps のビデオで、暗いときに 24fps まで下げて明るく録ります（動きは少しなめらかでなくなります）。" }
             if contentAwareSupported { t += "顔のゆがみ補正は、超広角の写真の端に写った顔を自然な形に近づけます。写る範囲が少し変わることがあります（RAW には効きません）。" }
@@ -386,6 +392,9 @@ private struct ShootingRulesSection: View {
                 }
                 if contentAwareSupported {
                     Toggle("顔のゆがみ補正", isOn: $settings.contentAwareDistortion)
+                }
+                if lensSwitchSupported {
+                    Toggle("レンズを自動で切り替えない", isOn: $settings.lensSwitchOnlyOnZoom)
                 }
                 if lowLightNRSupported {
                     Toggle("暗い所のノイズを減らす（ビデオ）", isOn: $settings.lowLightVideoNR)

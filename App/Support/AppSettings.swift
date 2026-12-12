@@ -118,6 +118,7 @@ final class AppSettings {
         static let micChannels = "settings.micChannels"
         static let audioZoom = "settings.audioZoom"
         static let subjectBoxes = "settings.subjectBoxes"
+        static let lensSwitchOnlyOnZoom = "settings.lensSwitchOnlyOnZoom"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -143,6 +144,7 @@ final class AppSettings {
             micChannels,
             audioZoom,
             subjectBoxes,
+            lensSwitchOnlyOnZoom,
         ]
     }
 
@@ -389,6 +391,8 @@ final class AppSettings {
     var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
     /// レンズの汚れを知らせる（F38。対応するカメラだけ）。既定はオン
     var smudgeNotice: Bool { didSet { defaults.set(smudgeNotice, forKey: Key.smudgeNotice) } }
+    /// レンズを自動で切り替えない（F64。まとめたカメラで、倍率を変えたときだけレンズを替える）。既定はオフ（カメラの既定の自動）
+    var lensSwitchOnlyOnZoom: Bool { didSet { defaults.set(lensSwitchOnlyOnZoom, forKey: Key.lensSwitchOnlyOnZoom) } }
     /// 内蔵マイクの録り方（F62。モノラル・ステレオ・空間オーディオ）。既定はモノラル（カメラの既定と同じ）
     var micChannels: MicChannelMode { didSet { defaults.set(micChannels.rawValue, forKey: Key.micChannels) } }
     /// 音をズームに合わせる（F62。ステレオ・空間オーディオで、対応する機種だけ）。既定はオン（カメラの既定と同じ）
@@ -437,7 +441,7 @@ final class AppSettings {
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
-            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.micChannels: MicChannelMode.mono.rawValue, Key.audioZoom: true, Key.subjectBoxes: SubjectBoxesMode.pro.rawValue, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
+            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.lensSwitchOnlyOnZoom: false, Key.micChannels: MicChannelMode.mono.rawValue, Key.audioZoom: true, Key.subjectBoxes: SubjectBoxesMode.pro.rawValue, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
             Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
@@ -562,6 +566,7 @@ final class AppSettings {
         micChannels = MicChannelMode(rawValue: defaults.string(forKey: Key.micChannels) ?? "") ?? .mono
         audioZoom = defaults.bool(forKey: Key.audioZoom)
         subjectBoxes = SubjectBoxesMode(rawValue: defaults.string(forKey: Key.subjectBoxes) ?? "") ?? .pro
+        lensSwitchOnlyOnZoom = defaults.bool(forKey: Key.lensSwitchOnlyOnZoom)
     }
 
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
@@ -609,6 +614,7 @@ final class AppSettings {
         micChannels = d.micChannels
         audioZoom = d.audioZoom
         subjectBoxes = d.subjectBoxes
+        lensSwitchOnlyOnZoom = d.lensSwitchOnlyOnZoom
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、

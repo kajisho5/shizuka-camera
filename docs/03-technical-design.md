@@ -1720,3 +1720,26 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P122 枠：プロで写真・ビデオにして、人の顔・全身・猫・犬に枠が出て、動きに付いてくるか（遅れ・ちらつき）。おまかせでは既定で出ないか、設定を「いつも」にすると出るか。
 - P123 タップ：枠をタップすると、その物にピントと明るさが合うか。枠の外のタップは今までどおりか。顔と体が重なるとき顔が選ばれるか。プロの追従をオンにして枠をタップすると追い始めるか。
 - P124 シネマティック：枠が出るか、枠をタップするとその人を追ってピントが合い続けるか。シネマティックに切り替えたときに落ちないか（メタデータの種類の例外が出ないか）。あとからピント直し（F61）でも同じか。写真の QR の読み取りが枠と一緒に動くか。
+
+## F64 起動を速く・レンズの自動切替を止める（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 起動を速く：CaptureEngine.reconfigure の組み直しの中（確定する前）で、セッションにつないだ photoOutput・movieOutput・metadataOutput の isDeferredStartEnabled を、isDeferredStartSupported のときだけ true にする（iOS 26。対応しないときに true にすると例外）。
+  https://developer.apple.com/documentation/avfoundation/avcaptureoutput/isdeferredstartenabled
+  Apple の説明では、iOS 26 以降でビルドしたアプリは写真と録画（AVCaptureFileOutput）の出力が対応すれば既定で true。今回あらためて足したのはメタデータの出力（QR・バーコード・追従・枠）。
+  プレビューに使うコマの出力（lut.videoOutput・同時・夜などの AVCaptureVideoDataOutput）は既定の false のまま（Apple の説明どおり、プレビューに要る出力は false）。
+  AVCaptureSession.automaticallyRunsDeferredStart は既定の true のまま（プレビューの最初のコマのあとで自動で用意する。写真を撮るときにまだなら、そのときに用意される）。
+  https://developer.apple.com/documentation/avfoundation/avcapturesession/automaticallyrunsdeferredstart
+- レンズを自動で切り替えない：AppSettings.lensSwitchOnlyOnZoom（"settings.lensSwitchOnlyOnZoom"、既定オフ、「設定を最初に戻す」で戻る。拡張へは渡さない）→ CaptureConfig.lensSwitchOnlyOnZoom。
+  applyLensSwitching（reconfigure の終わり近く）：まとめたカメラ（isVirtualDevice）で activePrimaryConstituentDeviceSwitchingBehavior が unsupported でなければ、
+  オンは setPrimaryConstituentDeviceSwitchingBehavior(.restricted, restrictedSwitchingBehaviorConditions: [.videoZoomChanged])、オフは (.auto, [])。変わるときだけ lockForConfiguration して当てる（iOS 15）。
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/setprimaryconstituentdeviceswitchingbehavior(_:restrictedswitchingbehaviorconditions:)
+  録画中も同じ（MovieFileOutput の録画用の上書きは使わない）。設定の行は、対応するカメラを一度でも使ったら出す。
+  iOS 27 の setPrimaryConstituentDeviceSwitchingBehaviorLockedWith(_:) は使わない（1 本に固定すると倍率がそのレンズの範囲に収められ、画面の 0.5・1・2・5 のボタンと合わない。Apple の説明）。
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/setprimaryconstituentdeviceswitchingbehaviorlockedwith(_:)
+
+確かめること（iPhone で）：
+
+- P125 起動：アプリを閉じてから開いて、プレビューが出るまでの時間が F64 より前のビルドより短いか（ストップウォッチで 5 回ずつ）。開いてすぐ（1 秒以内）にシャッターを押しても撮れて、音が鳴らないか。QR がすぐ読めるか。
+- P126 レンズの切り替え：オンにして 2 倍（望遠の機種は 5 倍も）で暗い部屋を写したとき、画面が粗い広角の切り出しに変わらないか（オフでは変わる場面で比べる）。1 倍で 10cm まで寄ったとき、超広角に移らないか。0.5・1・2・5 のボタンは今までどおり効くか。録画中も同じか。

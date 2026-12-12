@@ -163,6 +163,7 @@ struct CameraScreen: View {
         .onChange(of: settings.micChannels) { _, _ in model.applyConfig() }
         .onChange(of: settings.audioZoom) { _, _ in model.applyConfig() }
         .onChange(of: settings.subjectBoxes) { _, _ in model.applyConfig() }
+        .onChange(of: settings.lensSwitchOnlyOnZoom) { _, _ in model.applyConfig() }
         .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
@@ -264,6 +265,7 @@ struct CameraScreen: View {
                        micChannelModes: model.cam.micChannelModes,
                        audioZoomSupported: model.cam.audioZoomAvailable,
                        autoFrameRateSupported: model.cam.autoFrameRateAvailable,
+                       lensSwitchSupported: model.cam.lensSwitchSettable,
                        smudgeSupported: model.cam.smudgeDetectionAvailable,
                        recording: model.cam.recording,
                        resetSettings: settingsReset)

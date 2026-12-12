@@ -187,7 +187,7 @@ final class CameraModel {
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
                              micChannels: micChannelsWanted, audioZoom: settings.audioZoom,
-                             subjectBoxes: subjectBoxesWanted)
+                             subjectBoxes: subjectBoxesWanted, lensSwitchOnlyOnZoom: settings.lensSwitchOnlyOnZoom)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）

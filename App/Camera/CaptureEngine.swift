@@ -79,6 +79,8 @@ struct CameraState: Equatable {
     var micChannels: MicChannelMode = .mono
     /// 顔・体・犬猫の枠（F63）を出しているか
     var subjectBoxes = false
+    /// レンズの切り替え方（F64）を決められるカメラを一度でも使った（設定に行を出す）
+    var lensSwitchSettable = false
     /// 音をズームに合わせる（F62）に対応するマイクを一度でも見た
     var audioZoomAvailable = false
     /// シネマティックをあとからピント直しできる形で録っているか（F61）
@@ -1049,6 +1051,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(movieOutput) {
             session.removeOutput(movieOutput)
         }
+        // 起動を速く（F64）：写真・録画・メタデータの出力は、プレビューが出たあとで用意させる（deferred start。iOS 26）。
+        // iOS 26 以降でビルドしたアプリでは写真と録画の出力は対応すれば既定で true（Apple の説明）。メタデータ（QR・枠）も起動には要らないので同じにする。
+        // プレビューに使うコマの出力（LUT・写り・同時など）は false のまま。対応しないときに true にすると例外なので確かめる。組み直しを確定する前に当てる
+        // https://developer.apple.com/documentation/avfoundation/avcaptureoutput/isdeferredstartenabled
+        for out in [photoOutput, movieOutput, metadataOutput] as [AVCaptureOutput]
+        where session.outputs.contains(out) && out.isDeferredStartSupported && !out.isDeferredStartEnabled {
+            out.isDeferredStartEnabled = true
+        }
         // タイムラプス（F33）：コマを受け取る出力で、間隔ごとに 1 コマを書く
         if wantTimelapse {
             if !session.outputs.contains(timelapse.output), session.canAddOutput(timelapse.output) {
@@ -1590,6 +1600,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.contentAwareAvailable = contentAwareSeen
         state.contentAware = photoOutput.isContentAwareDistortionCorrectionEnabled
         applyLowLightVideo(c, device: device)
+        applyLensSwitching(c, device: device)
         // あとからピント直し（F61）：シネマティックを有効にしたあとで、MovieFileOutput がピントの情報を書けるかを読み、自動に任せず必ず書くようにする。
         // 書けない構成なら、この機種では選べなくして、ぼかしたコマを書く今までの録り方で組み直す（情報なしをピント直しと偽らない）。
         // 自動（既定）を外してから当てる（自動のまま当てると例外。Apple の説明）
@@ -1767,6 +1778,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private static func pixels(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+
+    /// レンズを自動で切り替えない（F64）：まとめたカメラ（背面の 2〜3 本のレンズ）で、暗さや近さでほかのレンズへ移らないようにし、
+    /// 倍率を変えたときだけ替える（restricted と videoZoomChanged）。オフはカメラの既定（auto）。対応しないカメラ（unsupported）には当てない。
+    /// iOS 27 の setPrimaryConstituentDeviceSwitchingBehaviorLockedWith は 1 本のレンズに固定して倍率をその範囲に収めてしまい、
+    /// 画面の倍率のボタン（0.5・1・2・5）と合わないので使わない（レンズ 1 本で撮るのはプロのレンズの選択がある）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/setprimaryconstituentdeviceswitchingbehavior(_:restrictedswitchingbehaviorconditions:)
+    private func applyLensSwitching(_ c: CaptureConfig, device: AVCaptureDevice) {
+        guard device.isVirtualDevice, device.activePrimaryConstituentDeviceSwitchingBehavior != .unsupported else {
+            state.lensSwitchSettable = lensSwitchSeen
+            return
+        }
+        lensSwitchSeen = true
+        state.lensSwitchSettable = true
+        let behavior: AVCaptureDevice.PrimaryConstituentDeviceSwitchingBehavior = c.lensSwitchOnlyOnZoom ? .restricted : .auto
+        let conditions: AVCaptureDevice.PrimaryConstituentDeviceRestrictedSwitchingBehaviorConditions = c.lensSwitchOnlyOnZoom ? [.videoZoomChanged] : []
+        guard device.primaryConstituentDeviceSwitchingBehavior != behavior
+                || device.primaryConstituentDeviceRestrictedSwitchingBehaviorConditions != conditions else { return }
+        do {
+            try device.lockForConfiguration()
+            device.setPrimaryConstituentDeviceSwitchingBehavior(behavior, restrictedSwitchingBehaviorConditions: conditions)
+            device.unlockForConfiguration()
+        } catch {
+            announce("レンズの切り替え方を設定できませんでした（\(error.localizedDescription)）")
+        }
+    }
+    private var lensSwitchSeen = false
 
     /// 暗い所のビデオ（F59）。フォーマット・手ぶれ補正・フレームレートを決めたあとで呼ぶ（キューの上で）。
     /// フレームレートの自動：おまかせのふつうのビデオ（MovieFileOutput で録る 30・60fps）で、形式が対応するときだけ。

@@ -279,6 +279,8 @@ struct CaptureConfig: Equatable {
     var audioZoom = true
     /// 顔・体・犬猫の枠（F63）：写真（ポートレート以外）・ふつうのビデオ・シネマティックで、見つけた物に枠を出す
     var subjectBoxes = false
+    /// レンズを自動で切り替えない（F64）：まとめたカメラで、倍率を変えたときだけレンズを替える（暗さ・近さでは替えない）
+    var lensSwitchOnlyOnZoom = false
 }
 
 /// 顔・体・犬猫の枠をいつ出すか（F63）
