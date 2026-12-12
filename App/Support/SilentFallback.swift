@@ -15,5 +15,5 @@ import Foundation
 ///
 /// 却下・停止されたら、ここを true にしてビルドし直し、そのビルドを提出する（docs/05 §8.5）。確かめることは docs/03「F69」。
 enum SilentFallback {
-    static let framesOnly = true
+    static let framesOnly = false
 }
