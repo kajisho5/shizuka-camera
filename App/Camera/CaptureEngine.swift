@@ -372,8 +372,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         publish()
     }
 
-    /// QR を読み取ったとき（メインスレッドで呼ぶ）
-    var onQR: (@MainActor (String) -> Void)? {
+    /// QR・バーコード（F8・F53）を読み取ったとき（メインスレッドで呼ぶ）
+    var onQR: (@MainActor (ReadCode) -> Void)? {
         get { qrReader.onRead }
         set { qrReader.onRead = newValue }
     }
@@ -663,7 +663,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard session.outputs.contains(metadataOutput) else { return }
         let available = metadataOutput.availableMetadataObjectTypes
         var types: [AVMetadataObject.ObjectType] = []
-        if c.mode == .photo && !state.portrait && available.contains(.qr) { types.append(.qr) }
+        // QR（F8）と JAN などのバーコード（F53）。このカメラ・フォーマットで読めるものだけ
+        if c.mode == .photo && !state.portrait { types.append(contentsOf: CodeKind.objectTypes.filter(available.contains)) }
         if c.tracking && state.trackingAvailable && available.contains(.focusTrackedObject) {
             types.append(.focusTrackedObject)
             trackingObservation = d.observe(\.isContinuousAutoFocusTrackingSubjectAcquired, options: [.new]) { [weak self] dev, _ in
@@ -923,8 +924,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 metadataOutput.setMetadataObjectsDelegate(qrReader, queue: qrReader.queue)
             }
             // 種類はフォーマットを決めたあと（applyTracking）で決め直す。追従の種類はフォーマットで出たり消えたりする
-            let qr: [AVMetadataObject.ObjectType] = c.mode == .photo && !portrait && metadataOutput.availableMetadataObjectTypes.contains(.qr) ? [.qr] : []
-            metadataOutput.metadataObjectTypes = qr
+            let codes: [AVMetadataObject.ObjectType] = c.mode == .photo && !portrait
+                ? CodeKind.objectTypes.filter(metadataOutput.availableMetadataObjectTypes.contains) : []
+            metadataOutput.metadataObjectTypes = codes
         } else if session.outputs.contains(metadataOutput) {
             session.removeOutput(metadataOutput)
         }
@@ -3391,7 +3393,7 @@ private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBu
 /// QR の読み取り（F8）。同じ内容は続けて送らない（画面のバナーが点滅しないように、消すのは画面側の時間で決める）
 private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "shizuka.qr")
-    var onRead: (@MainActor (String) -> Void)?
+    var onRead: (@MainActor (ReadCode) -> Void)?
     /// 追従（F40）で追っている物の範囲（このキューから呼ぶ）
     var onTrackedBounds: ((CGRect?) -> Void)?
 
@@ -3400,10 +3402,14 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
             let tracked = metadataObjects.first { $0 is AVMetadataFocusTrackedObject }
             onTrackedBounds?(tracked?.bounds)
         }
-        guard let code = metadataObjects.compactMap({ $0 as? AVMetadataMachineReadableCodeObject }).first(where: { $0.type == .qr }),
-              let text = code.stringValue, !text.isEmpty else { return }
+        // 最初に読めたコード 1 つ（QR・バーコード。F53）。中身が無いものは使わない
+        let codes = metadataObjects.compactMap { $0 as? AVMetadataMachineReadableCodeObject }
+        guard let code = codes.lazy.compactMap({ o -> ReadCode? in
+            guard let kind = CodeKind(o.type), let text = o.stringValue, !text.isEmpty else { return nil }
+            return ReadCode(kind: kind, text: text)
+        }).first else { return }
         let cb = onRead
-        Task { @MainActor in cb?(text) }
+        Task { @MainActor in cb?(code) }
     }
 }
 

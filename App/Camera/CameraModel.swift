@@ -699,8 +699,8 @@ final class CameraModel {
             self.doc.update(q, auto: self.settings.docAuto && self.settings.mode == .document && !self.reviewingDocument,
                             canCapture: self.shutterEnabled)
         }
-        engine.onQR = { [weak self] text in
-            self?.qrSeen(text)
+        engine.onQR = { [weak self] code in
+            self?.qrSeen(code)
         }
         engine.onTracked = { [weak self] r in
             self?.tracked(r)
@@ -1345,24 +1345,24 @@ final class CameraModel {
 
     // MARK: - QR（F8）
 
-    /// 読み取った QR の内容（バナーに出す）。見えなくなって少し経ったら消す
-    private(set) var qrText: String?
+    /// 読み取った QR・バーコード（F53）の内容（バナーに出す）。見えなくなって少し経ったら消す
+    private(set) var readCode: ReadCode?
     private var qrLastSeen = Date.distantPast
     private var qrTask: Task<Void, Never>?
     /// QR が見えなくなってからバナーを消すまで（秒）。同じ内容のあいだは出したまま（点滅させない）
     static let qrHold = 1.5
 
-    private func qrSeen(_ text: String) {
+    private func qrSeen(_ code: ReadCode) {
         guard settings.mode == .photo else { return }
         qrLastSeen = Date()
-        if qrText != text { qrText = text }
+        if readCode != code { readCode = code }
         if qrTask == nil {
             qrTask = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(300))
                     guard let self else { return }
                     if Date().timeIntervalSince(self.qrLastSeen) > Self.qrHold || self.settings.mode != .photo {
-                        self.qrText = nil
+                        self.readCode = nil
                         self.qrTask = nil
                         return
                     }
@@ -1371,20 +1371,14 @@ final class CameraModel {
         }
     }
 
-    /// QR の内容が開ける URL（http／https）なら返す
-    var qrURL: URL? {
-        guard let t = qrText, let u = URL(string: t), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-        return u
-    }
-
     func copyQR() {
-        guard let t = qrText else { return }
+        guard let t = readCode?.text else { return }
         UIPasteboard.general.string = t
         show(notice: "コピーしました")
     }
 
     func openQR() {
-        guard let u = qrURL else { return }
+        guard let u = readCode?.url else { return }
         host.openURL(u)
     }
 

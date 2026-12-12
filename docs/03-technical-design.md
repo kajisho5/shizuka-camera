@@ -1410,6 +1410,23 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P87 対応：この機種で効いているかはアプリの画面に出ない。オンとオフで音が変わらなければ、対応していない（または 1ch の録音では効かない）と見て、docs/03 に書く。
 - P88 無音：オン・オフどちらでも、録画の開始と終了で音が鳴らないか。
 
+## F53 JAN などのバーコード（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- App/Camera/CodeReading.swift：CodeKind（読む種類と AVMetadataObject.ObjectType の対応）、ReadCode（種類と中身。見出し・開ける URL）、CodeBanner（いままでの QRBanner を移して種類に合わせた）。
+- CaptureEngine：metadataObjectTypes に CodeKind.objectTypes のうち availableMetadataObjectTypes にあるものを渡す（追従 F40 の focusTrackedObject はいままでどおり足す）。
+  読み取りは AVMetadataMachineReadableCodeObject の最初の 1 つ（中身が空のものは使わない）。
+- CameraModel：qrText を readCode に置き換え。見えなくなって 1.5 秒で消す決まりはいままでどおり。
+- 種類は Apple の資料で確かめた（どれも iOS 7〜8 から、非推奨でない）：https://developer.apple.com/documentation/avfoundation/avmetadataobject/objecttype
+- UPC-A は EAN-13（先頭に 0 を付けた 13 桁）として返る（AVFoundation の決まり）。
+
+確かめること（iPhone で）：
+
+- P89 読む：お菓子などの JAN（13 桁）、本の裏の ISBN と値段のバーコード、宅配の伝票（Code 128 など）を読めるか。読めた数字が印刷の数字と同じか。
+- P90 QR：いままでどおり QR が 1 秒ほどで読め、Web サイトは「開く」が出るか。JAN では「開く」が出ないか。
+- P91 そのほか：バーコードが写っているあいだバナーが点滅しないか。撮った写真・シャッターの音（無音）・プレビューのなめらかさが変わらないか（読む種類が増えたので重さを見る）。
+
 ## F45 パノラマ（2026-12-12。実装した。実機での確認待ち）
 
 作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：
