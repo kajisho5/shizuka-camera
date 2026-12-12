@@ -1009,7 +1009,9 @@ final class CameraModel {
 
     private func takePhoto() {
         if nightOn {
-            takeStack(.night)
+            // 星空（F46）：押す前の 1 秒、三脚に載せたように止まっていれば、15 秒まで集める
+            let tripod = level.stillSeconds >= Self.stillForAstro
+            takeStack(tripod ? .astro(seconds: Self.astroSeconds) : .night)
             return
         }
         if bestShotOn {
@@ -1187,9 +1189,12 @@ final class CameraModel {
 
     /// 長時間露光で「止まっている」とみなす秒数（これだけ続けて止まっていたら位置を合わせない）
     static let stillForLongExposure = 0.5
+    /// 夜で「三脚に載っている」とみなす秒数と、そのとき集める秒数（星空。F46）
+    static let stillForAstro = 1.0
+    static let astroSeconds = 15.0
 
     /// 端末が止まっているかを見るか（カメラが動いていて、使う撮り方を選んでいるあいだだけ）
-    var motionWanted: Bool { cam.running && longExposureOn }
+    var motionWanted: Bool { cam.running && (longExposureOn || nightOn) }
 
     /// コマを集めているあいだの様子（集めていなければ nil）
     struct StackProgress: Equatable {
@@ -1197,7 +1202,7 @@ final class CameraModel {
         /// 重ねた数と目標の数
         var done: Int
         var total: Int
-        /// 時間で終わる撮り方（長時間露光）の始まりと終わり
+        /// 時間で終わる撮り方（長時間露光・星空）の始まりと終わり
         var span: ClosedRange<Date>?
     }
 
@@ -1213,9 +1218,12 @@ final class CameraModel {
         }
         inFlight += 1
         var span: ClosedRange<Date>?
-        if case .longExposure(let seconds, _) = plan {
+        switch plan {
+        case .longExposure(let seconds, _), .astro(let seconds):
             let now = Date()
             span = now...now.addingTimeInterval(seconds)
+        case .night:
+            break
         }
         nightProgress = StackProgress(plan: plan, done: 0, total: plan.target, span: span)
         let style = currentStyle()
@@ -1230,7 +1238,11 @@ final class CameraModel {
             case .done(let photo, let frames, let skipped):
                 self.signalCaptured()
                 let extra = skipped > 0 ? "（揺れで \(skipped) 枚は使いませんでした）" : ""
-                self.show(notice: "\(frames) 枚を重ねました\(extra)")
+                if case .astro(let seconds) = plan {
+                    self.show(notice: "三脚で \(Int(seconds)) 秒、\(frames) 枚を重ねました\(extra)")
+                } else {
+                    self.show(notice: "\(frames) 枚を重ねました\(extra)")
+                }
                 Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1

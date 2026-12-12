@@ -874,9 +874,20 @@ struct CameraScreen: View {
     private func nightRow(_ p: CameraModel.StackProgress) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("動かさないでください")
+                if case .astro(let seconds) = p.plan, let span = p.span {
+                    // 星空（F46）：三脚を検出して長く集めているあいだ、残りの秒数を出す
+                    HStack(spacing: 8) {
+                        Text("三脚を検出：\(Int(seconds)) 秒")
+                        Text(timerInterval: span, countsDown: true)
+                            .monospacedDigit()
+                    }
                     .font(.headline)
                     .foregroundStyle(Theme.ink)
+                } else {
+                    Text("動かさないでください")
+                        .font(.headline)
+                        .foregroundStyle(Theme.ink)
+                }
                 Group {
                     if let span = p.span {
                         ProgressView(timerInterval: span, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
