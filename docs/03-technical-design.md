@@ -1347,6 +1347,26 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P65 位置：1:1・16:9 に切り抜いた写真で、HDR で光る所が空や照明と合っているか（ずれていると縁が光る）。前のカメラ・横持ちでも。
 - P66 そのほか：ポートレートで撮ったとき、写真アプリでいままでと扱いが変わっていないか。書き直しにかかる時間がいままでと大きく変わらないか（48MP）。
 
+## F50 音楽を止めずに録画（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.mixAudio（"camera.mixAudio"、既定オフ。最初に戻す・ロック中の拡張へ渡す CaptureContext.mixAudio も）。
+- マイクが「内蔵（自動）」「音声なし」のとき（カメラのセッションが音声の設定をする）：AVCaptureSession.configuresApplicationAudioSessionToMixWithOthers（iOS 18）を
+  CaptureConfig.mixAudio に合わせる（CaptureEngine・DualCamera）。
+  https://developer.apple.com/documentation/avfoundation/avcapturesession/configuresapplicationaudiosessiontomixwithothers
+- マイクを選んだとき（automaticallyConfiguresApplicationAudioSession を切って MicRouter が音声の設定をする）：カテゴリの選択肢に mixWithOthers を足す。
+  セッションの設定は自動で音声の設定をするときだけのものなので、手で設定するときは同じことを選択肢でする（2 つの道で同じ動きにした）。
+  https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/mixwithothers
+- 切り替えたとき（CameraModel.mixAudioChanged）：マイクを選んでいるビデオでは音声の設定をし直してから、カメラを組み直す。
+
+確かめること（iPhone で）：
+
+- P79 混ぜる：ミュージックで音楽を流したまま、オンで録画する。音楽が止まらないか、録画に音楽も入るか。オフに戻すと、いままでどおり止まるか。
+  内蔵（自動）・内蔵（カメラ側）など選んだマイク・前後同時の 3 つで。
+- P80 無音：オンのまま写真・録画の開始と終了で、音が鳴らないか（写真の撮り方は変えていないが念のため）。
+- P81 そのほか：音楽を流したまま録った音の大きさ（音楽に合わせて小さくなっていないか）、ロック中の拡張でも止まらないか。
+
 ## F45 パノラマ（2026-12-12。実装した。実機での確認待ち）
 
 作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：

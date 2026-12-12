@@ -222,7 +222,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     // MARK: - 開始・停止
 
     /// 動かす。失敗したら理由の文を返す（メインスレッド）
-    func start(withAudio: Bool, manualAudio: Bool, failed: @escaping @MainActor (String) -> Void) {
+    func start(withAudio: Bool, manualAudio: Bool, mixAudio: Bool, failed: @escaping @MainActor (String) -> Void) {
         sessionQueue.async {
             if !self.configured {
                 if let why = self.configure() {
@@ -232,6 +232,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.configured = true
             }
             self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
+            // 音楽を止めずに録画（F50）。ふつうのカメラと同じ（CaptureEngine）
+            self.session.configuresApplicationAudioSessionToMixWithOthers = mixAudio
             self.setAudio(withAudio)
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning

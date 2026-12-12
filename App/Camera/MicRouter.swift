@@ -50,19 +50,27 @@ enum MicRouter {
 
     /// 入力の一覧を読める（録音できる）音声の設定にする
     /// 失敗しても続ける（一覧に出ないマイクは find で見つからず、内蔵マイクに戻して知らせる）
-    static func prepare() {
+    static func prepare(mix: Bool) {
         let s = AVAudioSession.sharedInstance()
         // カメラが録音の設定にしているなら触らない（動いているセッションの音声を乱さない）
         guard s.category != .playAndRecord, s.category != .record else { return }
-        try? s.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP])
+        try? s.setCategory(.playAndRecord, mode: .videoRecording, options: options(mix: mix))
+    }
+
+    /// 音声の設定の選択肢。mix は「音楽を止めずに録画」（F50）：ほかのアプリの音と混ぜる（止めない）
+    /// https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/mixwithothers
+    private static func options(mix: Bool) -> AVAudioSession.CategoryOptions {
+        var o: AVAudioSession.CategoryOptions = [.allowBluetoothHFP]
+        if mix { o.insert(.mixWithOthers) }
+        return o
     }
 
     /// 選んだマイクを使うように音声の設定をする。失敗したら理由の文を返す
-    static func apply(_ c: MicChoice) -> String? {
+    static func apply(_ c: MicChoice, mix: Bool) -> String? {
         let s = AVAudioSession.sharedInstance()
         do {
             if needsManualSession(c) {
-                try s.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP])
+                try s.setCategory(.playAndRecord, mode: .videoRecording, options: options(mix: mix))
                 try s.setActive(true)
             }
             switch c {

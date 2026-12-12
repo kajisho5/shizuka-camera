@@ -863,6 +863,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if session.automaticallyConfiguresApplicationAudioSession != autoAudio {
             session.automaticallyConfiguresApplicationAudioSession = autoAudio
         }
+        // 音楽を止めずに録画（F50）。マイクを選んでいる（アプリが音声の設定を受け持つ）ときは MicRouter が mixWithOthers で同じことをする
+        // https://developer.apple.com/documentation/avfoundation/avcapturesession/configuresapplicationaudiosessiontomixwithothers （iOS 18）
+        if session.configuresApplicationAudioSessionToMixWithOthers != c.mixAudio {
+            session.configuresApplicationAudioSessionToMixWithOthers = c.mixAudio
+        }
         let wantCinematic = c.mode == .video && c.video.kind == .cinematic
         session.beginConfiguration()
         // シネマティックビデオはいったん切る（カメラ・フォーマットを変えると切れるものなので、フォーマットを決めたあとで有効にし直す）。

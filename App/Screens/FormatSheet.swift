@@ -658,7 +658,7 @@ private struct MicList: View {
     }
 
     private func reload() {
-        MicRouter.prepare()
+        MicRouter.prepare(mix: model.settings.mixAudio)
         choices = MicRouter.choices()
     }
 }

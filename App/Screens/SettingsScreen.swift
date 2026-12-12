@@ -85,6 +85,7 @@ struct SettingsScreen: View {
                 }
                 ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported,
                                      part: simple ? .basic : .all)
+                SoundSection(settings: settings, recording: recording)
                 if simple {
                     // おまかせのときは、プロ向けの設定を 1 行にまとめて画面をすっきりさせる（2026-12-12、利用者の依頼）
                     Section {
@@ -269,6 +270,24 @@ struct NoticeScreen: View {
 enum SiteLinks {
     static let support = URL(string: "https://shizuka-camera.seventh-well.com/")!
     static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
+}
+
+/// 録音（F50）：音楽を止めずに録画
+private struct SoundSection: View {
+    @Bindable var settings: AppSettings
+    let recording: Bool
+
+    var body: some View {
+        Section {
+            Toggle("音楽を止めずに録画", isOn: $settings.mixAudio)
+                .disabled(recording)
+        } header: {
+            Text("録音")
+        } footer: {
+            Text("オンにすると、ほかのアプリの音楽などを止めずに録画します。その音もマイクに入ります。録画中は切り替えられません。")
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
 }
 
 /// 撮影の決まり（F37）：録画の色の固定・コマ落ちの動き・前のカメラの左右・レンズの歪み補正

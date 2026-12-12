@@ -134,7 +134,7 @@ final class CameraModel {
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
                              raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn,
-                             noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic),
+                             noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: settings.mixAudio,
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
@@ -530,7 +530,7 @@ final class CameraModel {
             // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             engine.stop { [weak self] in
                 guard let self, self.dualRunning else { return }
-                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic)) { [weak self] why in
+                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: self.settings.mixAudio) { [weak self] why in
                     guard let self else { return }
                     self.show(notice: why)
                     self.settings.dual = false
@@ -631,7 +631,7 @@ final class CameraModel {
     /// マイクを選ぶ（F17）。録画中は変えない
     func chooseMic(_ c: MicChoice) {
         guard !cam.recording else { return }
-        if let msg = MicRouter.apply(c) {
+        if let msg = MicRouter.apply(c, mix: settings.mixAudio) {
             show(notice: msg)
             return
         }
@@ -645,10 +645,10 @@ final class CameraModel {
         let id = settings.mic
         guard id != MicChoice.auto.id, id != MicChoice.silent.id else { return }
         // 入力の一覧は録音できる設定のときに出るので、先に設定する
-        MicRouter.prepare()
-        if let c = MicRouter.find(id), MicRouter.apply(c) == nil { return }
+        MicRouter.prepare(mix: settings.mixAudio)
+        if let c = MicRouter.find(id), MicRouter.apply(c, mix: settings.mixAudio) == nil { return }
         settings.mic = MicChoice.auto.id
-        _ = MicRouter.apply(.auto)
+        _ = MicRouter.apply(.auto, mix: settings.mixAudio)
         show(notice: "前に選んだマイクが見つからないので、内蔵マイクにしました")
     }
 
@@ -659,7 +659,7 @@ final class CameraModel {
         // 外れていれば、ビデオに入ったときの restoreMic が内蔵に戻して知らせる
         guard settings.mode == .video, id != MicChoice.auto.id, id != MicChoice.silent.id, MicRouter.find(id) == nil else { return }
         settings.mic = MicChoice.auto.id
-        _ = MicRouter.apply(.auto)
+        _ = MicRouter.apply(.auto, mix: settings.mixAudio)
         show(notice: "マイクが外れたので、内蔵マイクに戻しました")
         if !cam.recording { applyConfig() }
     }
@@ -1862,7 +1862,7 @@ final class CameraModel {
         let oldMic = settings.mic
         settings.resetToDefaults()
         // マイクを選んでいたときは、内蔵（自動）に戻す
-        if oldMic != settings.mic, let msg = MicRouter.apply(.auto) { show(notice: msg) }
+        if oldMic != settings.mic, let msg = MicRouter.apply(.auto, mix: settings.mixAudio) { show(notice: msg) }
         dualSwapped = false
         applyConfig(zoom: settings.zoom)
     }
