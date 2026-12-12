@@ -434,7 +434,8 @@ final class LUTStore {
 }
 
 /// 撮った写真に LUT を当てて、同じ形式（HEIF など）で書き直す（F15）。撮影情報と向きの情報は引き継ぐ。
-/// 当てた画素だけを保存するので、深度・HDR の補助データは引き継がない（色が合わなくなるため）
+/// 補助データ（HDR のゲインマップ・奥行き・マット）はそのまま引き継ぐ（F49。PhotoAux）。形は変わらないので位置は合う。
+/// ゲインマップは「明るい所をどれだけ明るく見せるか」の比なので、色を変えた画にもそのまま使える
 enum PhotoLUT {
     private static let context = CIContext()
 
@@ -450,6 +451,7 @@ enum PhotoLUT {
         let buf = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(buf, type, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        PhotoAux.add(PhotoAux.read(src, keep: [.gainMap, .depth, .matte]), to: dest)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return buf as Data
     }

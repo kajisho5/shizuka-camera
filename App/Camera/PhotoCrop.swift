@@ -5,7 +5,8 @@ import ImageIO
 /// 縦横比（F14）：撮った写真の中央を切り抜いて、同じ形式（HEIF など）で書き直す。
 /// 画素の向きは変えず、向きの情報（Orientation）をそのまま残すので、写真アプリで見たときの向きは元と同じ。
 /// 撮影情報（Exif など）は元のものを引き継ぎ、寸法だけ直す。
-/// 元の画像に付いている深度・HDR の情報（補助データ）は引き継がない（切り抜くと位置が合わなくなるため）。
+/// 元の画像に付いている HDR のゲインマップ・マット（補助データ）は同じ範囲を切り抜いて引き継ぐ（F49。PhotoAux）。
+/// 奥行き・視差は引き継がない（校正値が切り抜く前の画角のままになるため）。
 enum PhotoCrop {
     /// 切り抜いた画像のデータ。切り抜く必要がない（もう同じ比）ときは元のデータを返す。読めなければ nil
     static func crop(_ data: Data, to aspect: AspectRatio) -> Data? {
@@ -29,6 +30,8 @@ enum PhotoCrop {
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, type, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, cropped, props as CFDictionary)
+        let aux = PhotoAux.read(src, keep: [.gainMap, .matte])
+        PhotoAux.add(PhotoAux.cropped(aux, mainWidth: w, mainHeight: h, rect: rect), to: dest)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return out as Data
     }

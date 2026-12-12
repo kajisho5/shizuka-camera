@@ -303,7 +303,10 @@ actor LookWorker {
 }
 
 /// 撮った写真に写りを当てて、同じ形式（HEIF など）で書き直す（PhotoLUT と同じ作り）。
-/// 縦横比の切り抜き → レンズ → 本体 → LUT → 日付（F20）を 1 回で行う。当てた画素だけを保存する（奥行き・HDR の補助データは引き継がない）
+/// 縦横比の切り抜き → レンズ → 本体 → LUT → 日付（F20）を 1 回で行う。
+/// 補助データ（F49。PhotoAux）：レンズは画をゆがめ・ぼかすので何も引き継がない。小さく保存する年代の写り（平成デジカメ風・ガラケー風）も
+/// 何も引き継がない（当時の写真に HDR・奥行きは無い）。そのほかの年代の写りは形が変わらないのでマット（と切り抜かないときの奥行き）を残し、
+/// HDR のゲインマップは残さない（昔の写りなのに明るい所だけ HDR で光ってしまうため）。年代でない本体の写りは、ゲインマップも残す
 enum LookPhoto {
     /// 線形の光・0〜1 を超える値をそのまま扱う（ボケの計算に要る）
     static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
@@ -388,8 +391,22 @@ enum LookPhoto {
         let buf = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(buf, type, 1, nil) else { return .failed }
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        let aux = PhotoAux.read(src, keep: auxKinds(job.look))
+        if let c = PhotoCrop.cropRect(width: Int(raw.extent.width), height: Int(raw.extent.height), aspect: job.aspect) {
+            // 切り抜きは画素の向きのままの座標で求め直す（中央を切るので向きによらず同じ範囲）
+            PhotoAux.add(PhotoAux.cropped(aux, mainWidth: Int(raw.extent.width), mainHeight: Int(raw.extent.height), rect: c), to: dest)
+        } else {
+            PhotoAux.add(aux, to: dest)
+        }
         guard CGImageDestinationFinalize(dest) else { return .failed }
         return .done(buf as Data, note: note)
+    }
+
+    /// 写りごとに引き継ぐ補助データ（F49。理由は LookPhoto の説明）
+    static func auxKinds(_ look: LookSelection) -> Set<PhotoAux.Kind> {
+        if look.lens != nil { return [] }
+        guard let era = look.body?.era else { return [.gainMap, .depth, .matte] }
+        return era.saveLong == nil ? [.depth, .matte] : []
     }
 
     /// 画像の左下を原点に置き直す

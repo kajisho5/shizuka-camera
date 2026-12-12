@@ -1327,3 +1327,22 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P62 メモリと熱：オンにしたまま 5 分待つ・続けて 20 回撮る。落ちないか、熱くならないか、電池の減りが大きすぎないか。熱いときに理由が出るか。
 - P63 向き：縦・横持ち、前のカメラ（左右の向き）で、保存した写真の向きが正しいか。持ち替えた直後に押しても横倒しの写真が出ないか。
 
+
+## F49 HDR と奥行きを残す（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- App/Camera/PhotoAux.swift：CGImageSourceCopyAuxiliaryDataInfoAtIndex で補助データ（HDRGainMap・ISOGainMap・Depth・Disparity・PortraitEffectsMatte・
+  SemanticSegmentation の Skin・Hair・Teeth・Glasses・Sky）を読み、CGImageDestinationAddImage のすぐあとに CGImageDestinationAddAuxiliaryDataInfo で付ける。
+- 切り抜き：補助データは本体と同じ画素の向き（向きの情報を当てる前）で入っているので、本体の画素の座標の切り抜き範囲を補助データの寸法の比で縮め、行ごとに写す。
+  1 画素のバイト数は CVPixelFormatDescriptionCreateWithPixelFormatType の BitsPerBlock から決める（ブロックが 1×1・面が 1 つの形式だけ。それ以外は正しく切れないので残さない）。
+  寸法（Width・Height・BytesPerRow）を書き換え、メタデータ（ゲインマップの強さなど）はそのまま。
+- 使う所：PhotoCrop（縦横比）、PhotoLUT（LUT）、LookPhoto（写り。残す種類は LookPhoto.auxKinds）。どれを残すかと理由は docs/02 F49 の表。
+- 夜・長時間露光・ベストショット・前後同時・録画中の静止画は、コマから新しく作る画なので元の補助データが無い（対象外）。
+
+確かめること（iPhone で）：
+
+- P64 HDR：HDR の写真が撮れる明るい場面（空と影）で、4:3 のまま・1:1 に切り抜き・LUT を当てた・写り（本体）を当てた写真を撮る。写真アプリで 4 枚とも「HDR」で明るい所が光るか（4:3 のふつうの写真と比べる）。
+  年代の写り（60年代風）とレンズの写りでは光らない（決めたとおり）こと。
+- P65 位置：1:1・16:9 に切り抜いた写真で、HDR で光る所が空や照明と合っているか（ずれていると縁が光る）。前のカメラ・横持ちでも。
+- P66 そのほか：ポートレートで撮ったとき、写真アプリでいままでと扱いが変わっていないか。書き直しにかかる時間がいままでと大きく変わらないか（48MP）。
