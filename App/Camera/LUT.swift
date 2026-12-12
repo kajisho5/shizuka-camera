@@ -102,6 +102,9 @@ enum CubeParser {
 /// 内蔵の LUT（自作。2026-12-10 決定の 6 つ）。式から 33³ の格子を作る。入力・出力とも sRGB の値（0〜1）
 enum BuiltinLUT: String, CaseIterable {
     case shizuka, warm, cool, film, crisp, mono
+    // 2026-12-12 追加（利用者の依頼「プリセットを増やしたい」）。色補正の一般的な手法（影と明るい所の色分け・黒の持ち上げ・
+    // 彩度とコントラスト）から独自に組んだもの。ほかのアプリの LUT やコードは使っていない
+    case tealOrange, bleach, cross, faded, golden, night, sepia, noir, pastel, vivid, matte, emerald, rose, tobacco
 
     var name: String {
         switch self {
@@ -111,6 +114,20 @@ enum BuiltinLUT: String, CaseIterable {
         case .film: return "Film"
         case .crisp: return "Crisp"
         case .mono: return "Mono"
+        case .tealOrange: return "Teal & Orange"
+        case .bleach: return "Bleach"
+        case .cross: return "Cross"
+        case .faded: return "Faded"
+        case .golden: return "Golden"
+        case .night: return "Night"
+        case .sepia: return "Sepia"
+        case .noir: return "Noir"
+        case .pastel: return "Pastel"
+        case .vivid: return "Vivid"
+        case .matte: return "Matte"
+        case .emerald: return "Emerald"
+        case .rose: return "Rose"
+        case .tobacco: return "Tobacco"
         }
     }
 
@@ -122,6 +139,20 @@ enum BuiltinLUT: String, CaseIterable {
         case .film: return "黒を浮かせて少し色あせ"
         case .crisp: return "コントラストと色を強める"
         case .mono: return "白黒"
+        case .tealOrange: return "影を青緑、肌と明るい所を橙に"
+        case .bleach: return "色を抜いてコントラストを強く"
+        case .cross: return "緑と黄に寄せ、影を浅く"
+        case .faded: return "黒を大きく浮かせて淡く"
+        case .golden: return "夕方の金色"
+        case .night: return "青く沈んだ夜の色"
+        case .sepia: return "茶色の単色"
+        case .noir: return "強いコントラストの白黒"
+        case .pastel: return "明るく淡い色"
+        case .vivid: return "色を強く鮮やかに"
+        case .matte: return "白と黒を抑えた落ち着いた色"
+        case .emerald: return "緑を深く、影を緑に"
+        case .rose: return "赤紫に寄せたやわらかい色"
+        case .tobacco: return "茶に寄せた渋い色"
         }
     }
 
@@ -144,6 +175,19 @@ enum BuiltinLUT: String, CaseIterable {
         return x + (s - x) * k
     }
 
+    /// 影と明るい所に別の色を足す（明るさで重みを分ける）
+    private static func splitTone(_ r: Float, _ g: Float, _ b: Float,
+                                  shadow: (Float, Float, Float), highlight: (Float, Float, Float)) -> (Float, Float, Float) {
+        let y = min(max(luma(r, g, b), 0), 1)
+        let ws = (1 - y) * (1 - y), wh = y * y
+        return (r + shadow.0 * ws + highlight.0 * wh,
+                g + shadow.1 * ws + highlight.1 * wh,
+                b + shadow.2 * ws + highlight.2 * wh)
+    }
+
+    /// 黒を lift まで持ち上げ、白を top まで下げる
+    private static func range(_ x: Float, _ lift: Float, _ top: Float) -> Float { lift + x * (top - lift) }
+
     func transform(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
         var (r, g, b) = (r, g, b)
         switch self {
@@ -164,6 +208,56 @@ enum BuiltinLUT: String, CaseIterable {
         case .mono:
             let y = Self.curve(Self.luma(r, g, b), 0.3)
             (r, g, b) = (y, y, y)
+        case .tealOrange:
+            r = Self.curve(r, 0.3); g = Self.curve(g, 0.3); b = Self.curve(b, 0.3)
+            (r, g, b) = Self.splitTone(r, g, b, shadow: (-0.05, 0.02, 0.06), highlight: (0.06, 0.015, -0.05))
+            (r, g, b) = Self.saturate(r, g, b, 1.1)
+        case .bleach:
+            (r, g, b) = Self.saturate(r, g, b, 0.45)
+            r = Self.curve(r, 0.7); g = Self.curve(g, 0.7); b = Self.curve(b, 0.7)
+        case .cross:
+            r = Self.curve(r, 0.5); g = Self.curve(g, 0.25) * 1.03 + 0.01; b = Self.range(b, 0.08, 0.86)
+            (r, g, b) = Self.saturate(r, g, b, 1.1)
+        case .faded:
+            (r, g, b) = Self.saturate(r, g, b, 0.8)
+            r = Self.range(r, 0.12, 0.95); g = Self.range(g, 0.12, 0.95); b = Self.range(b, 0.13, 0.95)
+        case .golden:
+            r = r * 1.06 + 0.02; g = g * 1.02 + 0.01; b = b * 0.86
+            (r, g, b) = Self.splitTone(r, g, b, shadow: (0.01, 0, -0.02), highlight: (0.03, 0.015, -0.03))
+            (r, g, b) = Self.saturate(r, g, b, 1.05)
+        case .night:
+            (r, g, b) = Self.saturate(r, g, b, 0.6)
+            r = r * 0.78; g = g * 0.86; b = b * 0.98 + 0.03
+            r = Self.curve(r, 0.2); g = Self.curve(g, 0.2); b = Self.curve(b, 0.2)
+        case .sepia:
+            let y = Self.curve(Self.luma(r, g, b), 0.2)
+            r = y * 1.07 + 0.03; g = y * 0.95 + 0.02; b = y * 0.78 + 0.01
+        case .noir:
+            let y = Self.curve(Self.curve(Self.luma(r, g, b), 0.8), 0.5)
+            let v = Self.range(y, 0.02, 1)
+            (r, g, b) = (v, v, v)
+        case .pastel:
+            (r, g, b) = Self.saturate(r, g, b, 0.7)
+            r = Self.range(r, 0.12, 1) + 0.01; g = Self.range(g, 0.12, 1); b = Self.range(b, 0.12, 1) + 0.015
+        case .vivid:
+            r = Self.curve(r, 0.25); g = Self.curve(g, 0.25); b = Self.curve(b, 0.25)
+            (r, g, b) = Self.saturate(r, g, b, 1.35)
+        case .matte:
+            r = Self.curve(r, 0.2); g = Self.curve(g, 0.2); b = Self.curve(b, 0.2)
+            r = Self.range(r, 0.06, 0.92); g = Self.range(g, 0.06, 0.92); b = Self.range(b, 0.065, 0.92)
+            (r, g, b) = Self.saturate(r, g, b, 0.9)
+        case .emerald:
+            r = Self.curve(r, 0.3); g = Self.curve(g, 0.3) * 1.03; b = Self.curve(b, 0.3) * 0.97
+            (r, g, b) = Self.splitTone(r, g, b, shadow: (-0.02, 0.035, 0.01), highlight: (0, 0.01, -0.01))
+            (r, g, b) = Self.saturate(r, g, b, 0.95)
+        case .rose:
+            r = r * 1.04 + 0.02; g = g * 0.97; b = b + 0.02
+            (r, g, b) = Self.splitTone(r, g, b, shadow: (0.01, -0.01, 0.02), highlight: (0.02, -0.01, 0.02))
+            (r, g, b) = Self.saturate(r, g, b, 0.9)
+        case .tobacco:
+            (r, g, b) = Self.saturate(r, g, b, 0.75)
+            r = r * 1.05 + 0.02; g = g * 0.98 + 0.01; b = b * 0.84
+            r = Self.curve(r, 0.35); g = Self.curve(g, 0.35); b = Self.curve(b, 0.35)
         }
         return (min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
     }

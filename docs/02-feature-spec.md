@@ -144,7 +144,7 @@
 - 振る舞い：プレビュー左下の「LUT」ボタンを押すと、LUT を選ぶ帯（なし・内蔵・読み込んだもの・「読み込む」）と
   強さ（0〜100%）が出る。選ぶとプレビューにすぐ当たり、そのまま撮った写真・ビデオに当てて保存する。
   当てている間はボタンが白地に黒で LUT の名前を出す（色だけで伝えない）。選んだ LUT と強さは保持し、次回起動で復元する。
-- LUT の入手：内蔵 6 つ（しずか・あたたかい・すずしい・フィルム・くっきり・モノクロ。自作。他人の作品は入れない。2026-12-10 決定）と、ファイルアプリからの .cube 形式の 3D LUT の読み込み。
+- LUT の入手：内蔵 6 つ（しずか・あたたかい・すずしい・フィルム・くっきり・モノクロ。自作。他人の作品は入れない。2026-12-10 決定）。2026-12-12 に名前を英語にし（Shizuka・Warm・Cool・Film・Crisp・Mono）、14 個を足して 20 個にした（Teal & Orange・Bleach・Cross・Faded・Golden・Night・Sepia・Noir・Pastel・Vivid・Matte・Emerald・Rose・Tobacco。色補正の一般的な手法から独自に組んだ。ほかのアプリの LUT やコードは使っていない）と、ファイルアプリからの .cube 形式の 3D LUT の読み込み。
   LUT は端末の中だけに保存する（通信しない）。設定 → LUT（S-09）で一覧・削除・読み込み。
 - 当て方（技術）：Core Image の CIColorCubeWithColorSpace で 1 コマずつ当てる
   （https://developer.apple.com/documentation/coreimage/cicolorcubewithcolorspace ）。
