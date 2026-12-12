@@ -74,6 +74,9 @@ if not vers:
 else:
     ver = vers[0]
     print(f"バージョン：{ver['attributes'].get('versionString')} 状態={ver['attributes'].get('appStoreState')}")
+    st, res = call("PATCH", f"/v1/appStoreVersions/{ver['id']}", {"data": {"type": "appStoreVersions", "id": ver["id"],
+                                                                         "attributes": {"copyright": meta["copyright"]}}})
+    report(f"著作権の表記「{meta['copyright']}」", st, res)
     st, lr = call("GET", f"/v1/appStoreVersions/{ver['id']}/appStoreVersionLocalizations")
     have = {l["attributes"]["locale"]: l["id"] for l in lr.get("data", [])}
     for loc, v in meta["localizations"].items():
