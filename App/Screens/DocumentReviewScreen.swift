@@ -13,6 +13,8 @@ struct DocumentReviewScreen: View {
     @State private var failed = false
     /// 直しているページ（F67）
     @State private var editingPage: EditTarget?
+    /// 直す画面で「撮り直す」を選んだ（閉じきったらカメラに戻る）
+    @State private var leaveForRetake = false
 
     private var dayText: String {
         let f = DateFormatter()
@@ -72,10 +74,14 @@ struct DocumentReviewScreen: View {
             }
             .fullScreenCover(item: $editingPage, onDismiss: {
                 // 撮り直し：直す画面を閉じきってからカメラに戻る（次に撮った 1 枚をそのページと入れ替える）
-                if doc.retakeID != nil { dismiss() }
+                if leaveForRetake {
+                    leaveForRetake = false
+                    dismiss()
+                }
             }) { target in
                 DocumentEditScreen(doc: doc, pageID: target.id, retake: {
                     doc.retakeID = target.id
+                    leaveForRetake = true
                     editingPage = nil
                 })
             }
