@@ -1788,3 +1788,32 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P130 ズーム：おまかせの写真・ビデオで、カメラコントロールを軽く 2 回押して「ズーム」を選び、なぞって倍率が変わるか。画面の倍率の表示が付いてくるか。撮った写真・録画の画角が画面と同じか。音が鳴らないか。
 - P131 レンズ：「レンズ」を選び、0.5・1・2（5）を選べるか。画面のボタンで倍率を変えたあと、カメラコントロールのレンズの印が合っているか。録画中も選べるか。
 - P132 出し分け：プロにすると今までどおり割り当てた 1 つだけになるか。ポートレート・48MP・空間ビデオでは何も出ないか、シネマティックではレンズだけか。前のカメラではズームだけか。ロック画面から開いたときも使えるか。
+
+## F67 書類を撮ったあとに直す（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- DocPage（App/Camera/DocumentSession.swift）に、撮ったままの写真 original（撮ったときのデータのまま）、撮ったときの四隅 detected（撮った写真で見つけた四隅。無ければプレビューの四隅）、いまの直し edit（DocEdit：四隅・右へ回した回数・仕上げ）を持たせた。直すときは毎回 original から作り直す。
+- DocRender（App/Camera/DocumentEdit.swift）：source（向きを当てた CIImage）→ process（CIPerspectiveCorrection → oriented で 90° ずつ → 仕上げ）→ render（JPEG と一覧の縮小画像）。撮ったときの補正（DocumentSession.correct）も同じ道を通す（四隅の探し方・JPEG の質 0.85 は F7 のまま）。
+  https://developer.apple.com/documentation/coreimage/ciperspectivecorrection
+- 仕上げ（DocFilter）はどれも Core Image の標準のフィルタ：くっきり＝CIDocumentEnhancer（影を消して紙を白く）＋ 少しコントラスト、グレー＝CIColorControls（彩度 0）、白黒＝CIDocumentEnhancer で明るさのむらをならしてから彩度 0 → CIColorThreshold（0.6）、写真＝CIImage.autoAdjustmentFilters（赤目は外す）。自作のカーネルは使っていない。
+  https://developer.apple.com/documentation/coreimage/cifilter/documentenhancer()
+  https://developer.apple.com/documentation/coreimage/cifilter/colorthreshold()
+- 「ページを直す」（App/Screens/DocumentEditScreen.swift。S-05 のページを押すと全画面で開く。暗い画面）：元の写真の縮小（長い辺 2400px）に四隅の印（44pt の当たり）を重ね、動かしている間は拡大鏡（2.5 倍）を指と反対の隅に出す。
+  矢印のボタン（押し続けると繰り返す）と VoiceOver の操作で 0.5% ずつ動かせる。見本は縮小した写真で作る（task(id:) で直しが変わるたびに作り直す）。
+- DocumentSession.apply：完了で直しを当て、元の写真から作り直して、写真アプリに新しい 1 枚として保存する（CameraModel が onSaveEdited をつなぐ。撮ったときの写真は消さない）。仕上げ中は processing を進め、PDF を作らせない。同じページを続けて直したとき、遅れて届いた前の直しで上書きしない（revision）。
+- applyFilterToAll：全ページに同じ仕上げを当て、filterForNew にしてこれから撮るページにも当てる。
+- 撮り直し：retakeID を置いてカメラに戻る。次に add したページをそのページと入れ替え、retakeFinished を進める（CameraScreen がまとめを開き直す）。カメラには「◯ ページ目を撮り直します」と「やめる」。
+- 文字を検索できる PDF：makePDF(searchable:) で、各ページの画像に VNRecognizeTextRequest（.accurate、ja-JP・en-US）をかけ、読んだ行を text drawing mode .invisible の Core Text で、画像の同じ場所に幅を合わせて重ねる。端末の中だけで読む（通信しない）。ページの数だけ時間がかかる（PDF のボタンが進み具合を出す）。
+  https://developer.apple.com/documentation/vision/vnrecognizetextrequest
+- メモリ：original はページごとに撮ったときのデータ（12MP の HEIF で数 MB）をそのまま持つ。
+
+確かめること（iPhone で）：
+
+- P133 四隅：書類で 1 枚撮り、まとめでページを押して「四隅」で角を動かすと、拡大鏡に指の下の角が見えるか。完了で一覧のページがまっすぐになるか。もう一度開くと前の四隅のままで、「検出した四隅に戻す」「写真全体」が効くか。矢印のボタン・VoiceOver の「上へ」などで角が動くか。
+- P134 回転と仕上げ：左右に回す、5 つの仕上げで見本がすぐ変わるか。白黒で影のある紙でも文字が残り、紙が白くなるか。くっきりで影が薄くなるか。「すべてのページに当てる」のあと、次に撮るページにも同じ仕上げが付くか。
+- P135 写真アプリ：完了のあと、直したページが新しい写真として入り、撮ったときの写真が残っているか。
+- P136 撮り直し：「…」→「撮り直す」でカメラに戻り「◯ ページ目を撮り直します」が出るか。撮ると同じ位置のページが入れ替わってまとめが開くか。「やめる」で次の 1 枚が後ろに足されるか。
+- P137 消す・並べ替え：「このページを消す」で確認が出て、まとめからだけ消える（写真アプリには残る）か。「編集」の並べ替えのあと PDF の順番が合うか。
+- P138 PDF：直したページ（回転・仕上げ）で PDF ができるか。「文字を検索できる PDF にする」をオンにして、ファイルアプリで日本語の言葉を検索して当たるか、文字を選ぶと画像の文字と場所が合うか。10 ページで作るのにかかる時間。オフのとき今までどおり速いか。
+- P139 重さ：20 ページ撮って直しても落ちないか（メモリ）。ロック画面から開いた書類でも直せるか。
