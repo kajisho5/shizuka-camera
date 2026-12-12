@@ -871,6 +871,9 @@ final class LUTMovieWriter: @unchecked Sendable {
                 notes.append(stopped ? "\(label)の処理が追いつかず \(counts.total) コマが抜けたので、録画を止めました。"
                                      : "\(label)の処理が追いつかず、\(counts.total) コマが抜けました。")
             }
+            // TestFlight で試しているあいだ（Experimental.enabled）は、内訳も知らせに添える。
+            // 利用者は Mac を持っておらず、ログ（Console.app）を読めないので、画面で書き写せるようにする。提出用では出さない
+            if Experimental.enabled { notes.append("（試験中の内訳：\(counts.summary)）") }
         }
         if noAudio { notes.append(audioMissingNote) }
         return notes
