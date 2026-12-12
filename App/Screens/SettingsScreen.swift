@@ -282,7 +282,7 @@ struct NoticeScreen: View {
 
 /// サポートとプライバシーポリシーのページ（site/。Cloudflare の Worker で公開）
 enum SiteLinks {
-    static let support = URL(string: "https://shizuka-camera.seventh-well.com/")!
+    static let support = URL(string: "https://shizuka-camera.seventh-well.com/support")!
     static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
 }
 
