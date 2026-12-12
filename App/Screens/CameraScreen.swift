@@ -154,7 +154,7 @@ struct CameraScreen: View {
             // 撮り直しが終わったら、まとめに戻って入れ替わったページを見せる（F67）
             showDocs = true
         }
-        .alert("録画を止めました", isPresented: Binding(
+        .alert("録画を保存しました", isPresented: Binding(
             get: { model.recordingAlert != nil },
             set: { if !$0 { model.recordingAlert = nil } }
         )) {

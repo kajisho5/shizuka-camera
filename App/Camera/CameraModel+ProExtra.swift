@@ -114,7 +114,7 @@ extension CameraModel {
                 show(notice: "プロキシをファイルアプリに保存しました（\(p.lastPathComponent)）", seconds: 4)
             } catch {
                 // 本体のビデオは続けて保存する（プロキシだけ作れなかったことを伝える）
-                recordingAlert = error.localizedDescription
+                recordingAlert = "プロキシを作れませんでした（\(error.localizedDescription)）。ビデオは保存します"
             }
         }
         var assetID: String?
