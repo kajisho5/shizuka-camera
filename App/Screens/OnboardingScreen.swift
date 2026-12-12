@@ -9,8 +9,8 @@ struct OnboardingScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     VStack(spacing: 8) {
-                        Text("Sotto")
-                            .font(.largeTitle.weight(.bold))
+                        // サイトの LP と同じしるし（インクの粒の輪と文字）。読み上げは「Sotto」
+                        BrandMark(size: 180)
                         Text("音を鳴らさずに撮るカメラです")
                             .font(.body)
                             .foregroundStyle(Theme.secondaryText)
