@@ -1560,3 +1560,30 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P101 無音：全レンズで撮るとき、音が鳴らないか（消音スイッチのオン・オフ、音量 0% と 50%）。1 回のシャッターでレンズの数だけ合図が出るのか（振動・暗くなる）も見る。
 - P102 枚数と中身：1 回押すと、レンズの数（17 Pro Max なら 3 枚）の写真がアルバムに入るか。それぞれの画角（超広角・広角・望遠）と寸法を記録する。倍率を 0.5・1・5 倍にしたときに中身が変わるかも記録する。
 - P103 そのほか：縦横比 1:1・写り（本体）が 3 枚とも当たるか。続けて押すと、仕上げ中はシャッターが薄くなり、落ちないか。前面・プロ・ProRAW にすると撮り方の「全レンズ」が出ない（または外れる）か。
+
+## F57 連写を速く・超広角の顔のゆがみ補正（2026-12-12。実装した。実機での確認待ち。実機で無音を確かめるまで提出に入れない）
+
+作り：
+
+- 連写を速く：CaptureConfig.fastBurst（設定の連写がオン・写真・ポートレート／コマから作る撮り方／写真の同時以外）。CaptureEngine.reconfigure でフォーマットを確定したあとに、
+  AVCapturePhotoOutput.isResponsiveCaptureEnabled（対応するときだけ）→ それが有効なら isFastCapturePrioritizationEnabled（対応するときだけ）の順に、変わるときだけ当てる（iOS 17）。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isresponsivecaptureenabled
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isfastcaptureprioritizationenabled
+  連写を選んでいないときは両方オフ（今までの撮り方を変えない。無音の確認の範囲を連写だけにするため）。CameraState.fastBurst に両方有効かを出す。
+- シャッターの準備：CameraModel が AVCapturePhotoOutputReadinessCoordinator（iOS 17）を写真の出力から 1 つ作り、delegate（ReadinessWatcher、メインキューで呼ばれる）で photoReadiness を持つ。
+  写真モードで写真の出力を使う撮り方（コマから作る撮り方・前後同時以外）のときだけ、notReadyMomentarily・notReadyWaitingForCapture・notReadyWaitingForProcessing のあいだ shutterEnabled を false にする（連写のループもこれを見る）。sessionNotRunning は cam.running で見ているので止めない。
+  startTrackingCaptureRequest は使わない（capturePhoto はセッションのキューで呼ぶので、メインスレッドでの登録と順が合わない）。仕上げ中の数の上限（maxInFlight 3）は今までどおり。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutputreadinesscoordinator
+- 顔のゆがみ補正：AppSettings.contentAwareDistortion（"settings.contentAwareDistortion"、既定オン、「設定を最初に戻す」で戻る。拡張へは渡さない＝拡張では既定のオン）。
+  reconfigure で isContentAwareDistortionCorrectionSupported のときだけ isContentAwareDistortionCorrectionEnabled を当てる（iOS 14.1。組み直しが長くかかり、カメラやフォーマットが変わると false に戻ることがあるので、確定のあとで毎回当て直す）。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/iscontentawaredistortioncorrectionenabled
+  1 枚ごとに capturePhoto で AVCapturePhotoSettings.isAutoContentAwareDistortionCorrectionEnabled = true（出力で有効なとき・RAW 以外。既定 false、少し遅くなる）。ブラケット・全レンズには付けない。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/isautocontentawaredistortioncorrectionenabled
+  設定の行は、対応する構成を一度でも見たら出す（CameraState.contentAwareAvailable）。
+- 無音：どれも capturePhoto の同じ流れ（willCapturePhotoFor で ShutterSound.suppress、F54 の正式な消音の指定）。responsive capture では撮影と仕上げが重なるので、Phase 0（T7c）で見た「1 枚ずつ順」とは違う重なり方になる。
+
+確かめること（iPhone で）：
+
+- P104 無音（連写）：連写を選んで 3 秒・10 秒押し続けたとき、1 枚も音が鳴らないか（消音スイッチのオン・オフ、音量 0% と 50%）。連写をオフにした 1 枚も鳴らないか。
+- P105 速さ：F57 より前のビルドと比べて、10 秒の連写で撮れた枚数（終わりに出る「〇 枚撮りました」）が増えたか。押し続けている途中でシャッターが薄くなる／戻るのが分かるか。落ちないか。
+- P106 顔のゆがみ補正：0.5 倍で人の顔を画面の端に置いて、オン・オフで撮り比べる。オンのほうが顔の形が自然か、写る範囲が変わるか。オンのときに音が鳴らないか。設定の行が出る機種・出ない機種を記録する。

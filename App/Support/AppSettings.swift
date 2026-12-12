@@ -111,6 +111,7 @@ final class AppSettings {
         static let panorama = "camera.panorama"
         static let compositionCoach = "settings.compositionCoach"
         static let allLenses = "camera.allLenses"
+        static let contentAwareDistortion = "settings.contentAwareDistortion"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -129,6 +130,7 @@ final class AppSettings {
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
             lockWBOnRecord, autoStill, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
             longExposure, longExposureSeconds, bestShot, panorama, compositionCoach, allLenses,
+            contentAwareDistortion,
         ]
     }
 
@@ -375,6 +377,8 @@ final class AppSettings {
     var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
     /// レンズの汚れを知らせる（F38。対応するカメラだけ）。既定はオン
     var smudgeNotice: Bool { didSet { defaults.set(smudgeNotice, forKey: Key.smudgeNotice) } }
+    /// 超広角の顔のゆがみ補正（F57。対応するカメラだけ）。既定はオン。ロック中の拡張へは渡さない（拡張では既定のオン）
+    var contentAwareDistortion: Bool { didSet { defaults.set(contentAwareDistortion, forKey: Key.contentAwareDistortion) } }
 
     /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
@@ -409,7 +413,7 @@ final class AppSettings {
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
-            Key.distortionCorrection: true, Key.smudgeNotice: true,
+            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.contentAwareDistortion: true,
             Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
@@ -527,6 +531,7 @@ final class AppSettings {
         mirrorFront = defaults.bool(forKey: Key.mirrorFront)
         distortionCorrection = defaults.bool(forKey: Key.distortionCorrection)
         smudgeNotice = defaults.bool(forKey: Key.smudgeNotice)
+        contentAwareDistortion = defaults.bool(forKey: Key.contentAwareDistortion)
     }
 
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
@@ -567,6 +572,7 @@ final class AppSettings {
         dual = d.dual; dualCorner = d.dualCorner; dualPhoto = d.dualPhoto
         lockWBOnRecord = d.lockWBOnRecord; autoStill = d.autoStill; dropAction = d.dropAction; mirrorFront = d.mirrorFront
         distortionCorrection = d.distortionCorrection; smudgeNotice = d.smudgeNotice
+        contentAwareDistortion = d.contentAwareDistortion
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、

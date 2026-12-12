@@ -263,6 +263,10 @@ struct CaptureConfig: Equatable {
     var coach = false
     /// 後ろのレンズ全部で同時（F55）：写真で、まとめたカメラのレンズごとの写真を出す（機種の標準の大きさ）
     var allLenses = false
+    /// 連写を速く（F57）：連写を選んでいる写真で、写真の出力の responsive capture と fast capture prioritization を使う
+    var fastBurst = false
+    /// 超広角の顔のゆがみ補正（F57。content-aware distortion correction。対応するカメラだけで効く）
+    var contentAwareDistortion = true
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

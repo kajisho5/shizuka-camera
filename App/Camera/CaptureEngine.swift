@@ -67,6 +67,12 @@ struct CameraState: Equatable {
     var ultraWideIn48 = false
     /// レンズの歪み補正に対応するカメラがある（F37。設定に行を出す）
     var distortionCorrectionAvailable = false
+    /// 顔のゆがみ補正（F57）に対応するカメラを一度でも使った（設定に行を出す）
+    var contentAwareAvailable = false
+    /// いま顔のゆがみ補正が効く構成か
+    var contentAware = false
+    /// いま連写を速くする構成か（F57。responsive capture と fast capture prioritization の両方が有効）
+    var fastBurst = false
     /// いまのフォーマットでレンズの汚れの検出を使える（F38。設定に行を出す）
     var smudgeDetectionAvailable = false
     /// 被写体の追従（F40）を使えるか（プロ・写真かビデオ・いまのフォーマットが対応）
@@ -322,6 +328,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var spatialUnsupported = false
     /// 全レンズ（F55）を選んだのに、この構成でレンズごとの写真を出せなかった（それからは選べなくする）
     private var allLensesUnsupported = false
+    /// 顔のゆがみ補正（F57）に対応する構成を一度でも見たか
+    private var contentAwareSeen = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
     /// 奥行きを取るあいだ使える倍率の範囲（ポートレート。空なら制限なし）
@@ -1462,6 +1470,39 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.allLensesAvailable = !allLensesUnsupported && (virtualBack()?.constituentDevices.count ?? 0) >= 2
         state.allLenses = photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled
         state.allLensesCount = state.allLenses ? device.constituentDevices.count : 0
+        // 連写を速く（F57）：連写を選んでいるときだけ、撮影中の写真の仕上げと重ねて次を撮れるようにし（responsive capture）、
+        // 続けて撮っているあいだは写真の出力が速さを優先する（fast capture prioritization）。対応は構成で変わるので確定のあとで読む。
+        // fast capture prioritization は responsive capture を有効にしてから読む（順に当てる）。
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isresponsivecaptureenabled
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isfastcaptureprioritizationenabled
+        let wantFast = c.fastBurst && c.mode == .photo && !portrait && session.outputs.contains(photoOutput)
+        let responsive = wantFast && photoOutput.isResponsiveCaptureSupported
+        if photoOutput.isResponsiveCaptureEnabled != responsive {
+            session.beginConfiguration()
+            photoOutput.isResponsiveCaptureEnabled = responsive
+            session.commitConfiguration()
+        }
+        let fast = photoOutput.isResponsiveCaptureEnabled && photoOutput.isFastCapturePrioritizationSupported
+        if photoOutput.isFastCapturePrioritizationEnabled != fast {
+            session.beginConfiguration()
+            photoOutput.isFastCapturePrioritizationEnabled = fast
+            session.commitConfiguration()
+        }
+        state.fastBurst = photoOutput.isResponsiveCaptureEnabled && photoOutput.isFastCapturePrioritizationEnabled
+        // 超広角の顔のゆがみ補正（F57）：対応するときだけ有効にする（組み直しが長くかかるので変わるときだけ）。
+        // カメラやフォーマットが変わると false に戻ることがあるので、組み直すたびに確定のあとで当て直す。
+        // 1 枚ごとの AVCapturePhotoSettings.isAutoContentAwareDistortionCorrectionEnabled は capturePhoto で付ける
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/iscontentawaredistortioncorrectionenabled
+        let contentAwareSupported = c.mode == .photo && session.outputs.contains(photoOutput) && photoOutput.isContentAwareDistortionCorrectionSupported
+        if contentAwareSupported { contentAwareSeen = true }
+        let contentAware = c.contentAwareDistortion && contentAwareSupported
+        if photoOutput.isContentAwareDistortionCorrectionEnabled != contentAware {
+            session.beginConfiguration()
+            photoOutput.isContentAwareDistortionCorrectionEnabled = contentAware
+            session.commitConfiguration()
+        }
+        state.contentAwareAvailable = contentAwareSeen
+        state.contentAware = photoOutput.isContentAwareDistortionCorrectionEnabled
         state.cinematic = cinematicOn
         if !cinematicOn { state.cinematicAperture = nil }
         state.portrait = portrait
@@ -2537,6 +2578,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - 撮影（F1、録画中の静止画）
 
+    /// シャッターの押せる・押せないを写真の出力に合わせる（F57）。メインスレッドで作って使う
+    /// https://developer.apple.com/documentation/avfoundation/avcapturephotooutputreadinesscoordinator
+    func makeReadinessCoordinator() -> AVCapturePhotoOutputReadinessCoordinator {
+        AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
+    }
+
     /// 無音で 1 枚撮る。willCapture は撮れる瞬間（合図を出す時）、done は保存用のデータができた時（どちらもメインスレッド）。
     func capturePhoto(willCapture: @escaping @MainActor () -> Void, done: @escaping @MainActor (CaptureResult) -> Void) {
         queue.async {
@@ -2566,6 +2613,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 手動の明るさ（F22）のあいだは「速度」にする。Apple の説明：custom の値を写真で守らせるには speed（複数枚の合成をしない）
             settings.photoQualityPrioritization = self.manual.exposureManual ? .speed : .quality
             settings.flashMode = .off
+            // 超広角の顔のゆがみ補正（F57）：出力で有効にしているときだけ、この 1 枚で写真の出力の判断に任せる（RAW には付けない）
+            // https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/isautocontentawaredistortioncorrectionenabled
+            if rawType == nil, self.bayerType == nil, self.photoOutput.isContentAwareDistortionCorrectionEnabled {
+                settings.isAutoContentAwareDistortionCorrectionEnabled = true
+            }
             // ポートレート（F19）：奥行きを一緒に取る。写真のファイルには入れない（当てた画素だけを保存するため）
             if rawType == nil, self.state.depth, self.photoOutput.isDepthDataDeliveryEnabled {
                 settings.isDepthDataDeliveryEnabled = true

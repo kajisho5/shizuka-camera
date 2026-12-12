@@ -123,7 +123,30 @@ final class CameraModel {
 
     /// 仕上げ中にさらに撮れる上限（これ以上はシャッターを薄くして待つ。docs/01 §6）
     static let maxInFlight = 3
-    var shutterEnabled: Bool { permission == .allowed && cam.running && inFlight < Self.maxInFlight }
+    var shutterEnabled: Bool {
+        permission == .allowed && cam.running && inFlight < Self.maxInFlight && (!usesPhotoOutputNow || photoOutputReady)
+    }
+
+    // MARK: - 写真の出力の準備（F57）
+
+    /// 写真の出力が次の 1 枚をすぐ受けられるか（AVCapturePhotoOutputReadinessCoordinator が知らせる値）
+    private(set) var photoReadiness: AVCapturePhotoOutput.CaptureReadiness = .sessionNotRunning
+    @ObservationIgnored private var readinessCoordinator: AVCapturePhotoOutputReadinessCoordinator?
+    @ObservationIgnored private var readinessWatcher: ReadinessWatcher?
+
+    /// いまのシャッターが写真の出力で撮るか（写真モードで、コマから作る撮り方・前後同時でないとき）
+    private var usesPhotoOutputNow: Bool { settings.mode == .photo && !framePhotoOn && !dualRunning }
+
+    /// 写真の出力が受けられない（撮影の準備中・仕上げで詰まっている）あいだはシャッターを押せなくする。
+    /// セッションが止まっている値は cam.running で見ているので、ここでは止めない
+    /// https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/capturereadiness-swift.enum
+    private var photoOutputReady: Bool {
+        switch photoReadiness {
+        case .ready, .sessionNotRunning: return true
+        case .notReadyMomentarily, .notReadyWaitingForCapture, .notReadyWaitingForProcessing: return false
+        @unknown default: return true
+        }
+    }
     var recordEnabled: Bool { permission == .allowed && cam.running && !recordBusy }
 
     /// 画面の設定から作る、カメラに頼む構成
@@ -153,7 +176,9 @@ final class CameraModel {
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
-                             coach: coachWanted, allLenses: allLensesWanted)
+                             coach: coachWanted, allLenses: allLensesWanted,
+                             fastBurst: settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
+                             contentAwareDistortion: settings.contentAwareDistortion)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -746,6 +771,14 @@ final class CameraModel {
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
         }
+        // 写真の出力の準備（F57）。知らせはメインキューに届く（Apple の説明）。最初の値は delegate を付けたときに届く
+        let coordinator = engine.makeReadinessCoordinator()
+        let watcher = ReadinessWatcher { [weak self] r in
+            self?.photoReadiness = r
+        }
+        coordinator.delegate = watcher
+        readinessCoordinator = coordinator
+        readinessWatcher = watcher
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -2102,5 +2135,21 @@ final class CameraModel {
 
     func openSystemSettings() {
         host.openSystemSettings()
+    }
+}
+
+/// 写真の出力の準備の知らせを受ける（F57）。delegate は weak なので CameraModel が持つ
+/// https://developer.apple.com/documentation/avfoundation/avcapturephotooutputreadinesscoordinatordelegate/readinesscoordinator(_:capturereadinessdidchange:)
+private final class ReadinessWatcher: NSObject, AVCapturePhotoOutputReadinessCoordinatorDelegate {
+    private let onChange: @MainActor (AVCapturePhotoOutput.CaptureReadiness) -> Void
+
+    init(onChange: @escaping @MainActor (AVCapturePhotoOutput.CaptureReadiness) -> Void) {
+        self.onChange = onChange
+    }
+
+    /// いつもメインキューで呼ばれる（Apple の説明）
+    func readinessCoordinator(_ coordinator: AVCapturePhotoOutputReadinessCoordinator,
+                              captureReadinessDidChange captureReadiness: AVCapturePhotoOutput.CaptureReadiness) {
+        MainActor.assumeIsolated { onChange(captureReadiness) }
     }
 }

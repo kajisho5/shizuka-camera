@@ -21,6 +21,8 @@ struct SettingsScreen: View {
     var controlsSupported = false
     /// レンズの歪み補正に対応するカメラがあるか（F37。無ければ行を出さない）
     var distortionSupported = false
+    /// 超広角の顔のゆがみ補正に対応するカメラを使った（F57。無ければ行を出さない）
+    var contentAwareSupported = false
     /// いまのカメラでレンズの汚れを検出できるか（F38。できなければ行を出さない）
     var smudgeSupported = false
     /// 録画中か（設定を最初に戻すボタンを押せなくする）
@@ -83,8 +85,8 @@ struct SettingsScreen: View {
                                 : "LUT はプロのときだけ使えます。「数値を表示」は、おまかせのときだけ効きます（プロでは常に出ます）。")
                         .foregroundStyle(Theme.secondaryText)
                 }
-                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported,
-                                     part: simple ? .basic : .all)
+                ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, contentAwareSupported: contentAwareSupported,
+                                     smudgeSupported: smudgeSupported, part: simple ? .basic : .all)
                 SoundSection(settings: settings, recording: recording)
                 if simple {
                     // おまかせのときは、プロ向けの設定を 1 行にまとめて画面をすっきりさせる（2026-12-12、利用者の依頼）
@@ -231,8 +233,8 @@ extension SettingsScreen {
                 Text("LUT はプロのときだけ使えます。")
                     .foregroundStyle(Theme.secondaryText)
             }
-            ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, smudgeSupported: smudgeSupported,
-                                 part: .advanced)
+            ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, contentAwareSupported: contentAwareSupported,
+                                 smudgeSupported: smudgeSupported, part: .advanced)
             proSections
         }
         .navigationTitle("くわしい設定")
@@ -299,6 +301,7 @@ private struct ShootingRulesSection: View {
 
     @Bindable var settings: AppSettings
     let distortionSupported: Bool
+    let contentAwareSupported: Bool
     let smudgeSupported: Bool
     var part: Part = .all
 
@@ -314,6 +317,7 @@ private struct ShootingRulesSection: View {
         if showsAdvanced {
             t += "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。"
             if distortionSupported { t += "歪み補正をオフにすると、写る範囲は少し広がり、端がゆがみます。" }
+            if contentAwareSupported { t += "顔のゆがみ補正は、超広角の写真の端に写った顔を自然な形に近づけます。写る範囲が少し変わることがあります（RAW には効きません）。" }
         }
         return t
     }
@@ -340,6 +344,9 @@ private struct ShootingRulesSection: View {
                 .pickerStyle(.menu)
                 if distortionSupported {
                     Toggle("レンズの歪み補正", isOn: $settings.distortionCorrection)
+                }
+                if contentAwareSupported {
+                    Toggle("顔のゆがみ補正", isOn: $settings.contentAwareDistortion)
                 }
             }
         } header: {
