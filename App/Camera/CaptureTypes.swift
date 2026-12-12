@@ -297,6 +297,9 @@ enum AspectRatio: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// 画面に出す名前。4:3 はセンサーの形そのままで切り抜かないので「元のまま」と分かるようにする
+    var label: String { self == .r4x3 ? "元のまま" : rawValue }
+
     /// 短い辺 ÷ 長い辺
     var shortOverLong: Double {
         switch self {

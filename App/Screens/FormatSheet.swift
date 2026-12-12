@@ -122,7 +122,7 @@ struct FormatSheet: View {
             if (!settings.raw && !model.bayerOn) || cam.portrait {
                 Section {
                     Picker("縦横比", selection: $settings.aspect) {
-                        ForEach(AspectRatio.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(AspectRatio.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -252,7 +252,7 @@ struct FormatSheet: View {
 
     private var aspectNote: String {
         if settings.aspect == .r4x3 {
-            return "4:3 以外は、撮った写真の中央を切り抜いて保存します（切り抜いた部分は残りません）。"
+            return "元のまま（4:3）は、センサーの形のまま切り抜かずに保存します。ほかの比は、撮った写真の中央を切り抜いて保存します（切り抜いた部分は残りません）。"
         }
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {

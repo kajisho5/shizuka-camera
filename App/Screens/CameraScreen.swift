@@ -381,7 +381,7 @@ struct CameraScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("縦横比")
-        .accessibilityValue(settings.aspect.rawValue)
+        .accessibilityValue(settings.aspect == .r4x3 ? "元のまま、4:3" : settings.aspect.rawValue)
         .accessibilityAdjustableAction { dir in
             let all = AspectRatio.allCases
             guard let i = all.firstIndex(of: settings.aspect) else { return }
