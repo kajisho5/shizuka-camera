@@ -488,6 +488,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(result) }
             }
             self.processors[id] = processor
+            ShutterSound.requestOfficialSuppression(settings, output: self.output)
             self.output.capturePhoto(with: settings, delegate: processor)
         }
     }

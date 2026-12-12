@@ -2551,6 +2551,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(result) }
             }
             self.processors[id] = processor
+            ShutterSound.requestOfficialSuppression(settings, output: self.photoOutput)
             self.photoOutput.capturePhoto(with: settings, delegate: processor)
         }
     }
@@ -2613,6 +2614,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in done(n, error) }
             }
             self.processors[id] = processor
+            ShutterSound.requestOfficialSuppression(settings, output: self.photoOutput)
             self.photoOutput.capturePhoto(with: settings, delegate: processor)
         }
     }

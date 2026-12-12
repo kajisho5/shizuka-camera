@@ -1427,6 +1427,25 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P90 QR：いままでどおり QR が 1 秒ほどで読め、Web サイトは「開く」が出るか。JAN では「開く」が出ないか。
 - P91 そのほか：バーコードが写っているあいだバナーが点滅しないか。撮った写真・シャッターの音（無音）・プレビューのなめらかさが変わらないか（読む種類が増えたので重さを見る）。
 
+## F54 海外モデルの正式な消音（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- App/Camera/ShutterSuppression.swift：ShutterSound.requestOfficialSuppression。AVCapturePhotoOutput.isShutterSoundSuppressionSupported が true のときだけ、
+  AVCapturePhotoSettings.isShutterSoundSuppressionEnabled = true（どちらも iOS 18）。対応しない出力で true にすると capturePhoto が例外で止まる（Apple の説明）ので、必ず見てから付ける。
+  https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/isshuttersoundsuppressionsupported
+  https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/isshuttersoundsuppressionenabled
+- 付ける所：写真を撮る 3 か所の capturePhoto の直前（ふつうの写真・連写など／ブラケット／プロの試験）。どの撮り方でも同じ。
+- いままでの方式（willCapturePhotoFor で AudioServicesDisposeSystemSoundID(1108)）は消さずに続ける。重ねてよいと判断した理由：
+  正式な指定は撮影の設定（1 回ごと）の 1 項目で、Apple の説明にあるのは組み込みのシャッター音を消すことだけ（ほかへの影響は書かれていない）。
+  音の破棄はシステム音の取り扱いで、撮影の設定とは別の所に働く。日本のモデルは Supported が false なので指定が付かず、Phase 0 で確かめた道のまま。
+- Live Photos はいままでどおり出さない（Phase 0 で音の破棄が効かなかったため。正式な消音で鳴らないかは海外モデルでしか確かめられない）。
+
+確かめること（iPhone で）：
+
+- P92 日本のモデル：いままでと同じく、写真・48MP・ProRAW・連写・ブラケットで音が鳴らないか（何も変わっていないこと）。
+- P93 海外のモデル（手に入るとき）：同じ撮り方で音が鳴らないか。消音スイッチのオン・オフの両方で。
+
 ## F45 パノラマ（2026-12-12。実装した。実機での確認待ち）
 
 作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：
