@@ -11,6 +11,8 @@ struct DocumentReviewScreen: View {
     @State private var making = false
     @State private var shareURL: URL?
     @State private var failed = false
+    /// 直しているページ（F67）
+    @State private var editingPage: EditTarget?
 
     private var dayText: String {
         let f = DateFormatter()
@@ -68,6 +70,14 @@ struct DocumentReviewScreen: View {
             .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url })) { target in
                 ActivitySheet(items: [target.url])
             }
+            .fullScreenCover(item: $editingPage) { target in
+                DocumentEditScreen(doc: doc, pageID: target.id, retake: {
+                    // 撮り直し：カメラに戻り、次に撮った 1 枚をこのページと入れ替える
+                    doc.retakeID = target.id
+                    editingPage = nil
+                    dismiss()
+                })
+            }
         }
     }
 
@@ -84,7 +94,7 @@ struct DocumentReviewScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
                     .font(.title2.weight(.bold))
-                Text("撮った順に並んでいます。「編集」で並べ替え・削除ができます。")
+                Text("撮った順に並んでいます。ページを押すと四隅・向き・仕上げを直せます。「編集」で並べ替え・削除ができます。")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
             }
@@ -93,18 +103,25 @@ struct DocumentReviewScreen: View {
             .padding(.top, 8)
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(Array(doc.pages.enumerated()), id: \.element.id) { i, page in
-                    VStack(spacing: 6) {
-                        Image(uiImage: page.image)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)))
-                        Text("\(i + 1)")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(Theme.secondaryText)
+                    Button {
+                        editingPage = EditTarget(id: page.id)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(uiImage: page.image)
+                                .resizable()
+                                .scaledToFit()
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)))
+                            Text("\(i + 1)")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(Theme.secondaryText)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(i + 1) ページ目")
+                    .accessibilityHint("四隅・向き・仕上げを直します")
+                    .accessibilityAddTraits(.isButton)
                 }
                 Button {
                     dismiss()
@@ -176,6 +193,10 @@ struct DocumentReviewScreen: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.secondaryText)
             }
+            // 文字を検索できる PDF（F67）。端末の中で文字を読む（通信しない）
+            Toggle("文字を検索できる PDF にする", isOn: $doc.searchable)
+                .font(.subheadline)
+                .disabled(making)
             Button {
                 Task { await makePDF() }
             } label: {
@@ -205,9 +226,10 @@ struct DocumentReviewScreen: View {
         defer { making = false }
         let pages = doc.pages.map(\.jpeg)
         let name = title
+        let searchable = doc.searchable
         do {
             let url = try await Task.detached(priority: .userInitiated) {
-                try DocumentSession.makePDF(pages, name: name)
+                try DocumentSession.makePDF(pages, name: name, searchable: searchable)
             }.value
             doc.exported = true
             shareURL = url
@@ -228,6 +250,10 @@ struct DocumentReviewScreen: View {
         doc.clear()
         dismiss()
     }
+}
+
+private struct EditTarget: Identifiable {
+    let id: UUID
 }
 
 private struct ShareTarget: Identifiable {

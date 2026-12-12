@@ -133,6 +133,10 @@ struct CameraScreen: View {
         .onChange(of: showDocs) { _, now in
             if now { model.reviewingDocument = true }
         }
+        .onChange(of: model.doc.retakeFinished) { _, _ in
+            // 撮り直しが終わったら、まとめに戻って入れ替わったページを見せる（F67）
+            showDocs = true
+        }
         .alert("録画を止めました", isPresented: Binding(
             get: { model.recordingAlert != nil },
             set: { if !$0 { model.recordingAlert = nil } }
@@ -792,6 +796,21 @@ struct CameraScreen: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
                     if model.panoramaOn && model.panoramaStatus == nil && model.cam.running && model.notice == nil {
                         chip(Label("縦に持って押し、右へ動かします", systemImage: "arrow.right"))
+                    }
+                    if isDocument, let target = model.doc.retakeID,
+                       let i = model.doc.pages.firstIndex(where: { $0.id == target }) {
+                        // 撮り直し（F67）：どのページを入れ替えるかを出し、やめられるようにする
+                        HStack(spacing: 4) {
+                            Text("\(i + 1) ページ目を撮り直します")
+                                .padding(.leading, 14)
+                            Button("やめる") { model.doc.cancelRetake() }
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .accessibilityHint("撮り直さずに、次に撮った分をページに足します")
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .camGlass(Capsule())
                     }
                     if isDocument && model.doc.quad == nil {
                         chip(Text("紙を画面に入れてください"))

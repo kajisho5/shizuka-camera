@@ -9,11 +9,19 @@ import Vision
 struct DocPage: Identifiable {
     let id = UUID()
     /// 一覧に出す縮小画像。補正した画像（12MP で約 48MB）をページの数だけ展開したまま持たない
-    let image: UIImage
+    var image: UIImage
     /// 補正した画像そのもの（写真アプリへの保存と PDF に使う）
-    let jpeg: Data
+    var jpeg: Data
     /// 写真アプリに保存できたか（S-05 の注記に使う）
     var saved = false
+    /// 撮ったままの写真（補正の前）。直すときは毎回ここから作り直す（何度直しても画質が落ちない。F67）
+    let original: Data
+    /// 撮ったときに見つけた四隅（「検出した四隅に戻す」に使う。見つからなければ nil）
+    let detected: DocQuad?
+    /// いまの直し（四隅・向き・仕上げ）
+    var edit: DocEdit
+    /// 直すたびに進める。前の直しの仕上げが遅れて届いても、新しい直しを上書きしない
+    var revision = 0
 }
 
 /// 書類モード（F7）：検出した四隅を見張って自動で撮り、補正したページをまとめて PDF にする。
@@ -32,6 +40,16 @@ final class DocumentSession {
     private var generation = 0
     /// いまのページで PDF を作ったか（閉じるときの確認に使う）
     var exported = false
+    /// 撮り直すページ（F67）。次に撮った 1 枚をこのページと入れ替える
+    var retakeID: UUID?
+    /// 撮り直しが終わるたびに進める（カメラの画面がまとめを開き直す）
+    private(set) var retakeFinished = 0
+    /// これから撮るページに当てる仕上げ（「すべてのページに当てる」で変わる。F67）
+    var filterForNew: DocFilter = .original
+    /// PDF に見えない文字を重ねて、検索・選択できるようにする（F67）
+    var searchable = true
+    /// 直したページを写真アプリに新しく保存する（CameraModel がつなぐ。保存できたら true）
+    var onSaveEdited: ((Data) async -> Bool)?
 
     // 調整用の定数（docs/04 Phase 3：閾値と時間は定数で調整可能に）
     /// 「止まっている」とみなす四隅の動きの上限（画面の割合）
@@ -110,16 +128,68 @@ final class DocumentSession {
 
     /// 撮った写真を補正してページに足す。保存用の JPEG も返す。
     /// 撮っているあいだにまとめを閉じていたら、ページには足さずに返す（写真アプリには保存する。S-05 の「破棄」の説明どおり）
+    /// 撮り直しのとき（retakeID）は、そのページと入れ替える（F67）
     func add(photoData: Data, fallback: DocQuad?, shot: Int) async -> DocPage? {
         defer { processing -= 1 }
-        let result = await Task.detached(priority: .userInitiated) { Self.correct(photoData, fallback: fallback) }.value
+        let filter = filterForNew
+        let result = await Task.detached(priority: .userInitiated) { Self.correct(photoData, fallback: fallback, filter: filter) }.value
         guard let result else { return nil }
-        let page = DocPage(image: result.0, jpeg: result.1)
+        let page = DocPage(image: result.image, jpeg: result.jpeg, original: photoData, detected: result.detected,
+                           edit: result.edit)
         if shot == generation {
-            pages.append(page)
+            if let target = retakeID, let i = pages.firstIndex(where: { $0.id == target }) {
+                pages[i] = page
+                retakeID = nil
+                retakeFinished += 1
+            } else {
+                pages.append(page)
+            }
             exported = false
         }
         return page
+    }
+
+    /// 撮り直しをやめる
+    func cancelRetake() {
+        retakeID = nil
+    }
+
+    /// ページの直しを当てる（F67）。元の写真から作り直し、写真アプリには新しい 1 枚として保存する（撮ったときの写真は消さない）
+    func apply(_ edit: DocEdit, to id: UUID) async {
+        guard let i = pages.firstIndex(where: { $0.id == id }), pages[i].edit != edit else { return }
+        pages[i].edit = edit
+        pages[i].revision += 1
+        pages[i].saved = false
+        let revision = pages[i].revision
+        let original = pages[i].original
+        exported = false
+        processing += 1
+        defer { processing -= 1 }
+        let result = await Task.detached(priority: .userInitiated) { DocRender.render(original, edit: edit) }.value
+        guard let result, let j = pages.firstIndex(where: { $0.id == id }), pages[j].revision == revision else { return }
+        pages[j].image = result.0
+        pages[j].jpeg = result.1
+        if await onSaveEdited?(result.1) == true, let k = pages.firstIndex(where: { $0.id == id }), pages[k].revision == revision {
+            pages[k].saved = true
+        }
+    }
+
+    /// 同じ仕上げをすべてのページと、これから撮るページに当てる（F67）
+    func applyFilterToAll(_ filter: DocFilter) async {
+        filterForNew = filter
+        for id in pages.map(\.id) {
+            guard let page = pages.first(where: { $0.id == id }), page.edit.filter != filter else { continue }
+            var edit = page.edit
+            edit.filter = filter
+            await apply(edit, to: id)
+        }
+    }
+
+    /// ページを消す（まとめから外すだけ。写真アプリの写真は消さない）
+    func remove(_ id: UUID) {
+        pages.removeAll { $0.id == id }
+        if retakeID == id { retakeID = nil }
+        exported = false
     }
 
     /// 写真アプリに保存できたページに印を付ける
@@ -130,60 +200,35 @@ final class DocumentSession {
     func clear() {
         pages = []
         exported = false
+        retakeID = nil
         generation += 1
     }
 
-    /// 紙の四隅で透視補正する。撮った写真で改めて四隅を探し、見つからなければプレビューで見ていた四隅を使う。
-    /// どちらも無ければ補正せずにそのまま（手動で紙が見つからないとき）。
-    nonisolated static func correct(_ data: Data, fallback: DocQuad?) -> (UIImage, Data)? {
-        guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-        let extent = image.extent
-        let request = VNDetectRectanglesRequest()
-        request.maximumObservations = 1
-        request.minimumConfidence = 0.6
-        request.minimumAspectRatio = 0.2
-        request.minimumSize = 0.2
-        request.quadratureTolerance = 30
-        var quad = fallback
-        if (try? VNImageRequestHandler(ciImage: image, options: [:]).perform([request])) != nil, let o = request.results?.first {
-            quad = DocQuad(topLeft: o.topLeft, topRight: o.topRight, bottomRight: o.bottomRight, bottomLeft: o.bottomLeft)
-        }
-        var output = image
-        if let q = quad {
-            func px(_ p: CGPoint) -> CGPoint {
-                CGPoint(x: extent.minX + p.x * extent.width, y: extent.minY + p.y * extent.height)
-            }
-            let filter = CIFilter.perspectiveCorrection()
-            filter.inputImage = image
-            filter.topLeft = px(q.topLeft)
-            filter.topRight = px(q.topRight)
-            filter.bottomRight = px(q.bottomRight)
-            filter.bottomLeft = px(q.bottomLeft)
-            if let out = filter.outputImage { output = out }
-        }
-        let context = CIContext()
-        guard let cg = context.createCGImage(output, from: output.extent) else { return nil }
-        guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85), let thumb = thumbnail(jpeg) else { return nil }
-        return (thumb, jpeg)
+    struct Corrected {
+        let image: UIImage
+        let jpeg: Data
+        let detected: DocQuad?
+        let edit: DocEdit
     }
 
-    /// 一覧（S-05 の 1 列の大きな文字でも足りる大きさ）と左下の束に出す縮小画像
-    nonisolated private static func thumbnail(_ jpeg: Data) -> UIImage? {
-        guard let src = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1200,
-        ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg)
+    /// 紙の四隅で透視補正する。撮った写真で改めて四隅を探し、見つからなければプレビューで見ていた四隅を使う。
+    /// どちらも無ければ補正せずにそのまま（手動で紙が見つからないとき）。直すとき（F67）は元の写真から DocRender.render で作り直す
+    nonisolated static func correct(_ data: Data, fallback: DocQuad?, filter: DocFilter = .original) -> Corrected? {
+        guard let image = DocRender.source(data) else { return nil }
+        let quad = DocRender.detect(image) ?? fallback
+        let edit = DocEdit(quad: quad, turns: 0, filter: filter)
+        let output = DocRender.process(image, edit: edit)
+        guard let cg = DocRender.context.createCGImage(output, from: output.extent) else { return nil }
+        guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85), let thumb = DocRender.thumbnail(jpeg) else { return nil }
+        return Corrected(image: thumb, jpeg: jpeg, detected: quad, edit: edit)
     }
 
     enum PDFError: Error { case unreadablePage }
 
     /// 撮った順のページを 1 つの PDF にする。幅は A4（595pt）に合わせ、高さは各ページの縦横比のまま。
-    /// ページは保存した JPEG から 1 枚ずつ読む（全ページを同時に展開しない）
-    nonisolated static func makePDF(_ pages: [Data], name: String) throws -> URL {
+    /// ページは保存した JPEG から 1 枚ずつ読む（全ページを同時に展開しない）。
+    /// searchable なら、各ページで文字を読んで見えない文字として重ねる（検索・選択できる PDF。F67）
+    nonisolated static func makePDF(_ pages: [Data], name: String, searchable: Bool = false) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).pdf")
         try? FileManager.default.removeItem(at: url)
         let width: CGFloat = 595.2
@@ -207,6 +252,9 @@ final class DocumentSession {
                         let rect = CGRect(x: 0, y: 0, width: width, height: height(cg))
                         ctx.beginPage(withBounds: rect, pageInfo: [:])
                         UIImage(cgImage: cg).draw(in: rect)
+                        if searchable {
+                            DocRender.drawInvisibleText(DocRender.recognizeText(cg), in: rect, context: ctx.cgContext)
+                        }
                     } catch {
                         failure = error
                     }

@@ -798,6 +798,17 @@ final class CameraModel {
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
         }
+        // 直したページ（F67）は写真アプリに新しい 1 枚として保存する（撮ったときの写真は消さない）
+        doc.onSaveEdited = { [weak self] jpeg in
+            guard let self else { return false }
+            do {
+                try await self.library.savePhoto(CapturedPhoto(data: jpeg, isProxy: false), location: self.shotLocation)
+                return true
+            } catch {
+                self.show(notice: error.localizedDescription)
+                return false
+            }
+        }
         // 写真の出力の準備（F57）。知らせはメインキューに届く（Apple の説明）。最初の値は delegate を付けたときに届く
         let coordinator = engine.makeReadinessCoordinator()
         let watcher = ReadinessWatcher { [weak self] r in
