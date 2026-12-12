@@ -156,7 +156,7 @@ such as recitals and meetings without disturbing others.
 
 ## 6.5 公開したページ（2026-12-11）
 
-- サポート URL：https://shizuka-camera.seventh-well.com/
+- サポート URL：https://shizuka-camera.seventh-well.com/support
 - プライバシーポリシーの URL：https://shizuka-camera.seventh-well.com/privacy
 - 問い合わせ先：info@seventh-well.com（利用者が決めた）
 - 中身は site/public。site/ を push すると Actions「site」が tower の deploy-workers で公開する（Worker「shizuka-camera-site」）。

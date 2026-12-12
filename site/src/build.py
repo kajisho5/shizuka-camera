@@ -43,6 +43,7 @@ def head(t, title, desc, path, theme):
 <link rel="canonical" href="{url}">
 <link rel="alternate" hreflang="ja" href="{alt_ja}">
 <link rel="alternate" hreflang="en" href="{alt_en}">
+<link rel="alternate" hreflang="x-default" href="{alt_ja}">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/site.css">
@@ -95,8 +96,8 @@ AUTO = {
   title="Sotto — 音を立てずに撮れる iPhone のカメラ",
   desc="シャッターの音を鳴らさずに、写真とビデオを撮れる iPhone のカメラ。データはどこにも送りません。",
   kicker="SILENT CAMERA FOR iPHONE",
-  h1="眠っている寝顔を、<br>起こさずに。",
-  lead="Sotto は、シャッターの音を鳴らさずに写真とビデオを撮れるカメラです。開けばすぐ撮れて、撮ったものは写真アプリにだけ入ります。",
+  h1="寝顔を、<br>起こさずに。",
+  lead="Sotto は、シャッターの音を鳴らさずに写真とビデオを撮れるカメラです。開けばすぐ撮れて、撮ったものは写真アプリに入ります。",
   scenes_h="こんなときに",
   scenes=[("赤ちゃんやペットの寝顔","写真・連写・ベストショット"),("発表会・式典","4K ビデオ・録画中の写真"),("図書館・会議の資料","書類モード・PDF"),("カフェのごはん","写り・年代の写り"),("夜景・星空","重ね撮り")],
   feat_h="できること",
@@ -105,9 +106,9 @@ AUTO = {
          ("写りを選べる","ふんわり肌色、澄んだ青空、昔のレンズ風など。60年代風からガラケー風までの年代の写りも。"),
          ("書類もきれいに","紙の四隅を見つけてまっすぐに。PDF にして共有できます。"),
          ("夜も明るく","何枚も重ねて、ざらつきを減らします。三脚に置けば星空も。"),
-         ("どこにも送らない","アカウントも通信もありません。撮ったものは写真アプリにだけ入ります。")],
+         ("どこにも送らない","アカウントも通信もありません。撮ったものは iPhone の中にだけ残ります。")],
   pro_h="もっと自分で決めたいときは",
-  pro_p="画面の「Pro」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを自分で決められます。",
+  pro_p="画面左上の「プロ」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを自分で決められます。",
   pro_a="Pro を見る",
  ),
  "en": dict(
@@ -115,7 +116,7 @@ AUTO = {
   desc="Take photos and videos on iPhone without the shutter sound. Nothing leaves your device.",
   kicker="SILENT CAMERA FOR iPHONE",
   h1="Capture the moment.<br>Keep the quiet.",
-  lead="Sotto takes photos and videos without the shutter sound. Open it and shoot — everything you take goes straight into Photos.",
+  lead="Sotto takes photos and videos without the shutter sound. Open it and shoot — your shots go straight into Photos. (The app's screens are in Japanese.)",
   scenes_h="Made for",
   scenes=[("A sleeping baby or pet","Photo · Burst · Best shot"),("Recitals and ceremonies","4K video · Stills while recording"),("Libraries and meetings","Document mode · PDF"),("Food at a quiet café","Looks · Era looks"),("Night scenes and stars","Night stacking")],
   feat_h="What it does",
@@ -124,9 +125,9 @@ AUTO = {
          ("Choose a look","Soft skin tones, clear blue skies, vintage lenses — plus era looks from the '60s to early flip phones."),
          ("Clean documents","Finds the edges of the page and straightens it. Share as PDF."),
          ("Brighter at night","Stacks several frames to cut noise. Put it on a tripod for the stars."),
-         ("Stays on your iPhone","No account, no network. Your shots go only to Photos.")],
+         ("Stays on your iPhone","No account, no network. Your shots stay on your iPhone.")],
   pro_h="Want full control?",
-  pro_p="Switch to Pro to set shutter speed, ISO, focus and white balance yourself.",
+  pro_p="Switch to Pro (プロ) at the top left to set shutter speed, ISO, focus and white balance yourself.",
   pro_a="See Pro",
  ),
 }
@@ -164,34 +165,34 @@ def auto_page(lang):
 PRO = {
  "ja": dict(
   title="Sotto Pro — 無音のまま、プロの道具を",
-  desc="シャッター速度・ISO・フォーカス・ホワイトバランス。ピーキング、ゼブラ、ウェーブフォーム。ProRes と Log、LUT。どれを使っても音は鳴らない。",
-  h1="無音のまま、<br>プロの道具を全部。",
-  lead="露出もフォーカスも色も、自分で決める。確認の表示で合っているか見てから撮る。シャッターの音は鳴らさない。",
+  desc="シャッター速度・ISO・フォーカス・ホワイトバランス。ピーキング、ゼブラ、ウェーブフォーム。ProRes と Log、LUT。シャッターの音を鳴らさないように作っています。",
+  h1="無音のまま、<br>プロの道具を。",
+  lead="露出もフォーカスも色も、自分で決める。確認の表示で合っているか見てから撮る。シャッターの音を鳴らさないように作っています。",
   groups=[
-   ("EXPOSURE", "露出", ["シャッター速度・ISO を手動で", "シャッター角度で表示", "露出計の値", "AE ブラケット", "フリッカー低減（50／60Hz）"]),
-   ("FOCUS", "フォーカス", ["MF とフォーカスピーキング", "拡大して確認", "ラックフォーカス（3 点）", "顔・体・犬猫の枠"]),
+   ("EXPOSURE", "露出", ["シャッター速度・ISO を手動で（ビデオ）", "シャッター角度で表示", "露出計の値"]),
+   ("FOCUS", "フォーカス", ["MF とフォーカスピーキング", "拡大して確認", "顔・体・犬猫の枠"]),
    ("COLOR", "色", ["色温度（K）とティント", "LUT（内蔵 20・.cube 読み込み）", "Log で記録しながら LUT で見る", "フォルスカラー・ゼブラ"]),
    ("SCOPES", "確認の表示", ["ヒストグラム（RGB）", "ウェーブフォーム", "水準器", "構図の線 13・枠 7"]),
-   ("RECORD", "記録", ["ProRes 422 HQ・Apple Log", "4K 120・スロー 240", "Bayer RAW・ProRAW", "外部ストレージ・プロキシ", "オープンゲート・デスクイーズ"]),
-   ("AUDIO", "音", ["PCM・AAC・チャンネル", "レベルメーターとゲイン", "外のマイク・AirPods", "タイムコード・スレート"]),
+   ("RECORD", "記録", ["ProRes 422 HQ・Apple Log", "4K 120・スロー 240", "ProRAW", "外部ストレージ・プロキシ", "デスクイーズ"]),
+   ("AUDIO", "音", ["レベルメーターとゲイン", "外のマイク・AirPods", "スレート"]),
   ],
-  note="使える機能は機種によって違います。音が鳴らないことは機能ごとに実機で確かめてから公開します。",
+  note="使える機能は機種によって違います。写真の手動露出・AE ブラケット・Bayer RAW・フリッカー低減・ラックフォーカス・オープンゲートなどは、音が鳴らないことを実機で確かめてから加えます。",
   back="おまかせを見る",
  ),
  "en": dict(
-  title="Sotto Pro — Every pro tool. Still silent.",
-  desc="Shutter speed, ISO, focus, white balance. Peaking, zebras, waveform. ProRes, Log and LUTs. No shutter sound, whatever you use.",
-  h1="Every pro tool.<br>Still silent.",
-  lead="Set exposure, focus and color yourself. Check them on the scopes before you shoot. No shutter sound.",
+  title="Sotto Pro — Pro tools. Still silent.",
+  desc="Shutter speed, ISO, focus, white balance. Peaking, zebras, waveform. ProRes, Log and LUTs. Built to shoot without the shutter sound.",
+  h1="Pro tools.<br>Still silent.",
+  lead="Set exposure, focus and color yourself. Check them on the scopes before you shoot. Built without the shutter sound. (The app's screens are in Japanese.)",
   groups=[
-   ("EXPOSURE", "", ["Manual shutter speed and ISO", "Shutter angle display", "Exposure meter", "AE bracketing", "Flicker reduction (50/60 Hz)"]),
-   ("FOCUS", "", ["MF with focus peaking", "Punch-in magnifier", "Rack focus (3 points)", "Face, body and pet boxes"]),
+   ("EXPOSURE", "", ["Manual shutter speed and ISO (video)", "Shutter angle display", "Exposure meter"]),
+   ("FOCUS", "", ["MF with focus peaking", "Punch-in magnifier", "Face, body and pet boxes"]),
    ("COLOR", "", ["Kelvin and tint", "LUTs (20 built in, .cube import)", "Record Log, monitor through a LUT", "False color and zebras"]),
    ("SCOPES", "", ["RGB histogram", "Waveform", "Level", "13 guides and 7 frames"]),
-   ("RECORD", "", ["ProRes 422 HQ and Apple Log", "4K 120 and 240 fps slow motion", "Bayer RAW and ProRAW", "External storage and proxies", "Open gate and anamorphic desqueeze"]),
-   ("AUDIO", "", ["PCM or AAC, channel layout", "Level meters and gain", "External mics and AirPods", "Timecode and slate"]),
+   ("RECORD", "", ["ProRes 422 HQ and Apple Log", "4K 120 and 240 fps slow motion", "ProRAW", "External storage and proxies", "Anamorphic desqueeze"]),
+   ("AUDIO", "", ["Level meters and gain", "External mics and AirPods", "Slate"]),
   ],
-  note="Available features depend on your iPhone model. Each feature is checked for silence on real devices before release.",
+  note="Available features depend on your iPhone model. Manual-exposure photos, AE bracketing, Bayer RAW, flicker reduction, rack focus, open gate and more will be added once they are confirmed silent on real devices.",
   back="See Auto",
  ),
 }
@@ -222,47 +223,47 @@ def pro_page(lang):
 # ---------------- ヘルプ ----------------
 HELP = {
  "ja": ("Sotto ヘルプ", "Sotto の使い方。", [
-  ("はじめに", ["初めて開くと、カメラ・マイク・写真への許可を聞かれます。カメラだけ許可すれば写真は撮れます。マイクを許可しないと、ビデオは音なしで録れます。",
+  ("はじめに", ["初めて開くと、カメラの許可を聞かれます。写真アプリへの保存の許可は初めて撮ったとき、マイクの許可は初めて録画するときに聞きます。写真アプリへの保存を許可しないと、撮ったものを保存できません。マイクを許可しないと、ビデオは音なしで録れます。",
                "許可は iPhone の「設定」→「Sotto」でいつでも変えられます。"]),
   ("撮る", ["下のモードの列で、写真・ビデオ・書類などを選びます。対応する機種では、ポートレート・シネマティック・スロー・空間ビデオ・パノラマも並びます。",
-            "シャッターは画面のボタンのほか、音量ボタン、カメラコントロール、AirPods でも押せます。",
+            "シャッターは画面のボタンのほか、音量ボタン、カメラコントロール、AirPods（対応する機種と地域のみ）でも押せます。",
             "上の記録形式のボタンから、解像度（12MP・24MP・48MP）、ProRAW、縦横比、ビデオの解像度とフレームレート、HDR などを選びます。機種が対応しないものは出ません。"]),
-  ("音を鳴らさないしくみ", ["日本で売られている iPhone でも、シャッターの音を鳴らさずに撮れるように作っています。海外のモデルでは、Apple が用意している正式な消音の仕組みも使います。",
+  ("音を鳴らさないしくみ", ["日本で売られている iPhone でも、シャッターの音を鳴らさずに撮れるように作っています。海外で売られているモデルでは、使える場合は Apple が用意している正式な消音の仕組みも使います。",
             "iOS の更新で動きが変わる可能性があります。音が鳴ったときは、機種・iOS のバージョン・撮り方を添えて<a href=\"/support\">サポート</a>にお知らせください。",
             "人の迷惑になる撮影や、許可のない人の撮影、撮影が禁止された場所での撮影はしないでください。"]),
   ("おまかせと Pro", ["おまかせは、開いてすぐ撮れる簡単な画面です。写りや年代の写りもここで選べます。",
-            "左上の「Pro」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを手動で決められます。値を押すと、下に調整の帯が出ます。",
+            "左上の「プロ」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを手動で決められます。値を押すと、下に調整の帯が出ます。",
             "Pro では、フォーカスピーキング・ゼブラ・ヒストグラム・ウェーブフォーム・フォルスカラーなどの確認の表示と、LUT が使えます。"]),
   ("写り・年代の写り・LUT", ["右下の「写り」で、カメラ本体の画づくりとレンズの効果を組み合わせます。年代の写りは 60年代風からガラケー風まで。平成デジカメ風とガラケー風は、当時の大きさで小さく保存します。",
             "LUT は Pro のときに左下から選びます。内蔵の 20 種類のほか、ファイルアプリから .cube を読み込めます。"]),
   ("書類", ["書類モードで紙に向けると、四隅に枠が付きます。止めると自動で撮れます。まっすぐに直したページは写真アプリに保存し、PDF にして共有できます。"]),
-  ("ロック画面から撮る", ["ロック画面・コントロールセンター・カメラコントロールに Sotto を置くと、ロックしたまま撮れます。ロック中に撮ったものは、次に Sotto を開いたときに写真アプリへ移ります。"]),
-  ("撮ったものの保存先", ["写真とビデオは写真アプリの「Sotto」アルバムに入ります。アプリの中に別の複製は残しません。",
+  ("ロック画面から撮る", ["ロック画面・コントロールセンター・カメラコントロールに Sotto を置くと、ロックしたまま撮れます。ロック中に撮ったものも写真アプリに入ります。入れられないときは、いったん Sotto の中に置き、次に開いたときに移します。"]),
+  ("撮ったものの保存先", ["写真とビデオは、ふだんは写真アプリの「Sotto」アルバムに入ります。アプリの中に別の複製は残しません。プロのビデオは、設定でファイルアプリや外部ストレージにも保存できます。",
             "写真アプリに保存できなかったビデオは、ファイルアプリの「Sotto」→「保存できなかったビデオ」に残ります。"]),
   ("困ったとき", ["<strong>画面が真っ暗</strong>：設定でカメラが許可されているか確かめてください。ほかのアプリがカメラを使っていると映りません。",
-            "<strong>録画が止まった</strong>：空き容量が足りないか、本体が熱くなっています。残りの時間は画面の下に出ます。",
+            "<strong>録画が止まった</strong>：空き容量が足りないか、本体が熱くなっています。設定の「数値を表示」をオンにすると、残りの時間が画面の下に出ます。",
             "<strong>撮影場所が付かない</strong>：設定の「撮影場所を記録」は初めはオフです。"]),
  ]),
  "en": ("Sotto Help", "How to use Sotto.", [
-  ("Getting started", ["On first launch, Sotto asks for access to the camera, microphone and Photos. Camera access alone is enough for photos. Without the microphone, videos are recorded without sound.",
+  ("Getting started", ["The app's screens are in Japanese; this help gives the on-screen Japanese labels in brackets. On first launch, Sotto asks for camera access. It asks to save to Photos the first time you shoot, and for the microphone the first time you record video. Without Photos access your shots can't be saved; without the microphone, videos are recorded without sound.",
                "You can change access any time in the iPhone Settings app → Sotto."]),
   ("Shooting", ["Choose Photo, Video, Document and more from the mode row. On supported models you'll also see Portrait, Cinematic, Slo-mo, Spatial video and Panorama.",
-            "Besides the on-screen button, you can shoot with the volume buttons, Camera Control and AirPods.",
+            "Besides the on-screen button, you can shoot with the volume buttons, Camera Control and AirPods (supported models and regions only).",
             "The format button at the top sets resolution (12, 24 or 48 MP), ProRAW, aspect ratio, video resolution and frame rate, HDR and more. Options your iPhone doesn't support are hidden."]),
-  ("How silence works", ["Sotto is built to shoot without the shutter sound, including on iPhones sold in Japan. On other models it also uses Apple's official shutter-sound suppression.",
+  ("How silence works", ["Sotto is built to shoot without the shutter sound, including on iPhones sold in Japan. On iPhones sold outside Japan, it also uses Apple's official shutter-sound suppression where available.",
             "An iOS update may change this behavior. If you hear a sound, please tell <a href=\"/en/support\">Support</a> your model, iOS version and how you were shooting.",
             "Please don't photograph people without their permission or shoot where photography is prohibited."]),
   ("Auto and Pro", ["Auto is the simple screen: open and shoot. You can also pick Looks and Era looks here.",
-            "Switch to Pro at the top left to set shutter speed, ISO, focus and white balance yourself. Tap a value to open its adjustment strip.",
+            "Switch to Pro (プロ) at the top left to set shutter speed, ISO, focus and white balance yourself. Tap a value to open its adjustment strip.",
             "Pro adds focus peaking, zebras, histogram, waveform and false color, plus LUTs."]),
-  ("Looks, Era looks and LUTs", ["“Looks” at the bottom right combines a camera body's rendering with a lens effect. Era looks range from the '60s to early flip phones; the 2000s compact and flip-phone looks are saved at their original small size.",
+  ("Looks, Era looks and LUTs", ["“Looks” (写り) at the bottom right combines a camera body's rendering with a lens effect. Era looks range from the '60s to early flip phones; the 2000s compact and flip-phone looks are saved at their original small size.",
             "In Pro, pick a LUT at the bottom left: 20 are built in, and you can import .cube files from the Files app."]),
   ("Documents", ["In Document mode, a frame snaps to the page corners and shoots automatically when you hold still. Straightened pages go to Photos, and you can share them as a PDF."]),
-  ("Shooting from the Lock Screen", ["Add Sotto to the Lock Screen, Control Center or Camera Control to shoot while locked. Shots taken while locked move into Photos the next time you open Sotto."]),
-  ("Where your shots go", ["Photos and videos go to the “Sotto” album in Photos. No extra copy stays inside the app.",
+  ("Shooting from the Lock Screen", ["Add Sotto to the Lock Screen, Control Center or Camera Control to shoot while locked. Shots taken while locked go to Photos; if that isn't possible, they wait inside Sotto and move to Photos the next time you open it."]),
+  ("Where your shots go", ["Photos and videos normally go to the “Sotto” album in Photos, with no extra copy inside the app. In Pro, videos can also be saved to the Files app or external storage.",
             "A video that couldn't be saved to Photos is kept in the Files app under Sotto → 保存できなかったビデオ (Unsaved videos)."]),
   ("Troubleshooting", ["<strong>Black screen</strong>: check that camera access is on in Settings. The camera won't show while another app is using it.",
-            "<strong>Recording stopped</strong>: storage is low or the iPhone is too warm. Remaining time is shown at the bottom.",
+            "<strong>Recording stopped</strong>: storage is low or the iPhone is too warm. Turn on “Show values” (数値を表示) in Settings to see remaining time at the bottom.",
             "<strong>No location</strong>: “Record location” in Settings is off by default."]),
  ]),
 }
@@ -347,7 +348,7 @@ PRIV = {
 <li><strong>Photo library</strong>: to save your photos and videos to Photos, and to view or delete them in the app.</li>
 <li><strong>Location</strong>: only when you turn on “Record location” in Settings, to tag your photos and videos. Off by default.</li>
 <li><strong>On-device recognition</strong>: face, body and pet boxes, QR codes and barcodes, text in photos, document edges and composition tips are detected on your iPhone (for example with Apple's Vision). Images are never sent anywhere.</li>
-<li><strong>Motion sensors</strong>: for the level, shake detection and tripod detection. Nothing is recorded.</li>
+<li><strong>Motion sensors</strong>: for the level, camera-shake detection and tripod detection. Nothing is recorded.</li>
 <li><strong>External mics, AirPods and external storage</strong>: used for recording or saving only when connected.</li>
 <li><strong>Imported LUTs (.cube)</strong>: files you choose are copied into the app. They are not sent anywhere.</li>
 <li><strong>Shots taken from the Lock Screen</strong>: kept inside the app until you next open it, then moved to Photos.</li>
