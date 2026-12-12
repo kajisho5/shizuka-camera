@@ -29,6 +29,7 @@ struct DocumentEditScreen: View {
     @State private var dragging: Int?
     @State private var dragStart: CGPoint?
     @State private var confirmDelete = false
+    @State private var confirmCancel = false
     @State private var appliedToAll = false
 
     /// ボタン・VoiceOver で 1 回に動かす量（写真の幅・高さの割合）
@@ -82,7 +83,10 @@ struct DocumentEditScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("キャンセル") { dismiss() }
+                    // 四隅・向き・仕上げを変えていたら、捨ててよいかを確かめる（変えていなければすぐ閉じる）
+                    Button("キャンセル") {
+                        if let page, page.edit != edit { confirmCancel = true } else { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -115,6 +119,12 @@ struct DocumentEditScreen: View {
                 Button("キャンセル", role: .cancel) {}
             } message: {
                 Text("写真アプリに保存した写真は消しません。")
+            }
+            .confirmationDialog("直したところを捨てますか", isPresented: $confirmCancel, titleVisibility: .visible) {
+                Button("捨てる", role: .destructive) { dismiss() }
+                Button("直しを続ける", role: .cancel) {}
+            } message: {
+                Text("このページは開く前のままになります。")
             }
         }
         .preferredColorScheme(.dark)

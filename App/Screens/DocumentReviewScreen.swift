@@ -10,6 +10,8 @@ struct DocumentReviewScreen: View {
     @State private var confirmDiscard = false
     @State private var making = false
     @State private var shareURL: URL?
+    /// 共有のために一時フォルダに書き出した PDF（共有のシートを閉じたら消す）
+    @State private var sharedPDF: URL?
     @State private var failed = false
     /// 直しているページ（F67）
     @State private var editingPage: EditTarget?
@@ -69,7 +71,9 @@ struct DocumentReviewScreen: View {
             } message: {
                 Text("空き容量を確かめてください。")
             }
-            .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url })) { target in
+            // 共有のシートを閉じたら、一時フォルダに書き出した PDF を消す（ビューアの共有と同じ）
+            .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url }),
+                   onDismiss: removeSharedPDF) { target in
                 ActivitySheet(items: [target.url])
             }
             .fullScreenCover(item: $editingPage, onDismiss: {
@@ -195,6 +199,11 @@ struct DocumentReviewScreen: View {
                 Text("仕上げ中のページがあります")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondaryText)
+            } else if doc.exported {
+                // 共有のあとも画面は閉じないので、PDF にできたことを残す（閉じるときに確認が出ない理由にもなる）
+                Label("PDF にしました", systemImage: "checkmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
             } else if savedCount > 0 {
                 Text("写真アプリにも \(savedCount) 枚を保存しています")
                     .font(.footnote)
@@ -239,10 +248,17 @@ struct DocumentReviewScreen: View {
                 try DocumentSession.makePDF(pages, name: name, searchable: searchable)
             }.value
             doc.exported = true
+            sharedPDF = url
             shareURL = url
         } catch {
             failed = true
         }
+    }
+
+    private func removeSharedPDF() {
+        guard let url = sharedPDF else { return }
+        sharedPDF = nil
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func close() {
