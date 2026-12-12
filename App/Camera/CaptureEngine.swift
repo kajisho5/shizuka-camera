@@ -211,6 +211,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let bestShot = BestShotPicker()
     /// パノラマ（F45）
     let panorama = PanoramaStitcher()
+    /// 構図のアドバイス（F47）
+    let coach = CompositionCoach()
+    /// 構図のアドバイスで見た場面（メインスレッドで呼ぶ）
+    var onCoach: (@MainActor (CoachObservation) -> Void)?
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
     /// device は固定したカメラ（戻すときは、そのカメラに戻す）。custom は長時間露光（F43）でシャッター速度を長くした
     private var nightLocks: (device: AVCaptureDevice, exposure: Bool, custom: Bool, whiteBalance: Bool, focus: Bool)?
@@ -343,6 +347,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         qrReader.onTrackedBounds = { [weak self] b in self?.trackedBounds(b) }
+        coach.onObservation = { [weak self] o in
+            guard let cb = self?.onCoach else { return }
+            Task { @MainActor in cb(o) }
+        }
         lut.onBokehPreview = { [weak self] s in
             guard let self else { return }
             self.queue.async { self.bokehPreviewChanged(s) }
@@ -1005,6 +1013,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } else if session.outputs.contains(panorama.output) {
             panorama.cancel(because: "撮り方が変わった")
             session.removeOutput(panorama.output)
+        }
+        // 構図のアドバイス（F47）：写真のあいだ、画面の大きさのコマを受け取る出力をつなぐ（記録には使わない）
+        if c.coach && c.mode == .photo {
+            if !session.outputs.contains(coach.output), session.canAddOutput(coach.output) {
+                session.addOutput(coach.output)
+            }
+            if session.outputs.contains(coach.output) {
+                coach.configureFormat()
+                if let conn = coach.output.connection(with: .video), conn.isVideoRotationAngleSupported(90) {
+                    // 縦持ちの向きで受け取り、持ち方の向きへは Vision に向きを渡して立てる
+                    conn.videoRotationAngle = 90
+                }
+                coach.set(captureAngle: recordAngle() ?? 90)
+            }
+        } else if session.outputs.contains(coach.output) {
+            session.removeOutput(coach.output)
         }
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
@@ -1708,6 +1732,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 let angle = self.lockedAngle ?? r.videoRotationAngleForHorizonLevelCapture
                 self.lut.set(captureAngle: angle)
                 self.applyBestShotAngle()
+                self.coach.set(captureAngle: angle)
                 let cb = self.onCaptureAngle
                 Task { @MainActor in cb?(Double(angle)) }
             }

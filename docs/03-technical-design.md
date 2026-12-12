@@ -1409,3 +1409,27 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
   知らせの枚数（15 秒で何枚使えたか）を記録する。
 - P73 熱とメモリ：続けて 5 回撮って落ちないか、熱くならないか。途中で「やめる」・2 回目のシャッターでやめられ、何も保存されないか。無音（P44 と同じ）。
 
+## F47 構図のアドバイス（2026-12-12。実装した。実機での確認待ち）
+
+作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない。AI のサービスは使わない）：
+
+- 設定は AppSettings.compositionCoach（"settings.compositionCoach"、既定オフ。「設定を最初に戻す」で戻る。拡張には渡さない）。GuideSettingsScreen（S-12）のいちばん上の線の切り替えの下に行を足した。
+- CameraModel.coachWanted（写真・パノラマ以外・拡張以外）→ CaptureConfig.coach。CaptureEngine が CompositionCoach.output（AVCaptureVideoDataOutput、
+  deliversPreviewSizedOutputBuffers = true・420f・縦持ちの 90 度）をつなぐ。持ち方の向きは recordAngle から CGImagePropertyOrientation（0 度 → left・180 → right・270 → down）にして Vision に渡す。
+- CompositionCoach（App/Camera/CompositionCoach.swift）：0.5 秒に 1 回、熱の状態が serious 未満のときだけ、VNGenerateAttentionBasedSaliencyImageRequest（salientObjects のいちばん大きい枠と数）と
+  VNDetectFaceRectanglesRequest を 1 回の perform で求め、メインスレッドへ渡す。
+- CameraModel.coachAdvice（傾き → 頭の上 → 端 → 三分割）で 1 つ選ぶ。傾きは水準器（LevelMonitor.angle。正が右）。水準器を出していなくても、アドバイスのあいだはモーションを受ける。
+  2 回続けて同じ助言で、出していなければ出す。3 秒で消す。場面が変わったらすぐ消す。12 秒は同じ助言を出し直さない。撮影中などは消す。
+- 画面：CameraScreen の上の帯（知らせと同じ形の小さな札）に 1 つ。知らせを出しているあいだは出さない。薄くなって消える（視差効果を減らす設定ではすぐ消える）。
+
+Apple の資料で確かめたこと：VNGenerateAttentionBasedSaliencyImageRequest（iOS 13〜。VNSaliencyImageObservation.salientObjects は正規化した枠）、
+VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOutputBuffers、ProcessInfo.thermalState。
+
+確かめること（iPhone で）：
+
+- P74 傾き：オンにして、端末を少し（3 度ほど）右・左に傾けると、正しい向きの助言が出るか。水平に戻すと消えるか。水準器をオフにしていても出るか。15 度ほど傾けると出ないか。
+- P75 人：人を画面の上の端ぎりぎりに入れると「頭の上が詰まっています」が出るか。横持ちでも正しく出るか（向きの読み違いがないか）。
+- P76 物：机の上のカップを画面の左右の端にかけると「端が切れています」、中央と三分割の線のあいだに置くと「三分割の線に寄せると…」が出るか。中央・三分割の線の上では出ないか。
+- P77 うるささ：同じ場面で待っていて、同じ助言が何度も出ないか（12 秒あける）、2 つ同時に出ないか、撮る・タイマー・夜・パノラマのあいだに出ないか。
+- P78 重さ：オンにして 5 分使って、熱くならないか、プレビューが遅れないか、シャッターの反応が変わらないか。
+

@@ -149,7 +149,8 @@ final class CameraModel {
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
-                             night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn)
+                             night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
+                             coach: coachWanted)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -678,6 +679,9 @@ final class CameraModel {
         engine.onCaptureAngle = { [weak self] angle in
             self?.captureAngle = angle
         }
+        engine.onCoach = { [weak self] o in
+            self?.coachObserved(o)
+        }
         engine.timelapse.onFrame = { [weak self] n in
             self?.timelapseFrames = n
         }
@@ -1093,6 +1097,83 @@ final class CameraModel {
         return nil
     }
 
+    // MARK: - 構図のアドバイス（F47）
+
+    /// 構図のアドバイスを使う：設定でオンにしていて、写真（パノラマ以外）。ロック中の拡張では出さない（設定を渡していない）
+    var coachWanted: Bool { settings.compositionCoach && settings.mode == .photo && !panoramaOn && !host.locked }
+
+    /// いま出している助言（1 つだけ）
+    private(set) var coachHint: String?
+    /// 直前に見た場面で出したい助言（2 回続けて同じなら出す。一瞬の動きで出さない）
+    @ObservationIgnored private var coachCandidate: String?
+    /// 助言ごとの、最後に出した時刻（同じ助言を続けて出さない）
+    @ObservationIgnored private var coachShown: [String: Date] = [:]
+    @ObservationIgnored private var coachHide: Task<Void, Never>?
+    /// 1 つの助言を出しておく秒数と、同じ助言を次に出すまでの秒数
+    static let coachShowSeconds = 3.0
+    static let coachRepeatSeconds = 12.0
+
+    /// 撮っている・録っている・数えているあいだは出さない
+    private var coachQuiet: Bool {
+        cam.recording || countdown != nil || nightProgress != nil || panoramaStatus != nil || bestShotBusy || burstCount != nil || !cam.running
+    }
+
+    private func coachObserved(_ o: CoachObservation) {
+        guard coachWanted, !coachQuiet else {
+            clearCoach()
+            return
+        }
+        let hint = Self.coachAdvice(o, tilt: level.flat ? nil : level.angle)
+        // 出している助言の場面でなくなったら消す
+        if let shown = coachHint, shown != hint { clearCoach() }
+        defer { coachCandidate = hint }
+        guard let hint, hint == coachCandidate, coachHint == nil else { return }
+        if let at = coachShown[hint], Date().timeIntervalSince(at) < Self.coachRepeatSeconds { return }
+        coachShown[hint] = Date()
+        coachHint = hint
+        coachHide?.cancel()
+        coachHide = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.coachShowSeconds))
+            guard !Task.isCancelled else { return }
+            self?.coachHint = nil
+        }
+    }
+
+    private func clearCoach() {
+        coachHide?.cancel()
+        coachHide = nil
+        coachHint = nil
+    }
+
+    /// 場面から助言を 1 つ選ぶ（傾き → 頭の上 → 端が切れている → 三分割の順）。言うことが無ければ nil。
+    /// tilt は水準器の傾き（度。正は右に傾いている）。画面が上か下を向いているときは nil
+    nonisolated static func coachAdvice(_ o: CoachObservation, tilt: Double?) -> String? {
+        if let t = tilt, abs(t) >= 1.5, abs(t) <= 10 {
+            // 10 度を超える傾きは、わざと傾けていると見て何も言わない
+            return t > 0 ? "少し右に傾いています" : "少し左に傾いています"
+        }
+        // 顔の上の端が画面の上の端に近い（頭の上が切れる・詰まる）
+        if o.faces.contains(where: { $0.maxY > 0.95 && $0.height < 0.5 }) {
+            return "頭の上が詰まっています"
+        }
+        guard let s = o.subject else { return nil }
+        let area = s.width * s.height
+        // 画面の大半を占める物・小さすぎる物は、端や位置を言わない
+        guard area >= 0.02, area <= 0.6 else { return nil }
+        if (s.minX < 0.02 || s.maxX > 0.98) && s.width < 0.8 {
+            return "被写体の端が切れています"
+        }
+        // 目立つ物が 1 つで小さめのとき、横の位置が中央でも三分割の線でもなければ
+        guard o.subjectCount == 1, area <= 0.35 else { return nil }
+        let x = s.midX
+        let fromCenter = abs(x - 0.5)
+        let fromThird = min(abs(x - 1.0 / 3), abs(x - 2.0 / 3))
+        if fromCenter > 0.08 && fromThird > 0.07 {
+            return "被写体を三分割の線に寄せると落ち着きます"
+        }
+        return nil
+    }
+
     // MARK: - パノラマ（F45）
 
     /// パノラマを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
@@ -1194,7 +1275,7 @@ final class CameraModel {
     static let astroSeconds = 15.0
 
     /// 端末が止まっているかを見るか（カメラが動いていて、使う撮り方を選んでいるあいだだけ）
-    var motionWanted: Bool { cam.running && (longExposureOn || nightOn) }
+    var motionWanted: Bool { cam.running && (longExposureOn || nightOn || coachWanted) }
 
     /// コマを集めているあいだの様子（集めていなければ nil）
     struct StackProgress: Equatable {

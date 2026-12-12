@@ -47,7 +47,7 @@
 - 2026-12-11〜12 の追加：横向きで記号を回す（ビルド 48、App/Screens/RotatesWithDevice.swift）、写りの録画は 1080p でも 30fps まで（48）、
   設定の 6 つ F37・レンズの汚れ F38・AirPods でシャッター F39（49）、被写体の追従 F40（50）、夜（重ね撮り）F41（App/Camera/NightStack.swift・NightKernels.metal）。
   どれも実機では確かめていない。確かめることは docs/03 の P32〜P49。ほかのアプリのコードは使っていない（考え方だけ参考）。
-- F43〜F47（ほかのカメラの機能を参考に、考え方だけ）：F43 長時間露光（App/Camera/NightStack.swift の StackPlan）・F44 ベストショット（App/Camera/BestShot.swift）・F45 パノラマ（App/Camera/Panorama.swift。モードの列）・F46 星空（夜で三脚を検出すると 15 秒）を実装した。実機では何も確かめていない。確かめることは docs/03 の P54〜。
+- F43〜F47（ほかのカメラの機能を参考に、考え方だけ）：F43 長時間露光（App/Camera/NightStack.swift の StackPlan）・F44 ベストショット（App/Camera/BestShot.swift）・F45 パノラマ（App/Camera/Panorama.swift。モードの列）・F46 星空（夜で三脚を検出すると 15 秒）・F47 構図のアドバイス（App/Camera/CompositionCoach.swift。設定の構図の線）を実装した。実機では何も確かめていない。確かめることは docs/03 の P54〜P63・P67〜P78。
 - F49 HDR と奥行きを残す（写真を書き直すときにゲインマップ・マットを引き継ぐ。App/Camera/PhotoAux.swift）、F50 音楽を止めずに録画（設定の「録音」）：実装した。実機では何も確かめていない。docs/03「F49」「F50」。
 - アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
 

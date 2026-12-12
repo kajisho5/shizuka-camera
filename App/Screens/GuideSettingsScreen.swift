@@ -15,6 +15,12 @@ struct GuideSettingsScreen: View {
                     .foregroundStyle(Theme.secondaryText)
             }
             Section {
+                Toggle("構図のアドバイス", isOn: $settings.compositionCoach)
+            } footer: {
+                Text("写真のプレビューで、傾き・頭の上の余白・端が切れていないか・被写体の位置を見て、短い助言を 1 つだけ少しのあいだ出します。計算は端末の中だけで行います。撮っているあいだとパノラマでは出しません。")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Section {
                 ForEach(GuideLine.allCases) { line in
                     let selected = settings.guideLine == line
                     // 向きは選んでいる行の中に出す（行を分けない）

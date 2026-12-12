@@ -257,6 +257,8 @@ struct CaptureConfig: Equatable {
     var bestShot = false
     /// パノラマ（F45）：写真で、撮っているあいだコマを受け取る出力をつなぐ
     var panorama = false
+    /// 構図のアドバイス（F47）：写真で、画面の大きさのコマを受け取る出力をつなぐ
+    var coach = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

@@ -154,6 +154,8 @@ struct CameraScreen: View {
         .onChange(of: settings.night) { _, _ in model.applyConfig() }
         .onChange(of: settings.longExposure) { _, _ in model.applyConfig() }
         .onChange(of: settings.bestShot) { _, _ in model.applyConfig() }
+        // 構図のアドバイス（F47）
+        .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
@@ -740,6 +742,15 @@ struct CameraScreen: View {
                     if let t = portraitHint {
                         chip(Text(t))
                     }
+                    // 構図のアドバイス（F47）：1 つだけ、少しのあいだ出して消える
+                    ZStack {
+                        if let h = model.coachHint, model.notice == nil, !isVideo {
+                            chip(Text(h))
+                                .transition(.opacity)
+                                .accessibilityLabel("構図のアドバイス、\(h)")
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
                     if model.panoramaOn && model.panoramaStatus == nil && model.cam.running && model.notice == nil {
                         chip(Label("縦に持って押し、右へ動かします", systemImage: "arrow.right"))
                     }
