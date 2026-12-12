@@ -150,6 +150,7 @@ struct CameraScreen: View {
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.night) { _, _ in model.applyConfig() }
         .onChange(of: settings.longExposure) { _, _ in model.applyConfig() }
+        .onChange(of: settings.bestShot) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
@@ -427,7 +428,7 @@ struct CameraScreen: View {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
         // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する
         if !isVideo && model.framePhotoOn {
-            let name = model.nightOn ? "夜" : "長時間露光"
+            let name = model.nightOn ? "夜" : model.framePhotoName ?? ""
             let w = model.cam.nightWidth, h = model.cam.nightHeight
             guard w > 0, h > 0 else { return name }
             return "\(name) \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"

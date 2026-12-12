@@ -270,12 +270,13 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
-    /// やめる（保存しない）。reason があれば失敗として伝え、無ければ「やめた」と伝える
-    func cancel(reason: String? = nil) {
+    /// やめる（保存しない）。because があれば失敗として伝え、無ければ「やめた」と伝える。
+    /// because は理由（「カメラが止まった」など）。知らせは「〜ので、夜（重ね撮り）をやめました」のように撮り方の名前を入れて作る
+    func cancel(because: String? = nil) {
         queue.async {
             guard let job = self.job else { return }
             self.job = nil
-            job.finished(reason.map { .failure($0) } ?? .cancelled)
+            job.finished(because.map { .failure("\($0)ので、\(job.plan.name)をやめました") } ?? .cancelled)
         }
     }
 

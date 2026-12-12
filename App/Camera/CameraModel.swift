@@ -149,7 +149,7 @@ final class CameraModel {
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
-                             night: nightOn, longExposure: longExposureOn)
+                             night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -1006,6 +1006,10 @@ final class CameraModel {
             takeStack(.night)
             return
         }
+        if bestShotOn {
+            takeBestShot()
+            return
+        }
         if longExposureOn {
             // 止まっていれば（三脚・置いた状態）位置を合わせない。合わせる補間で柔らかくならず、計算も軽い
             let still = level.stillSeconds >= Self.stillForLongExposure
@@ -1066,8 +1070,49 @@ final class CameraModel {
     /// 夜と同時には選べない（選ぶときに片方を外す。両方が残っていたら夜を使う）
     var longExposureOn: Bool { nightAllowed && settings.longExposure && !nightOn }
 
-    /// プレビューと同じ流れのコマから写真を作る撮り方（夜・長時間露光）。写真の出力を使わず、写り・LUT・連写・48MP を使わない
-    var framePhotoOn: Bool { nightOn || longExposureOn }
+    /// いまベストショット（F44）で撮るか。夜と同じ条件で、夜・長時間露光を選んでいないとき
+    var bestShotOn: Bool { nightAllowed && settings.bestShot && !nightOn && !longExposureOn }
+
+    /// プレビューと同じ流れのコマから写真を作る撮り方（夜・長時間露光・ベストショット）。写真の出力を使わず、写り・LUT・連写・48MP を使わない
+    var framePhotoOn: Bool { nightOn || longExposureOn || bestShotOn }
+
+    /// コマから写真を作る撮り方の名前（記録形式のシートと説明に出す）。使っていなければ nil
+    var framePhotoName: String? {
+        if nightOn { return "夜（重ね撮り）" }
+        if longExposureOn { return "長時間露光" }
+        if bestShotOn { return "ベストショット" }
+        return nil
+    }
+
+    /// ベストショットで選んでいる最中（押してから保存に回すまで）
+    private(set) var bestShotBusy = false
+
+    /// ベストショット（F44）：押した前後のコマから 1 枚を選んで保存する
+    private func takeBestShot() {
+        guard !bestShotBusy else { return }
+        guard cam.bestShotReady else {
+            show(notice: "ベストショットの準備ができていません")
+            return
+        }
+        inFlight += 1
+        bestShotBusy = true
+        let style = currentStyle()
+        engine.captureBestShot { [weak self] result in
+            guard let self else { return }
+            self.bestShotBusy = false
+            switch result {
+            case .done(let photo, let candidates, let faces):
+                self.signalCaptured()
+                self.show(notice: faces ? "\(candidates) 枚から、顔の写りとぶれで選びました" : "\(candidates) 枚から、ぶれのいちばん少ない 1 枚を選びました")
+                Task { await self.finish(photo, style) }
+            case .failure(let text):
+                self.inFlight -= 1
+                self.show(notice: text)
+            case .cancelled:
+                self.inFlight -= 1
+            }
+        }
+    }
 
     /// 長時間露光で「止まっている」とみなす秒数（これだけ続けて止まっていたら位置を合わせない）
     static let stillForLongExposure = 0.5

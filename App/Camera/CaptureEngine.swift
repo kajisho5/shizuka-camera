@@ -122,6 +122,8 @@ struct CameraState: Equatable {
     /// 夜で保存する大きさ（受け取るコマの大きさ。縦横比の切り抜きの前）
     var nightWidth = 0
     var nightHeight = 0
+    /// ベストショット（F44）のコマを受け取れる（出力をつないだ）
+    var bestShotReady = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -203,6 +205,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var timelapseRecording = false
     /// 夜（重ね撮り。F41）
     let night = NightStacker()
+    /// ベストショット（F44）
+    let bestShot = BestShotPicker()
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
     /// device は固定したカメラ（戻すときは、そのカメラに戻す）。custom は長時間露光（F43）でシャッター速度を長くした
     private var nightLocks: (device: AVCaptureDevice, exposure: Bool, custom: Bool, whiteBalance: Bool, focus: Bool)?
@@ -400,7 +404,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
             self.wantsRunning = false
-            self.night.cancel(reason: "カメラが止まったので、夜（重ね撮り）をやめました")
+            self.night.cancel(because: "カメラが止まった")
+            self.bestShot.cancel(because: "カメラが止まった")
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -574,7 +579,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
     private func applyMirroring(front mirrored: Bool) {
-        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output]
+        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output, bestShot.output]
         for o in outputs where session.outputs.contains(o) {
             guard let conn = o.connection(with: .video), conn.isVideoMirroringSupported else { continue }
             conn.automaticallyAdjustsVideoMirroring = false
@@ -946,8 +951,30 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
             }
         } else if session.outputs.contains(night.output) {
-            night.cancel(reason: "撮り方が変わったので、夜（重ね撮り）をやめました")
+            night.cancel(because: "撮り方が変わった")
             session.removeOutput(night.output)
+        }
+        // ベストショット（F44）：写真のあいだ、コマを受け取り続ける出力をつなぐ（押す前のコマも選べるように。写真の出力は使わない）
+        let wantBestShot = c.bestShot && c.mode == .photo && !portrait
+        if wantBestShot {
+            if !session.outputs.contains(bestShot.output), session.canAddOutput(bestShot.output) {
+                session.addOutput(bestShot.output)
+            }
+            if session.outputs.contains(bestShot.output) {
+                bestShot.configureFormat()
+                if let conn = bestShot.output.connection(with: .video) {
+                    if conn.isVideoStabilizationSupported, conn.preferredVideoStabilizationMode != .off {
+                        // 夜と同じく、手ぶれ補正の切り抜きで画角を変えない
+                        conn.preferredVideoStabilizationMode = .off
+                    }
+                    // 熱いあいだはコマを流さない（撮るときに理由を出す）
+                    conn.isEnabled = !state.hot
+                }
+                bestShot.reset()
+            }
+        } else if session.outputs.contains(bestShot.output) {
+            bestShot.cancel(because: "撮り方が変わった")
+            session.removeOutput(bestShot.output)
         }
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
@@ -1364,10 +1391,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
 
         state.nightReady = wantNight && session.outputs.contains(night.output) && night.output.connection(with: .video) != nil
+        state.bestShotReady = wantBestShot && session.outputs.contains(bestShot.output) && bestShot.output.connection(with: .video) != nil
+        if state.bestShotReady { applyBestShotAngle() }
         // 受け取るコマの大きさ。出力の設定に出ていなければフォーマットの寸法（元の大きさで受け取る設定にしているため）
-        if state.nightReady {
+        // ベストショット（F44）も同じ大きさのコマから 1 枚を選ぶ（長い辺 4032 まで）
+        if state.nightReady || state.bestShotReady {
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-            let size = night.frameSize ?? NightStacker.capped(width: Int(dims.width), height: Int(dims.height))
+            let size = (state.nightReady ? night.frameSize : nil) ?? NightStacker.capped(width: Int(dims.width), height: Int(dims.height))
             state.nightWidth = max(size.width, size.height)
             state.nightHeight = min(size.width, size.height)
         } else {
@@ -1646,6 +1676,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // 撮る向きを固定しているあいだ（F33）は、持ち方が変わっても固定した向きのまま
                 let angle = self.lockedAngle ?? r.videoRotationAngleForHorizonLevelCapture
                 self.lut.set(captureAngle: angle)
+                self.applyBestShotAngle()
                 let cb = self.onCaptureAngle
                 Task { @MainActor in cb?(Double(angle)) }
             }
@@ -1951,6 +1982,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
                 self.lut.set(light: hot)
+                // ベストショット（F44）は熱いあいだコマを流さない
+                if self.state.bestShotReady, let conn = self.bestShot.output.connection(with: .video) {
+                    conn.isEnabled = !hot
+                    if hot { self.bestShot.reset() }
+                }
                 self.publish()
             }
         }
@@ -1964,7 +2000,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let err = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
             self.queue.async {
                 // 止まったカメラでは夜（F41）のコマが集まらない
-                if !self.session.isRunning { self.night.cancel(reason: "カメラが止まったので、夜（重ね撮り）をやめました") }
+                if !self.session.isRunning {
+                    self.night.cancel(because: "カメラが止まった")
+                    self.bestShot.cancel(because: "カメラが止まった")
+                }
                 // メディアの仕組みが作り直されたときは動かし直す（アプリがカメラを使っているときだけ）
                 if err?.code == .mediaServicesWereReset, self.wantsRunning, !self.session.isRunning {
                     self.session.startRunning()
@@ -1979,7 +2018,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
-                self.night.cancel(reason: "カメラが中断されたので、夜（重ね撮り）をやめました")
+                self.night.cancel(because: "カメラが中断された")
+                self.bestShot.cancel(because: "カメラが中断された")
                 self.state.running = false
                 self.publish()
             }
@@ -2547,6 +2587,33 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 夜（重ね撮り）をやめる（保存しない）
     func cancelNight() {
         night.cancel()
+    }
+
+    // MARK: - ベストショット（F44）
+
+    /// ベストショットのコマを記録の向き（写真と同じ）で受け取る。向きが変わったら、前の向きで写したコマは捨てる（キューの上で）
+    private func applyBestShotAngle() {
+        guard state.bestShotReady, let conn = bestShot.output.connection(with: .video),
+              let angle = recordAngle(), conn.isVideoRotationAngleSupported(angle), conn.videoRotationAngle != angle else { return }
+        conn.videoRotationAngle = angle
+        bestShot.reset()
+    }
+
+    /// 押した前後のコマから 1 枚を選ぶ。写真の出力は使わない（シャッターの音の経路を通らない）。done はメインスレッド
+    func captureBestShot(done: @escaping @MainActor (BestShotResult) -> Void) {
+        queue.async {
+            guard self.state.bestShotReady, self.session.isRunning else {
+                Task { @MainActor in done(.failure("ベストショットの準備ができていません")) }
+                return
+            }
+            guard !self.state.hot else {
+                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてからベストショットを使ってください")) }
+                return
+            }
+            self.bestShot.capture { result in
+                Task { @MainActor in done(result) }
+            }
+        }
     }
 
     /// 集めるあいだ、明るさ・色・ピントを今のまま固定する（コマごとに変わると、違う所として重ねられなくなる）。

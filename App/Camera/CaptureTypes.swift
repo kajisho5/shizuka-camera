@@ -251,6 +251,8 @@ struct CaptureConfig: Equatable {
     var night = false
     /// 長時間露光（F43）：夜と同じ出力と重ねる仕組みで、コマを全部平均する
     var longExposure = false
+    /// ベストショット（F44）：写真で、コマを受け取り続ける出力をつなぐ（押した前後のコマから選ぶ）
+    var bestShot = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

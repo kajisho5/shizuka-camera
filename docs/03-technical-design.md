@@ -1302,3 +1302,28 @@ deliversPreviewSizedOutputBuffers・videoSettings・availableVideoPixelFormatTyp
 - P57 明るさ：撮る前と撮ったあとで明るさが変わらないか（シャッター速度を長くしても ISO を下げて同じ明るさか）。終わったあと明るさが自動に戻っているか。プロの手動の明るさで撮ると、その値のままか。
 - P58 そのほか：1・4 秒の切り替え、やめる・2 回目のシャッターでやめられ何も保存されないか、夜と長時間露光を交互に選ぶと片方が外れるか、ProRAW を選ぶと外れるか、水準器を出していなくても「止まっている」が効くか（三脚で位置合わせをしない＝早く終わる）。
 
+## F44 ベストショット（2026-12-12。実装した。実機での確認待ち）
+
+作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：
+
+- 設定は AppSettings.bestShot（"camera.bestShot"、既定オフ）。CameraModel.bestShotOn（夜と同じ条件で、夜・長時間露光がオフのとき）→ CaptureConfig.bestShot。
+  framePhotoOn（夜・長時間露光・ベストショット）で、標準の大きさ・写り／LUT なし・連写なしを夜と同じに当てる。拡張・プリセットには入れない。
+- BestShotPicker（App/Camera/BestShot.swift）：自分の AVCaptureVideoDataOutput（420f・元の大きさ・手ぶれ補正 off・前のカメラの左右は applyMirroring）。
+  記録の向きは connection.videoRotationAngle を recordAngle() にそろえ、向きが変わったら写したコマを捨てる（RotationCoordinator の観察から applyBestShotAngle）。
+  受け取ったコマは 1/6 秒ごとに自分のプール（CVPixelBufferPoolCreatePixelBufferWithAuxAttributes の kCVPixelBufferPoolAllocationThresholdKey で最大 11 枚）に写し、
+  写すついでに Y の面でラプラシアンの分散を測る。押した時刻は「最後に届いたコマの時刻」（カメラの時計どうしで比べる）。押してから 0.5 秒のコマが届いたら、
+  押す前 1 秒からのコマを VNDetectFaceCaptureQualityRequest で測り（顔が無い・測れないコマは顔の点なし）、点の高いコマを Display P3 の 8bit → HEIC（NightStacker.heif）にする。
+  選んでいるあいだはコマを写さない。熱いあいだは connection を止める。
+- 保存は CameraModel.finish（縦横比の切り抜き・撮影場所はふつうの写真と同じ）。
+
+Apple の資料で確かめたこと：VNDetectFaceCaptureQualityRequest（iOS 13〜。faceCaptureQuality は 0〜1 で、同じ人のコマどうしを比べる値）、
+CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAllocationThresholdKey（上限を超えると kCVReturnWouldExceedAllocationThreshold）。
+
+確かめること（iPhone で）：
+
+- P59 無音：ベストショットで撮るとき、音が鳴らないか（消音スイッチのオン・オフ）。
+- P60 選び方：人を撮って、押した瞬間にまばたきしてもらう。目を閉じていない 1 枚が保存されるか。手を振りながら押して、ぶれの少ないコマが選ばれるか。知らせの枚数がおおむね 9 か。
+- P61 押す前：動いている物（走る子ども役の人・ペット）で、押す少し前の良いコマが選ばれることがあるか（押した瞬間より前の写真が保存されることがあるか）。
+- P62 メモリと熱：オンにしたまま 5 分待つ・続けて 20 回撮る。落ちないか、熱くならないか、電池の減りが大きすぎないか。熱いときに理由が出るか。
+- P63 向き：縦・横持ち、前のカメラ（左右の向き）で、保存した写真の向きが正しいか。持ち替えた直後に押しても横倒しの写真が出ないか。
+
