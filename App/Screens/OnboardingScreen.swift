@@ -9,8 +9,14 @@ struct OnboardingScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     VStack(spacing: 8) {
-                        // サイトの LP と同じしるし（インクの粒の輪と文字）。読み上げは「Sotto」
-                        BrandMark(size: 180)
+                        // Sotto のしるし：Blender で描いたレンズ（design/mark/render_lens.py。明るい画面は白い鏡筒、暗い画面は黒い鏡筒）
+                        Image("SottoLens")
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 180, height: 180)
+                            .accessibilityLabel("Sotto")
+                            .accessibilityAddTraits(.isHeader)
                         Text("音を鳴らさずに撮るカメラです")
                             .font(.body)
                             .foregroundStyle(Theme.secondaryText)

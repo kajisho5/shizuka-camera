@@ -117,8 +117,7 @@ AUTO = {
   pro_h="もっと自分で決めたいときは",
   pro_p="画面左上の「プロ」に切り替えると、シャッター速度・ISO・フォーカス・ホワイトバランスを自分で決められます。",
   pro_a="Pro を見る",
-  ink_label="シャッターの「カシャ」という大きな音の波形が、しずかに平らな線になり、レンズの輪と Sotto の文字に集まる動き",
-  steps=["カシャ", "しーん", "Sotto"], pause="動きを止める",
+  mark_alt="Sotto のロゴ：白い鏡筒のカメラのレンズ。名前の輪に Sotto と SILENT の文字",
   lut_note="プロのときは、内蔵の 20 種類の LUT を当てて見ながら撮れます。ファイルアプリから .cube も読み込めます。",
  ),
  "en": dict(
@@ -139,8 +138,7 @@ AUTO = {
   pro_h="Want full control?",
   pro_p="Switch to Pro (プロ) at the top left to set shutter speed, ISO, focus and white balance yourself.",
   pro_a="See Pro",
-  ink_label="The loud waveform of a shutter click settles into a quiet flat line, then gathers into a lens ring and the word Sotto",
-  steps=["CLICK", "HUSH", "Sotto"], pause="Pause animation",
+  mark_alt="Sotto logo: a camera lens with a white barrel, with Sotto and SILENT on the name ring",
   lut_note="In Pro, you can shoot while monitoring through any of the 20 built-in LUTs. You can also import .cube files from the Files app.",
  ),
 }
@@ -176,11 +174,11 @@ def auto_page(lang):
     feats = "".join(f"<div><h3>{a}</h3><p>{b}</p></div>" for a, b in c["feats"])
     body = f"""<main class="lp">
 <section class="hero">
-  <figure class="ink plate">
-    <canvas role="img" aria-label="{c['ink_label']}"></canvas>
-    <ol class="steps" aria-hidden="true">{''.join(f'<li>{x}</li>' for x in c['steps'])}</ol>
-    <button class="pp" type="button" aria-pressed="false" aria-label="{c['pause']}" data-state="playing"></button>
-    <p class="msg" role="status" hidden></p>
+  <figure class="mark">
+    <picture>
+      <source type="image/webp" srcset="/sotto-lens-light-640.webp 640w, /sotto-lens-light-1024.webp 1024w" sizes="(min-width: 600px) 360px, 72vw">
+      <img src="/sotto-lens-light-640.png" width="640" height="640" alt="{c['mark_alt']}" fetchpriority="high">
+    </picture>
   </figure>
   <p class="kicker">{c['kicker']}</p>
   <h1>{c['h1']}</h1>

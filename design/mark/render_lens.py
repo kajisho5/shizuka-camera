@@ -219,6 +219,12 @@ bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 0, -0.6))
 paper = bpy.context.active_object
 pm, pb = pmat('paper', (236, 234, 230) if not dark else (14, 14, 16), rough=0.9)
 paper.data.materials.append(pm)
+# TRANSPARENT=1 のときは背景を抜き、置き台は影だけを残す（アプリと LP に重ねるため）
+TRANSPARENT = os.environ.get('TRANSPARENT') == '1'
+if TRANSPARENT:
+    paper.is_shadow_catcher = True
+    sc.render.film_transparent = True
+    sc.render.image_settings.color_mode = 'RGBA'
 
 # ---- 光（カメラには写らない光る板）----
 def softbox(name, loc, sx, sy, strength, col=(1, 1, 1)):
