@@ -3,7 +3,6 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 import Metal
-import Vision
 
 /// パノラマ（F45）の結果
 enum PanoramaResult {
@@ -22,7 +21,9 @@ struct PanoramaStatus: Equatable, Sendable {
 }
 
 /// パノラマ（F45）。縦に持って、押してから右へ動かす。プレビューと同じ流れのコマを AVCaptureVideoDataOutput で受け取り、
-/// 前のコマとのずれ（平行移動）を Vision で求めて、コマの中央の縦の帯を横に並べてつなぐ（つなぎ目は少し重ねて、なだらかに混ぜる）。
+/// 最後に貼ったコマ（手本）とのずれ（平行移動）を、明るさの濃淡を粗い画から細かい画へ 3 段で照らし合わせて求め、
+/// コマの中央の縦の帯を横に並べてつなぐ（つなぎ目は少し重ねて、なだらかに混ぜる）。
+/// ずれは 1 つ前のコマではなく手本と比べるので、コマごとの誤差が積み重ならない。向きの読み違いも起きない（自前で測るため）。
 /// 写真の出力（AVCapturePhotoOutput）は使わないので、シャッターの音の経路を通らない。
 ///
 /// 中央の帯だけを使うのは、レンズの端のゆがみと、近い物と遠い物の見え方の差（視差）を小さくするため。
@@ -40,6 +41,10 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     static let marginRatio = 0.1
     /// 位置が合わないコマが続いたら終える数
     static let maxMisses = 8
+    /// 次の帯を貼るまでに進む最小の幅（作業の幅に対する割合）。細い帯を何度も重ねると、つなぎ目が増えてにじむ
+    static let minAdvanceRatio = 0.1
+    /// 照らし合わせの違いの上限（明るさ 0〜255 の平均の差）。これより大きければ位置が合わなかったとする
+    static let maxMismatch = 24.0
 
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.panorama", qos: .userInitiated)
@@ -59,13 +64,17 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     /// 集めている（ほかのキューからも読める）
     var collecting: Bool { collectingLock.withLock { collectingValue } }
 
-    /// Vision の平行移動の読み方（向き・単位）。Apple の説明に座標の取り方が書かれていないので、
-    /// 夜（F41）と同じく組み合わせを試して、前のコマとの違いがいちばん小さいものを使い、はっきりしたら固定する
-    private struct Reading: Hashable {
-        var sx: Double
-        var sy: Double
-        var normalized: Bool
-        static let all: [Reading] = [1.0, -1.0].flatMap { x in [1.0, -1.0].flatMap { y in [false, true].map { Reading(sx: x, sy: y, normalized: $0) } } }
+    /// 照らし合わせに使う明るさだけの画（上が 0 行目）
+    fileprivate struct Gray {
+        let w: Int
+        let h: Int
+        var p: [UInt8]
+    }
+
+    /// 手本：最後に貼ったコマの明るさの画（細かい順に 3 段）と、その位置
+    private struct Anchor {
+        let pyramid: [Gray]
+        let position: SIMD2<Double>
     }
 
     private final class Job {
@@ -82,9 +91,10 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         /// つないだ画（BGRA・Display P3。上が 0 行目）
         var canvas: UnsafeMutablePointer<UInt8>?
         var canvasWidth = 0, canvasHeight = 0, margin = 0
-        /// 前のコマ（小さい画）
-        var previous: CVPixelBuffer?
-        var previousImage: CIImage?
+        /// 手本と、手本に対するいまのコマのずれ（小さい画の画素、右と下が正）・1 コマあたりの動き（次のコマの見当に使う）
+        var anchor: Anchor?
+        var relative = SIMD2<Double>(0, 0)
+        var velocity = SIMD2<Double>(0, 0)
         /// いちばん最近に位置が合ったコマ（作業の大きさ）と、その位置（Core Image の向き：右と上が正。最初のコマの左下が原点）
         var last: CVPixelBuffer?
         var position = SIMD2<Double>(0, 0)
@@ -92,7 +102,6 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         var placed = 0
         /// どのコマも写っている行（上が 0）。最後にこの範囲で切り抜く
         var coveredTop = 0, coveredBottom = Int.max
-        var reading: Reading?
         var misses = 0
         var note: String?
         var lastWarning: String?
@@ -220,19 +229,22 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     // MARK: - つなぐ
 
     private func process(work: CVPixelBuffer, small: CVPixelBuffer, job: Job) {
-        let smallImage = CIImage(cvPixelBuffer: small, options: [.colorSpace: NSNull()])
-        guard let previous = job.previous, let previousImage = job.previousImage else {
-            // 最初のコマ：左端から中央までを置く
+        guard let pyramid = Self.pyramid(small) else {
+            fail(job, "コマを読めませんでした")
+            return
+        }
+        guard let anchor = job.anchor else {
+            // 最初のコマ：左端から中央までを置き、手本にする
             let half = Int(job.work.width) / 2
             paste(work, job: job, from: 0, to: half)
             job.placed = half
-            job.previous = small
-            job.previousImage = smallImage
+            job.anchor = Anchor(pyramid: pyramid, position: .zero)
             job.last = work
             report(job, warning: nil)
             return
         }
-        guard let shift = translation(from: previous, previousImage: previousImage, to: small, image: smallImage, job: job) else {
+        // 見当：手本に対する前のずれ＋前の 1 コマの動き
+        guard let rel = Self.match(anchor.pyramid, pyramid, predict: job.relative + job.velocity) else {
             job.misses += 1
             if job.misses >= Self.maxMisses {
                 job.note = "位置を合わせられなくなったので、そこで終えました"
@@ -243,12 +255,13 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             return
         }
         job.misses = 0
-        // 小さい画のずれを作業の大きさに直して、このコマの位置にする
-        let k = job.work.width / job.small.width
-        let step = SIMD2<Double>(shift.x * Double(k), shift.y * Double(k))
-        job.position += step
-        job.previous = small
-        job.previousImage = smallImage
+        job.velocity = rel - job.relative
+        job.relative = rel
+        // 小さい画のずれを作業の大きさに直して、このコマの位置にする（Core Image の向きなので上下は逆）
+        let k = Double(job.work.width / job.small.width)
+        let position = anchor.position + SIMD2<Double>(rel.x * k, -rel.y * k)
+        let step = position - job.position
+        job.position = position
         job.last = work
         let w = Double(job.work.width)
         var warning: String?
@@ -261,9 +274,9 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             return
         }
         if abs(job.position.y) > Double(job.margin) / 2 { warning = "上下にずれています。まっすぐ動かしてください" }
-        // このコマの中央の縦の線まで置く（前に置いた所から先だけ）
+        // このコマの中央の縦の線まで置く（前に置いた所から、決めた幅以上に進んだときだけ）
         let center = Int((job.position.x + w / 2).rounded())
-        if center > job.placed + 2 {
+        if center >= job.placed + Int(w * Self.minAdvanceRatio) {
             let start = job.placed - Self.feather
             if Double(start) < job.position.x {
                 // 前に置いた所が、このコマの左端より左にある（速く動かしすぎて、間を埋めるコマが無い）
@@ -273,68 +286,128 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             }
             paste(work, job: job, from: start, to: min(center, job.canvasWidth))
             job.placed = min(center, job.canvasWidth)
+            // 貼ったコマを次の手本にする（誤差を積み重ねない）
+            job.anchor = Anchor(pyramid: pyramid, position: position)
+            job.relative = .zero
             if job.placed >= job.canvasWidth - Int(w / 2) {
                 // 上限の幅に届いた（最後のコマの右半分を置く分を残して終える）
                 complete(job)
                 return
             }
+        } else if abs(rel.x) > Double(job.small.width) * 0.35 {
+            // 貼らないまま手本から離れた（左へ戻ったなど）。重なりが減って合わせにくくなるので、手本を今のコマに替える
+            job.anchor = Anchor(pyramid: pyramid, position: position)
+            job.relative = .zero
         }
         report(job, warning: warning)
     }
 
-    /// 前のコマ → このコマのずれ（小さい画の画素。このコマを動かすと前のコマに重なる量）。取れなければ nil
-    private func translation(from previous: CVPixelBuffer, previousImage: CIImage, to current: CVPixelBuffer, image: CIImage, job: Job) -> SIMD2<Double>? {
-        // VNTranslationalImageRegistrationRequest（iOS 11〜）。handler の画（前のコマ）に、targeted の画（このコマ）を合わせる平行移動
-        // https://developer.apple.com/documentation/vision/vntranslationalimageregistrationrequest
-        let handler = VNImageRequestHandler(cvPixelBuffer: previous, options: [:])
-        let request = VNTranslationalImageRegistrationRequest(targetedCVPixelBuffer: current, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            // 手がかりの少ない場面（空・白い壁）で取れない。そのコマは位置が合わなかったものとして数える
-            return nil
+    // MARK: - 照らし合わせ
+
+    /// 小さい画（BGRA）から、明るさだけの画を細かい順に 3 段（元・1/2・1/4）作る
+    private static func pyramid(_ pb: CVPixelBuffer) -> [Gray]? {
+        guard CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), row = CVPixelBufferGetBytesPerRow(pb)
+        let src = base.assumingMemoryBound(to: UInt8.self)
+        var p = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let r = src + y * row
+            for x in 0..<w {
+                let b = Int(r[x * 4]), g = Int(r[x * 4 + 1]), rr = Int(r[x * 4 + 2])
+                p[y * w + x] = UInt8((rr * 77 + g * 150 + b * 29) >> 8)
+            }
         }
-        guard let t = request.results?.first?.alignmentTransform else { return nil }
-        let size = job.small
-        let candidates = job.reading.map { [$0] } ?? Reading.all
-        var scored: [(reading: Reading, shift: SIMD2<Double>, score: Double)] = []
-        for r in candidates {
-            var v = SIMD2<Double>(Double(t.tx) * r.sx, Double(t.ty) * r.sy)
-            if r.normalized { v *= SIMD2<Double>(Double(size.width), Double(size.height)) }
-            // 1 コマで半分以上・上下に 1/4 以上は動かない（それより大きいのは読み違い）
-            guard abs(v.x) < Double(size.width) / 2, abs(v.y) < Double(size.height) / 4,
-                  let s = difference(previousImage, image, shift: v) else { continue }
-            scored.append((r, v, s))
+        var levels = [Gray(w: w, h: h, p: p)]
+        for _ in 0..<2 {
+            let g = levels[levels.count - 1]
+            let hw = g.w / 2, hh = g.h / 2
+            guard hw >= 16, hh >= 16 else { break }
+            var q = [UInt8](repeating: 0, count: hw * hh)
+            for y in 0..<hh {
+                for x in 0..<hw {
+                    let i = (y * 2) * g.w + x * 2
+                    q[y * hw + x] = UInt8((Int(g.p[i]) + Int(g.p[i + 1]) + Int(g.p[i + g.w]) + Int(g.p[i + g.w + 1]) + 2) >> 2)
+                }
+            }
+            levels.append(Gray(w: hw, h: hh, p: q))
         }
-        guard let best = scored.min(by: { $0.score < $1.score }), best.score < 0.12 else { return nil }
-        if job.reading == nil {
-            // 動きがはっきりしていて、向きを逆に読んだものより十分に違いが小さければ、その読み方に固定する
-            let flipped = scored.filter { $0.reading.sx != best.reading.sx && $0.reading.normalized == best.reading.normalized }.map(\.score).min()
-            if abs(best.shift.x) > 4, let flipped, best.score < flipped * 0.8 { job.reading = best.reading }
-        }
-        return best.shift
+        return levels
     }
 
-    /// 前のコマと、shift だけ動かしたこのコマの、重なる所の違いの平均（0〜1）。重なりが小さすぎれば nil
-    private func difference(_ previous: CIImage, _ current: CIImage, shift: SIMD2<Double>) -> Double? {
-        let moved = current.transformed(by: CGAffineTransform(translationX: shift.x, y: shift.y))
-        let overlap = previous.extent.intersection(moved.extent).insetBy(dx: 4, dy: 4).integral
-        guard !overlap.isNull, overlap.width > previous.extent.width * 0.25, overlap.height > previous.extent.height * 0.5 else { return nil }
-        let diff = CIFilter.differenceBlendMode()
-        diff.inputImage = moved
-        diff.backgroundImage = previous
-        let avg = CIFilter.areaAverage()
-        avg.inputImage = diff.outputImage
-        avg.extent = overlap
-        guard let out = avg.outputImage else { return nil }
-        var px = SIMD4<Float>(repeating: 0)
-        withUnsafeMutableBytes(of: &px) { buf in
-            guard let base = buf.baseAddress else { return }
-            context.render(out, toBitmap: base, rowBytes: 16, bounds: CGRect(x: out.extent.minX, y: out.extent.minY, width: 1, height: 1),
-                           format: .RGBAf, colorSpace: nil)
+    /// a と、(dx, dy) だけ動かした b の重なる所の、明るさの差の平均。重なりが小さすぎれば nil。
+    /// b の (u, v) が a の (u + dx, v + dy) に重なる。step は数える画素の間かく（粗く数えて速くする）
+    private static func cost(_ a: Gray, _ b: Gray, dx: Int, dy: Int, step: Int) -> Double? {
+        let x0 = max(0, dx), x1 = min(a.w, b.w + dx)
+        let y0 = max(0, dy), y1 = min(a.h, b.h + dy)
+        guard x1 - x0 >= a.w * 2 / 5, y1 - y0 >= a.h * 3 / 5 else { return nil }
+        var sum = 0, n = 0
+        a.p.withUnsafeBufferPointer { ap in
+            b.p.withUnsafeBufferPointer { bp in
+                var y = y0
+                while y < y1 {
+                    let ar = y * a.w, br = (y - dy) * b.w - dx
+                    var x = x0
+                    while x < x1 {
+                        let d = Int(ap[ar + x]) - Int(bp[br + x])
+                        sum += d < 0 ? -d : d
+                        n += 1
+                        x += step
+                    }
+                    y += step
+                }
+            }
         }
-        let v = Double(px.x + px.y + px.z) / 3
-        return v.isFinite ? v : nil
+        return n > 0 ? Double(sum) / Double(n) : nil
+    }
+
+    /// 手本 a に対する b のずれ（元の段の画素、右と下が正）。粗い段で広く探し、細かい段で詰め、最後に 1 画素より細かく補う。
+    /// 手がかりの少ない場面（空・白い壁）では見当に近いものを選ぶ。違いが大きすぎれば nil
+    private static func match(_ a: [Gray], _ b: [Gray], predict: SIMD2<Double>) -> SIMD2<Double>? {
+        let top = min(a.count, b.count) - 1
+        guard top >= 0 else { return nil }
+        let scale = Double(1 << top)
+        let ca = a[top], cb = b[top]
+        let px = Int((predict.x / scale).rounded()), py = Int((predict.y / scale).rounded())
+        // 粗い段：横は幅の 6 割、縦は高さの 1 割まで、見当からの距離に小さな重みを付けて探す
+        let rx = max(ca.w * 3 / 5, 4), ry = max(ca.h / 10, 2)
+        var best: (dx: Int, dy: Int, c: Double)?
+        for dy in -ry...ry {
+            for dx in -rx...rx {
+                guard let c = cost(ca, cb, dx: dx, dy: dy, step: 1) else { continue }
+                let penalty = 0.04 * Double(abs(dx - px) + abs(dy - py))
+                if best == nil || c + penalty < best!.c { best = (dx, dy, c + penalty) }
+            }
+        }
+        guard let coarse = best else { return nil }
+        var cur = (dx: coarse.dx, dy: coarse.dy)
+        var final = coarse.c
+        // 細かい段へ：2 倍して ±2 で詰める
+        for level in stride(from: top - 1, through: 0, by: -1) {
+            let cx = cur.dx * 2, cy = cur.dy * 2
+            var here: (dx: Int, dy: Int, c: Double)?
+            for oy in -2...2 {
+                for ox in -2...2 {
+                    guard let c = cost(a[level], b[level], dx: cx + ox, dy: cy + oy, step: 1) else { continue }
+                    if here == nil || c < here!.c { here = (cx + ox, cy + oy, c) }
+                }
+            }
+            guard let h = here else { return nil }
+            cur = (h.dx, h.dy)
+            final = h.c
+        }
+        guard final <= maxMismatch else { return nil }
+        // 1 画素より細かく：いちばん良い所と左右・上下の違いに放物線を当てはめる
+        var sub = SIMD2<Double>(Double(cur.dx), Double(cur.dy))
+        func vertex(_ l: Double?, _ c: Double, _ r: Double?) -> Double {
+            guard let l, let r else { return 0 }
+            let den = l - 2 * c + r
+            return den > 1e-6 ? max(-0.5, min(0.5, 0.5 * (l - r) / den)) : 0
+        }
+        sub.x += vertex(cost(a[0], b[0], dx: cur.dx - 1, dy: cur.dy, step: 1), final, cost(a[0], b[0], dx: cur.dx + 1, dy: cur.dy, step: 1))
+        sub.y += vertex(cost(a[0], b[0], dx: cur.dx, dy: cur.dy - 1, step: 1), final, cost(a[0], b[0], dx: cur.dx, dy: cur.dy + 1, step: 1))
+        return sub
     }
 
     /// 作業の大きさのコマ（いまの位置）から、パノラマの x が from..<to の列を置く。
