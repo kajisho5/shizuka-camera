@@ -2483,9 +2483,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             conn.isEnabled = true
             self.night.start(portrait: portrait, progress: { n, total in
                 Task { @MainActor in progress(n, total) }
-            }, finished: { [weak self] result in
-                self?.queue.async {
-                    guard let self else { return }
+            }, finished: { result in
+                self.queue.async {
                     self.unlockAfterNight()
                     if !self.night.collecting, let c = self.night.output.connection(with: .video) { c.isEnabled = false }
                 }

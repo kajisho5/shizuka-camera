@@ -190,8 +190,8 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let id = self.generation
             self.job = Job(id: id, target: Self.targetFrames, portrait: portrait, progress: progress, finished: finished)
             progress(0, Self.targetFrames)
-            self.queue.asyncAfter(deadline: .now() + Self.timeLimit) { [weak self] in
-                guard let self, let job = self.job, job.id == id, !job.finishing else { return }
+            self.queue.asyncAfter(deadline: .now() + Self.timeLimit) {
+                guard let job = self.job, job.id == id, !job.finishing else { return }
                 self.complete(job)
             }
         }
