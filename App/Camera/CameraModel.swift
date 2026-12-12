@@ -1200,7 +1200,11 @@ final class CameraModel {
     func resumeFromOverlay() {
         guard overlayPaused else { return }
         overlayPaused = false
-        // applyConfig が止めていたあいだの分（確認の表示・前後同時の左右と歪み補正）を渡してから動かす
+        // applyConfig が止めていたあいだの分（LUT・写り・タイムラプス・確認の表示・前後同時の左右と歪み補正）を渡してから動かす。
+        // 設定画面でプロ ↔ おまかせを替えたとき、動かし直す前に LUT の有無を渡しておく（start でも渡すが、組み直しより先に確実に渡すため）
+        pushTimelapse()
+        pushLUT()
+        pushLook()
         pushAssist()
         dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
         Task { await start() }
