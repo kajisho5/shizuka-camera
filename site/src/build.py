@@ -8,7 +8,7 @@ import hashlib, shutil
 
 SRC = Path(__file__).resolve().parent
 OUT = SRC.parent / "public"
-BASE = "https://shizuka-camera.seventh-well.com"
+BASE = "https://sotto.seventh-well.com"
 
 def ver(name):
     """キャッシュを確実に切り替えるための短い印（中身のハッシュ）"""
