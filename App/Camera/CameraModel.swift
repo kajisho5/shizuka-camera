@@ -56,6 +56,8 @@ final class CameraModel {
     private(set) var focusStamp = Date()
     /// 被写体の追従（F40）で追っている物の枠（画面の座標）。追っていなければ nil
     private(set) var trackedRect: CGRect?
+    /// 顔・体・犬猫の枠（F63。画面の座標）。出していなければ空
+    private(set) var subjectBoxes: [SubjectBox] = []
     /// プレビューの層（追っている物の位置を画面の座標に直すのに使う）
     @ObservationIgnored private weak var previewLayer: AVCaptureVideoPreviewLayer?
     /// タイマーのカウント中の残り秒
@@ -184,7 +186,8 @@ final class CameraModel {
                              contentAwareDistortion: settings.contentAwareDistortion,
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
-                             micChannels: micChannelsWanted, audioZoom: settings.audioZoom)
+                             micChannels: micChannelsWanted, audioZoom: settings.audioZoom,
+                             subjectBoxes: subjectBoxesWanted)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -784,6 +787,9 @@ final class CameraModel {
         }
         engine.onTracked = { [weak self] r in
             self?.tracked(r)
+        }
+        engine.onSubjects = { [weak self] list in
+            self?.subjectsSeen(list)
         }
         doc.onAutoCapture = { [weak self] in
             self?.takeDocument()
@@ -2017,6 +2023,36 @@ final class CameraModel {
 
     /// 追従（F40）で追っている物の範囲が届いた（メタデータの出力の座標）。画面の座標の枠にして出し、
     /// 明るさを測る場所をその中心（カメラの座標）に寄せる
+    /// 顔・体・犬猫の枠（F63）を出すか：設定（プロのときだけ／いつも）。前後同時・ロック中の拡張では出さない
+    var subjectBoxesWanted: Bool {
+        guard !wantsDual, !host.locked else { return false }
+        switch settings.subjectBoxes {
+        case .off: return false
+        case .pro: return proActive
+        case .always: return true
+        }
+    }
+
+    /// 見つけた顔・体・犬猫を画面の座標に直す（F63）
+    private func subjectsSeen(_ list: [DetectedSubject]) {
+        guard cam.subjectBoxes, !dualRunning, let layer = previewLayer else {
+            if !subjectBoxes.isEmpty { subjectBoxes = [] }
+            return
+        }
+        subjectBoxes = list.enumerated().compactMap { i, s in
+            let r = layer.layerRectConverted(fromMetadataOutputRect: s.bounds)
+            guard r.width > 0, r.height > 0 else { return nil }
+            return SubjectBox(id: i, rect: r, kind: s.kind, objectID: s.objectID)
+        }
+    }
+
+    /// タップした所にある枠（重なっていれば小さいほう。顔は体の中にあるので顔を選ぶ）。少し外れても拾う
+    private func subjectBox(at p: CGPoint) -> SubjectBox? {
+        guard cam.subjectBoxes, !dualRunning else { return nil }
+        return subjectBoxes.filter { $0.rect.insetBy(dx: -12, dy: -12).contains(p) }
+            .min { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
+    }
+
     private func tracked(_ r: CGRect?) {
         guard let r, let layer = previewLayer, !dualRunning else {
             trackedRect = nil
@@ -2040,6 +2076,19 @@ final class CameraModel {
             // ロック中のタップは解除（F4）
             focusPoint = nil
             engine.unlock()
+            return
+        }
+        // 顔・体・犬猫の枠（F63）をタップしたら、その物にピントと明るさを合わせる。
+        // シネマティックは見つけた物の番号で追う（カメラが物を追い続ける）。ほかは枠の中心で合わせる（プロの追従（F40）がオンならその物を追う）
+        if let box = subjectBox(at: viewPoint), let layer = previewLayer {
+            let center = CGPoint(x: box.rect.midX, y: box.rect.midY)
+            focusPoint = center
+            focusStamp = Date()
+            if cam.cinematic && box.objectID >= 0 {
+                engine.focusCinematic(objectID: box.objectID)
+            } else {
+                engine.focus(at: layer.captureDevicePointConverted(fromLayerPoint: center), lock: false)
+            }
             return
         }
         focusPoint = viewPoint
@@ -2198,4 +2247,14 @@ private final class ReadinessWatcher: NSObject, AVCapturePhotoOutputReadinessCoo
                               captureReadinessDidChange captureReadiness: AVCapturePhotoOutput.CaptureReadiness) {
         MainActor.assumeIsolated { onChange(captureReadiness) }
     }
+}
+
+/// 画面に出す顔・体・犬猫の枠（F63）
+struct SubjectBox: Identifiable, Equatable {
+    let id: Int
+    /// 画面の座標
+    let rect: CGRect
+    let kind: DetectedSubject.Kind
+    /// 見つけた物の番号（シネマティックでピントを合わせる。無ければ −1）
+    let objectID: Int
 }

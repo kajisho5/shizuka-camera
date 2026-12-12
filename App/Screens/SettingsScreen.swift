@@ -345,6 +345,7 @@ private struct ShootingRulesSection: View {
         if showsBasic {
             t += "録画中の自動の写真は、録画中の白い丸のボタンと同じ写真を決まった間隔で撮ります（タイムラプスでは撮りません）。鏡のまま保存をオフにすると、前のカメラの写真とビデオを実際の左右で保存します（画面は鏡のまま。前後同時は画面も保存と同じ左右）。"
             if smudgeSupported { t += "レンズの汚れは 1 分ごとに調べ、汚れていそうなときに 1 回知らせます。" }
+            t += "顔・体・犬猫の枠は、写真（ポートレート以外）・ビデオ・シネマティックで、見つけた物に薄い枠を出します。枠をタップすると、その物にピントと明るさを合わせます。"
         }
         if showsAdvanced {
             t += "色の固定は、色が自動のときに効き、録画を止めると自動に戻ります。コマが落ちたときの動きは、LUT・写り・シネマティック・前後同時の録画で効きます。"
@@ -366,6 +367,10 @@ private struct ShootingRulesSection: View {
                 }
                 .pickerStyle(.menu)
                 Toggle("前のカメラを鏡のまま保存", isOn: $settings.mirrorFront)
+                Picker("顔・体・犬猫の枠", selection: $settings.subjectBoxes) {
+                    ForEach(SubjectBoxesMode.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
                 if smudgeSupported {
                     Toggle("レンズの汚れを知らせる", isOn: $settings.smudgeNotice)
                 }

@@ -162,6 +162,7 @@ struct CameraScreen: View {
         .onChange(of: settings.cinematicRefocus) { _, _ in model.applyConfig() }
         .onChange(of: settings.micChannels) { _, _ in model.applyConfig() }
         .onChange(of: settings.audioZoom) { _, _ in model.applyConfig() }
+        .onChange(of: settings.subjectBoxes) { _, _ in model.applyConfig() }
         .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
@@ -652,6 +653,17 @@ struct CameraScreen: View {
                     let area = model.dualPhotoOn && settings.aspect != .r4x3
                         ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
                     PiPHandle(corner: settings.dualCorner, area: area, swapped: model.dualSwapped) { model.moveDual(to: $0) }
+                }
+                // 顔・体・犬猫の枠（F63）。タップは下のプレビューが受け、枠の中なら CameraModel.tap がその物に合わせる
+                if model.cam.subjectBoxes && !model.dualRunning {
+                    ForEach(model.subjectBoxes) { b in
+                        RoundedRectangle(cornerRadius: b.kind == .face ? 10 : 6)
+                            .stroke(Theme.ink.opacity(0.55), lineWidth: 1)
+                            .frame(width: b.rect.width, height: b.rect.height)
+                            .position(x: b.rect.midX, y: b.rect.midY)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
                 if let r = model.trackedRect, model.cam.tracking {
                     TrackBox()

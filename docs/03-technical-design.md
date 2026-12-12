@@ -1697,3 +1697,26 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P119 録音：ステレオ・空間オーディオで 30 秒ずつ録り、音が鳴らないか（録画の開始・終了）、写真アプリで再生して左右の広がりがあるか。書き出したファイルの音のトラックの数（空間オーディオは 2 本のはず）を記録する。
 - P120 オーディオズーム：空間オーディオで、離れた所の声を 1 倍と 5 倍で録り比べ、ズームに合わせて声が大きくなるか。オフにすると変わらないか。
 - P121 出し分け：プロ・写り・前後同時・外のマイク（有線・Bluetooth）にしたとき、モノラル（今までどおり）で録れて落ちないか。設定の行が出る機種を記録する。
+
+## F63 顔・体・犬猫の枠でピント（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.subjectBoxes（"settings.subjectBoxes"、SubjectBoxesMode：off・pro・always、既定 pro。「設定を最初に戻す」で戻る。拡張では出さない）。
+  CameraModel.subjectBoxesWanted → CaptureConfig.subjectBoxes。
+- CaptureEngine：写真（ポートレート以外）・ふつうのビデオ・シネマティックのとき、QR・追従（F40）と同じ AVCaptureMetadataOutput をつなぐ。
+  種類は applyTracking（フォーマット確定のあと）で、availableMetadataObjectTypes にある .face・.humanFullBody（あれば .humanBody は外す）・.catBody・.dogBody を QR・バーコード・focusTrackedObject と一緒に並べる。
+  https://developer.apple.com/documentation/avfoundation/avmetadataobject/objecttype
+- シネマティック：入力の isCinematicVideoCaptureEnabled を true にするのと同じ begin/commitConfiguration の中で、metadataObjectTypes を requiredMetadataObjectTypesForCinematicVideoCapture にする（ほかの種類では例外。iOS 26）。applyTracking でも同じ値のまま。この出力はシネマティックでは枠を出すときだけつなぐ。
+  https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput/requiredmetadataobjecttypesforcinematicvideocapture
+- QRReader（メタデータの delegate）が顔・体・犬猫を DetectedSubject（種類・bounds・objectID）にして、0.1 秒に 1 回まで（無くなったらすぐ）CameraModel へ。
+  CameraModel が previewLayer.layerRectConverted(fromMetadataOutputRect:) で画面の座標にし、CameraScreen が薄い角丸の枠を重ねる（タップは受けない）。
+- タップ（CameraModel.tap）：枠の中（12pt の余裕。重なれば小さい枠＝顔）なら、シネマティックは AVCaptureDevice.setCinematicVideoTrackingFocus(detectedObjectID:focusMode: .strong)（iOS 26。AVMetadataObject.objectID）、ほかは枠の中心で engine.focus（ピントと明るさ。プロの追従がオンならその物を追い始める）。
+  https://developer.apple.com/documentation/avfoundation/avcapturedevice/setcinematicvideotrackingfocus(detectedobjectid:focusmode:)
+  https://developer.apple.com/documentation/avfoundation/avmetadataobject/objectid
+
+確かめること（iPhone で）：
+
+- P122 枠：プロで写真・ビデオにして、人の顔・全身・猫・犬に枠が出て、動きに付いてくるか（遅れ・ちらつき）。おまかせでは既定で出ないか、設定を「いつも」にすると出るか。
+- P123 タップ：枠をタップすると、その物にピントと明るさが合うか。枠の外のタップは今までどおりか。顔と体が重なるとき顔が選ばれるか。プロの追従をオンにして枠をタップすると追い始めるか。
+- P124 シネマティック：枠が出るか、枠をタップするとその人を追ってピントが合い続けるか。シネマティックに切り替えたときに落ちないか（メタデータの種類の例外が出ないか）。あとからピント直し（F61）でも同じか。写真の QR の読み取りが枠と一緒に動くか。

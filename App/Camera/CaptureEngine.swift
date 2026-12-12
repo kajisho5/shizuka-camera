@@ -77,6 +77,8 @@ struct CameraState: Equatable {
     var micChannelModes: [MicChannelMode] = [.mono]
     /// いまの内蔵マイクの録り方
     var micChannels: MicChannelMode = .mono
+    /// 顔・体・犬猫の枠（F63）を出しているか
+    var subjectBoxes = false
     /// 音をズームに合わせる（F62）に対応するマイクを一度でも見た
     var audioZoomAvailable = false
     /// シネマティックをあとからピント直しできる形で録っているか（F61）
@@ -428,6 +430,30 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 追従（F40）で追っている物の範囲（メタデータの出力の座標 0〜1。追っていなければ nil）。メインスレッドで呼ぶ
     var onTracked: (@MainActor (CGRect?) -> Void)?
 
+    /// 顔・体・犬猫の枠（F63）：見つけた物（無くなったら空）。メインスレッドで呼ばれる。0.1 秒に 1 回まで
+    var onSubjects: (@MainActor ([DetectedSubject]) -> Void)? {
+        get { qrReader.onSubjects }
+        set { qrReader.onSubjects = newValue }
+    }
+
+    /// シネマティック（F19）で、枠（F63）で選んだ物にピントを合わせて追う（iOS 26。強く合わせる）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/setcinematicvideotrackingfocus(detectedobjectid:focusmode:)
+    func focusCinematic(objectID: Int) {
+        queue.async {
+            guard self.cinematicOn, objectID >= 0, let device = self.device else { return }
+            do {
+                try device.lockForConfiguration()
+                device.setCinematicVideoTrackingFocus(detectedObjectID: objectID, focusMode: .strong)
+                device.unlockForConfiguration()
+                self.state.locked = false
+                self.publish()
+            } catch {
+                self.announce("ピントを合わせられませんでした（\(error.localizedDescription)）")
+                self.publish()
+            }
+        }
+    }
+
     /// 書類のモードで紙の四隅を検出したとき（見つからなければ nil。メインスレッドで呼ぶ）
     var onDocument: (@MainActor (DocQuad?) -> Void)? {
         get { detector.onQuad }
@@ -688,6 +714,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 組み直したあと（キューの上で）：追従を使えるかを決め、追っている物の位置を受け取る種類を足す。
     /// 種類はフォーマットで変わり、使えない種類を渡すと例外になるので、使える一覧を見てから渡す
+    /// 顔・体・犬猫の枠（F63）を出す構成か：写真（ポートレート以外）・ふつうのビデオ・シネマティック
+    private static func wantsSubjectBoxes(_ c: CaptureConfig, portrait: Bool) -> Bool {
+        guard c.subjectBoxes else { return false }
+        switch c.mode {
+        case .photo: return !portrait
+        case .video: return c.video.kind == .normal || c.video.kind == .cinematic
+        case .document: return false
+        }
+    }
+
     private func applyTracking(_ c: CaptureConfig, device d: AVCaptureDevice) {
         state.trackingAvailable = c.pro && (c.mode == .photo || c.mode == .video) && !cinematicOn
             && d.activeFormat.isContinuousAutoFocusTrackingSupported
@@ -707,9 +743,28 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 announce("追従をやめられませんでした（\(error.localizedDescription)）")
             }
         }
-        guard session.outputs.contains(metadataOutput) else { return }
+        guard session.outputs.contains(metadataOutput) else {
+            state.subjectBoxes = false
+            return
+        }
         let available = metadataOutput.availableMetadataObjectTypes
+        // シネマティックを有効にしているあいだは、カメラが決めた種類をそのまま当てる（ほかの種類にすると例外。Apple の説明）。
+        // この出力をつなぐのは枠（F63）を出すときだけ
+        // https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput/requiredmetadataobjecttypesforcinematicvideocapture
+        if cinematicOn {
+            let required = metadataOutput.requiredMetadataObjectTypesForCinematicVideoCapture
+            if metadataOutput.metadataObjectTypes != required { metadataOutput.metadataObjectTypes = required }
+            state.subjectBoxes = required.contains { DetectedSubject.objectTypes.contains($0) }
+            return
+        }
         var types: [AVMetadataObject.ObjectType] = []
+        // 顔・体・犬猫の枠（F63）。このカメラ・フォーマットで出せる種類だけ
+        if Self.wantsSubjectBoxes(c, portrait: state.portrait) {
+            // 体は全身（humanFullBody。iOS 17）を出せればそれだけにする（上半身の humanBody と枠が重なるため）
+            let fullBody = available.contains(.humanFullBody)
+            types.append(contentsOf: DetectedSubject.objectTypes.filter { available.contains($0) && !(fullBody && $0 == .humanBody) })
+        }
+        state.subjectBoxes = !types.isEmpty
         // QR（F8）と JAN などのバーコード（F53）。このカメラ・フォーマットで読めるものだけ
         if c.mode == .photo && !state.portrait { types.append(contentsOf: CodeKind.objectTypes.filter(available.contains)) }
         if c.tracking && state.trackingAvailable && available.contains(.focusTrackedObject) {
@@ -965,7 +1020,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         // 被写体の追従（F40）も、追っている物の位置をこの出力で受け取る（受け取らないと追従の結果が届かない。Apple の説明）
         let wantTracking = c.tracking && (c.mode == .photo || c.mode == .video) && !wantCinematic
-        if (c.mode == .photo && !portrait) || wantTracking {
+        // 顔・体・犬猫の枠（F63）も同じ出力で受け取る（QR・バーコード・追従と一緒に種類を並べる。シネマティックではカメラが決める種類だけ）
+        if (c.mode == .photo && !portrait) || wantTracking || Self.wantsSubjectBoxes(c, portrait: portrait) {
             if !session.outputs.contains(metadataOutput), session.canAddOutput(metadataOutput) {
                 session.addOutput(metadataOutput)
                 metadataOutput.setMetadataObjectsDelegate(qrReader, queue: qrReader.queue)
@@ -1646,6 +1702,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard input.isCinematicVideoCaptureSupported else { return false }
         session.beginConfiguration()
         input.isCinematicVideoCaptureEnabled = true
+        // 顔・体・犬猫の枠（F63）でメタデータの出力をつないでいるときは、同じ組み直しの中で、カメラが決めた種類にする（ほかの種類では例外。Apple の説明）
+        // https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput/requiredmetadataobjecttypesforcinematicvideocapture
+        if session.outputs.contains(metadataOutput) {
+            metadataOutput.metadataObjectTypes = metadataOutput.requiredMetadataObjectTypesForCinematicVideoCapture
+        }
         session.commitConfiguration()
         guard input.isCinematicVideoCaptureEnabled else { return false }
         cinematicZoom = range
@@ -3716,8 +3777,24 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
     var onRead: (@MainActor (ReadCode) -> Void)?
     /// 追従（F40）で追っている物の範囲（このキューから呼ぶ）
     var onTrackedBounds: ((CGRect?) -> Void)?
+    /// 顔・体・犬猫の枠（F63）
+    var onSubjects: (@MainActor ([DetectedSubject]) -> Void)?
+    /// 枠を最後に送った時刻と、そのとき何かあったか（このキューだけで使う）
+    private var subjectsSentAt: CFTimeInterval = 0
+    private var subjectsShown = false
 
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        if output.metadataObjectTypes.contains(where: { DetectedSubject.objectTypes.contains($0) }) {
+            let subjects = metadataObjects.compactMap(DetectedSubject.init)
+            let now = CACurrentMediaTime()
+            // 0.1 秒に 1 回まで。無くなったときはすぐ消す
+            if (subjects.isEmpty && subjectsShown) || (!subjects.isEmpty && now - subjectsSentAt >= 0.1) {
+                subjectsSentAt = now
+                subjectsShown = !subjects.isEmpty
+                let cb = onSubjects
+                Task { @MainActor in cb?(subjects) }
+            }
+        }
         if output.metadataObjectTypes.contains(.focusTrackedObject) {
             let tracked = metadataObjects.first { $0 is AVMetadataFocusTrackedObject }
             onTrackedBounds?(tracked?.bounds)

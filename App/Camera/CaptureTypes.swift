@@ -277,6 +277,52 @@ struct CaptureConfig: Equatable {
     var micChannels: MicChannelMode = .mono
     /// 音をズームに合わせる（F62。ステレオ・空間オーディオのとき、対応する機種だけ）
     var audioZoom = true
+    /// 顔・体・犬猫の枠（F63）：写真（ポートレート以外）・ふつうのビデオ・シネマティックで、見つけた物に枠を出す
+    var subjectBoxes = false
+}
+
+/// 顔・体・犬猫の枠をいつ出すか（F63）
+enum SubjectBoxesMode: String, CaseIterable, Identifiable, Sendable {
+    case off
+    /// プロのときだけ（既定）
+    case pro
+    case always
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .off: return "出さない"
+        case .pro: return "プロのときだけ"
+        case .always: return "いつも"
+        }
+    }
+}
+
+/// 見つけた顔・体・犬猫（F63）
+struct DetectedSubject: Sendable, Equatable {
+    enum Kind: Sendable { case face, body, cat, dog }
+    let kind: Kind
+    /// メタデータの出力の座標（0〜1）
+    let bounds: CGRect
+    /// 見つけた物の番号（iOS 26。シネマティックでピントを合わせるのに使う。無ければ −1）
+    let objectID: Int
+
+    /// 枠を出す種類（AVCaptureMetadataOutput の種類。このカメラで出せるものだけを使う）
+    /// https://developer.apple.com/documentation/avfoundation/avmetadataobject/objecttype
+    static let objectTypes: [AVMetadataObject.ObjectType] = [.face, .humanFullBody, .humanBody, .catBody, .dogBody]
+
+    init?(_ o: AVMetadataObject) {
+        switch o.type {
+        case .face: kind = .face
+        case .humanFullBody, .humanBody: kind = .body
+        case .catBody: kind = .cat
+        case .dogBody: kind = .dog
+        default: return nil
+        }
+        bounds = o.bounds
+        objectID = o.objectID
+    }
 }
 
 /// 内蔵マイクの録り方（F62）。AVCaptureDeviceInput.multichannelAudioMode（iOS 18）
