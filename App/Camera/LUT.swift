@@ -293,14 +293,44 @@ struct LUTInfo: Identifiable, Hashable {
 enum LUTApply {
     static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    static func apply(_ cube: LUTCube, strength: Double, to image: CIImage) -> CIImage {
-        guard let f = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
+    /// 直近の LUT のフィルター（毎コマ作り直して格子のデータを渡し直さない。C8）。プレビュー・録画・写真の別々のキューから呼ばれるので lock で守る。
+    /// 格子のデータ（cachedData）も持っておき、同じデータかを保存場所で見分ける（持っているあいだは場所が別のデータに使われない）
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cachedFilter: CIFilter?
+    nonisolated(unsafe) private static var cachedSize = 0
+    nonisolated(unsafe) private static var cachedData = Data()
+
+    private static func baseAddress(_ d: Data) -> UnsafeRawPointer? { d.withUnsafeBytes { $0.baseAddress } }
+
+    /// 当てた画像（強さは掛けない）。フィルターは lock の中だけで触り、出てきた画像（処理の手順）は外で使う
+    private static func filtered(_ cube: LUTCube, _ image: CIImage) -> CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        let same = cachedFilter != nil && cachedSize == cube.size && cachedData.count == cube.data.count
+            && (baseAddress(cachedData) == baseAddress(cube.data) || cachedData == cube.data)
+        let f: CIFilter
+        if same, let c = cachedFilter {
+            f = c
+        } else {
+            guard let made = CIFilter(name: "CIColorCubeWithColorSpace") else { return nil }
+            made.setValue(cube.size, forKey: "inputCubeDimension")
+            made.setValue(cube.data, forKey: "inputCubeData")
+            made.setValue(colorSpace, forKey: "inputColorSpace")
+            made.setValue(true, forKey: "inputExtrapolate")
+            cachedFilter = made
+            f = made
+        }
+        cachedSize = cube.size
+        cachedData = cube.data
         f.setValue(image, forKey: kCIInputImageKey)
-        f.setValue(cube.size, forKey: "inputCubeDimension")
-        f.setValue(cube.data, forKey: "inputCubeData")
-        f.setValue(colorSpace, forKey: "inputColorSpace")
-        f.setValue(true, forKey: "inputExtrapolate")
-        guard let full = f.outputImage?.cropped(to: image.extent) else { return image }
+        let out = f.outputImage
+        // 画像を持ち続けない（コマのバッファを返せるように）
+        f.setValue(nil, forKey: kCIInputImageKey)
+        return out
+    }
+
+    static func apply(_ cube: LUTCube, strength: Double, to image: CIImage) -> CIImage {
+        guard let full = filtered(cube, image)?.cropped(to: image.extent) else { return image }
         let s = min(max(strength, 0), 1)
         if s >= 0.999 { return full }
         // 強さ：元の画像と当てた画像を混ぜる

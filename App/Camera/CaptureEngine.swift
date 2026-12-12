@@ -1678,6 +1678,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.bestShotReady = wantBestShot && session.outputs.contains(bestShot.output) && bestShot.output.connection(with: .video) != nil
         state.panoramaReady = wantPanorama && session.outputs.contains(panorama.output) && panorama.output.connection(with: .video) != nil
         if state.bestShotReady { applyBestShotAngle() }
+        // 熱いあいだに組み直したときも、解析の出力は止めたままにする（C10）
+        if state.hot { setAnalysisPaused(true) }
         // 受け取るコマの大きさ。出力の設定に出ていなければフォーマットの寸法（元の大きさで受け取る設定にしているため）
         // ベストショット（F44）も同じ大きさのコマから 1 枚を選ぶ（長い辺 4032 まで）
         if state.nightReady || state.bestShotReady {
@@ -2355,8 +2357,24 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     // 押したあとのコマを待っている途中なら、失敗で閉じる（コマが来ないので待ち続けてしまう。B1）
                     if hot { self.bestShot.cancel(because: "端末が熱くなった") }
                 }
+                self.setAnalysisPaused(hot)
                 self.publish()
             }
+        }
+    }
+
+    /// 熱いあいだ（serious 以上）は、記録に関わらない解析の出力を止める：確認の表示（F25）、ポートレートの粗い奥行き（F19）、
+    /// QR・バーコード・顔などの枠（F53・F63）。追従（F40）とシネマティックは同じメタデータの出力を使うので、そのときは止めない（C10。キューの上で）
+    private func setAnalysisPaused(_ paused: Bool) {
+        if session.outputs.contains(assist.output), let conn = assist.output.connection(with: .video), conn.isEnabled == paused {
+            conn.isEnabled = !paused
+        }
+        if session.outputs.contains(depthOutput), let conn = depthOutput.connection(with: .depthData), conn.isEnabled == paused {
+            conn.isEnabled = !paused
+        }
+        let cinematic = config?.mode == .video && config?.video.kind == .cinematic
+        if session.outputs.contains(metadataOutput), config?.tracking != true, !cinematic {
+            for conn in metadataOutput.connections where conn.isEnabled == paused { conn.isEnabled = !paused }
         }
     }
 
@@ -2856,6 +2874,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard self.timelapseRecording, self.timelapseRecordingID == id, !self.state.recording else { return }
             self.timelapse.stop()
         }
+        // 撮っているあいだはカメラのコマを減らす（コマは間隔ごとに 1 枚しか使わない。電池と熱。C3）
+        let slowed = slowForTimelapse()
         timelapse.start(to: url, interval: timelapseInterval, maxFrames: maxFrames, rotation: rotation, started: {
             self.queue.async {
                 self.state.recording = true
@@ -2864,12 +2884,52 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             Task { @MainActor in started() }
         }, finished: { result in
             self.queue.async {
+                if let slowed { self.restoreFrameDuration(slowed) }
                 self.timelapseRecording = false
                 self.state.recording = false
                 self.publish()
             }
             Task { @MainActor in finished(result) }
         })
+    }
+
+    /// タイムラプスのコマの速さ（毎秒）。間隔は 2 秒からなので足りる。プレビューもこの速さになる
+    static let timelapseCaptureFps = 10.0
+
+    /// タイムラプスのあいだカメラのフレームレートを下げる（キューの上で）。フォーマットが下げられる範囲だけ。
+    /// 戻すための元の間隔（最短・最長）を返す。下げなかったら nil
+    private func slowForTimelapse() -> (device: AVCaptureDevice, min: CMTime, max: CMTime)? {
+        guard let d = device else { return nil }
+        let lowest = d.activeFormat.videoSupportedFrameRateRanges.map(\.minFrameRate).min() ?? 30
+        let fps = max(Self.timelapseCaptureFps, lowest)
+        let want = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
+        guard CMTimeCompare(want, d.activeVideoMaxFrameDuration) > 0 else { return nil }
+        let old = (device: d, min: d.activeVideoMinFrameDuration, max: d.activeVideoMaxFrameDuration)
+        do {
+            try d.lockForConfiguration()
+            defer { d.unlockForConfiguration() }
+            if d.isAutoVideoFrameRateEnabled { return nil }
+            // 遅くするときは最長から
+            d.activeVideoMaxFrameDuration = want
+            d.activeVideoMinFrameDuration = want
+        } catch {
+            return nil
+        }
+        return old
+    }
+
+    /// タイムラプスのあとで元のフレームレートに戻す（キューの上で。カメラが替わっていたら何もしない）
+    private func restoreFrameDuration(_ old: (device: AVCaptureDevice, min: CMTime, max: CMTime)) {
+        guard let d = device, d === old.device else { return }
+        do {
+            try d.lockForConfiguration()
+            defer { d.unlockForConfiguration() }
+            // 速くするときは最短から
+            d.activeVideoMinFrameDuration = old.min
+            d.activeVideoMaxFrameDuration = old.max
+        } catch {
+            announce("タイムラプスのあとでフレームレートを戻せませんでした。カメラを切り替えると戻ります")
+        }
     }
 
     /// LUT と強さを変える（F15）。プレビュー・写真・録画に次のコマから効く

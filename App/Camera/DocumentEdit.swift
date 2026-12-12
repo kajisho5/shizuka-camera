@@ -171,13 +171,14 @@ enum DocRender {
         return (thumb, jpeg)
     }
 
-    /// 一覧（S-05 の 1 列の大きな文字でも足りる大きさ）と左下の束に出す縮小画像
+    /// 一覧（S-05）と左下の束に出す縮小画像。ページの数だけ展開したまま持つので 400px にする（1 枚約 0.9MB。1200px だと約 8MB。C11）。
+    /// 大きな文字で 1 列になると少し柔らかく見えるが、中身を確かめるのは直す画面（1600px の縮小）で行う
     static func thumbnail(_ jpeg: Data) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1200,
+            kCGImageSourceThumbnailMaxPixelSize: 400,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)

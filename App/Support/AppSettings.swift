@@ -154,6 +154,26 @@ final class AppSettings {
 
     private let defaults: UserDefaults
 
+    // 倍率・強さのスライダーは動かすたびに変わるので、UserDefaults にはまとめて書く（変わったときだけ・止めて 0.4 秒後。C7）
+    @ObservationIgnored private var pendingWrites: [String: Any] = [:]
+    @ObservationIgnored private var writeGeneration = 0
+
+    private func deferWrite(_ value: Any, forKey key: String) {
+        pendingWrites[key] = value
+        writeGeneration &+= 1
+        let g = writeGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.writeGeneration == g else { return }
+            self.flushWrites()
+        }
+    }
+
+    /// まだ書いていない値を書く（アプリが裏へ回るときにも呼ぶ）
+    func flushWrites() {
+        for (key, value) in pendingWrites { defaults.set(value, forKey: key) }
+        pendingWrites = [:]
+    }
+
     /// 初回案内（S-08）を見て「続ける」を押したか
     var onboarded: Bool { didSet { defaults.set(onboarded, forKey: Key.onboarded) } }
     /// 構図の線を表示する（F32 の「線を表示」。いままでの「グリッド」と同じ値）。既定はオン
@@ -179,7 +199,7 @@ final class AppSettings {
     var torch: Bool { didSet { defaults.set(torch, forKey: Key.torch) } }
     var front: Bool { didSet { defaults.set(front, forKey: Key.front) } }
     /// 画面に出す倍率（0.5、1、2 など）
-    var zoom: Double { didSet { defaults.set(zoom, forKey: Key.zoom) } }
+    var zoom: Double { didSet { if zoom != oldValue { deferWrite(zoom, forKey: Key.zoom) } } }
     /// 前回のモード（写真／ビデオ）
     var mode: CaptureMode { didSet { defaults.set(mode.rawValue, forKey: Key.mode) } }
     /// 写真の解像度（F3）。既定は 48MP（design-spec の S-07。Phase 0 で無音を確かめた寸法）
@@ -317,14 +337,14 @@ final class AppSettings {
     /// 当てている LUT（F15。LUTInfo.id）。nil は「なし」
     var lut: String? { didSet { defaults.set(lut, forKey: Key.lut) } }
     /// LUT ごとの強さ（0〜1）。初めて選んだ LUT は 1（2026-12-10 決定）
-    var lutStrengths: [String: Double] { didSet { defaults.set(lutStrengths, forKey: Key.lutStrengths) } }
+    var lutStrengths: [String: Double] { didSet { if lutStrengths != oldValue { deferWrite(lutStrengths, forKey: Key.lutStrengths) } } }
 
     func lutStrength(_ id: String) -> Double { lutStrengths[id] ?? 1 }
     /// 写り（F19）：選んでいる本体とレンズ。nil は「なし」。ロック中の拡張にも渡す（ポートレートとシネマティックは渡さない）
     var lookBody: BodyLook? { didSet { defaults.set(lookBody?.rawValue, forKey: Key.lookBody) } }
     var lookLens: LensLook? { didSet { defaults.set(lookLens?.rawValue, forKey: Key.lookLens) } }
     /// 本体・レンズの 1 つずつに覚える強さ（0〜1。LookSelection.key）。初めて選んだものは 1
-    var lookStrengths: [String: Double] { didSet { defaults.set(lookStrengths, forKey: Key.lookStrengths) } }
+    var lookStrengths: [String: Double] { didSet { if lookStrengths != oldValue { deferWrite(lookStrengths, forKey: Key.lookStrengths) } } }
     /// 写りの帯で最後に見ていた側（true＝レンズ）
     var lookLensSide: Bool { didSet { defaults.set(lookLensSide, forKey: Key.lookSide) } }
     /// 日付を写し込む（F20）。80年代風・90年代風・平成デジカメ風で 1 つのスイッチ。既定はオフ。
@@ -583,6 +603,8 @@ final class AppSettings {
     /// LUT のファイルとロック中に撮った分は UserDefaults の外（ファイルと PhotoLibrary の控え）なので触らない。
     /// カメラに当て直すのは呼ぶ側（CameraModel.resetSettings）
     func resetToDefaults() {
+        // まだ書いていない倍率・強さは捨てる（消したあとに古い値を書き戻さない）
+        pendingWrites = [:]
         for key in Key.all where !Key.kept.contains(key) {
             defaults.removeObject(forKey: key)
         }

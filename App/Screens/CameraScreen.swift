@@ -133,6 +133,10 @@ struct CameraScreen: View {
         .onChange(of: showDocs) { _, now in
             if now { model.reviewingDocument = true }
         }
+        // ビューア・書類のまとめ・設定を出しているあいだはカメラを止める（電池と熱。録画中は止めない。C1）
+        .onChange(of: showViewer || showDocs || showSettings) { _, open in
+            if open { model.pauseForOverlay() } else { model.resumeFromOverlay() }
+        }
         .onChange(of: model.doc.retakeFinished) { _, _ in
             // 撮り直しが終わったら、まとめに戻って入れ替わったページを見せる（F67）
             showDocs = true
@@ -238,7 +242,9 @@ struct CameraScreen: View {
             case .active:
                 model.refreshSaveStatus()
                 Task { await model.start() }
-            case .background: model.stop()
+            case .background:
+                model.stop()
+                settings.flushWrites()
             default: break
             }
         }
@@ -659,10 +665,15 @@ struct CameraScreen: View {
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
                 }
-                if settings.level && !level.flat && !isDocument && !magnify {
-                    LevelMark(angle: level.angle, isLevel: level.isLevel)
-                        .position(x: size.width / 2, y: size.height / 2)
-                        .allowsHitTesting(false)
+                if settings.level && !isDocument && !magnify {
+                    // 傾きは毎秒 30 回変わるので、小さな部品の中で読む（カメラ画面の全体を作り直さない。C4）
+                    LevelReader(level: level) { l in
+                        if !l.flat {
+                            LevelMark(angle: l.angle, isLevel: l.isLevel)
+                                .position(x: size.width / 2, y: size.height / 2)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
                 if let p = model.panoramaStatus {
                     // パノラマ（F45）：まっすぐ動かす目安の横線と、動かす向きの矢印（上下にずれたら注意の色）
@@ -685,22 +696,12 @@ struct CameraScreen: View {
                     PiPHandle(corner: settings.dualCorner, area: area, swapped: model.dualSwapped) { model.moveDual(to: $0) }
                 }
                 // 顔・体・犬猫の枠（F63）。タップは下のプレビューが受け、枠の中なら CameraModel.tap がその物に合わせる
+                // 枠は届くたびに動くので、小さな部品の中で読む（C4）
                 if model.cam.subjectBoxes && !model.dualRunning {
-                    ForEach(model.subjectBoxes) { b in
-                        RoundedRectangle(cornerRadius: b.kind == .face ? 10 : 6)
-                            .stroke(Theme.ink.opacity(0.55), lineWidth: 1)
-                            .frame(width: b.rect.width, height: b.rect.height)
-                            .position(x: b.rect.midX, y: b.rect.midY)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    SubjectBoxesLayer(model: model)
                 }
-                if let r = model.trackedRect, model.cam.tracking {
-                    TrackBox()
-                        .frame(width: r.width, height: r.height)
-                        .position(x: r.midX, y: r.midY)
-                        .animation(reduceMotion ? nil : .linear(duration: 0.1), value: r)
-                        .allowsHitTesting(false)
+                if model.cam.tracking {
+                    TrackLayer(model: model, reduceMotion: reduceMotion)
                 }
                 if let p = model.focusPoint {
                     FocusBox(locked: model.cam.locked, bias: model.cam.exposureBias)
@@ -946,10 +947,13 @@ struct CameraScreen: View {
                     // 日付を写し込むあいだ（F20）は、プレビューの右下の日付を隠さないように下の行を上げる
                     .padding(.bottom, dateLift(size: size))
                     if showsNumbers {
-                        NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
-                                          angle: settings.level && !level.flat ? level.angle : nil,
-                                          audio: isVideo && model.proActive ? model.audioLevels : nil,
-                                          ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
+                        // 傾き・音のレベルは細かく変わるので、小さな部品の中で読む（C4）
+                        LevelReader(level: level) { l in
+                            NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
+                                              angle: settings.level && !l.flat ? l.angle : nil,
+                                              audio: isVideo && model.proActive ? model.audioLevels : nil,
+                                              ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
+                        }
                     }
                 }
                 .padding(.top, 12)
@@ -1661,6 +1665,46 @@ private struct WarnBand: View {
             .frame(minHeight: 32)
             .background(Capsule().fill(Theme.warn))
             .padding(.horizontal, 16)
+    }
+}
+
+/// 水準器の値を読む小さな部品（C4）。傾きを読むのをこの body の中に閉じ込め、カメラ画面の本体が毎秒 30 回作り直されないようにする
+private struct LevelReader<Content: View>: View {
+    let level: LevelMonitor
+    @ViewBuilder let content: (LevelMonitor) -> Content
+
+    var body: some View { content(level) }
+}
+
+/// 顔・体・犬猫の枠（F63）。タップは下のプレビューが受け、枠の中なら CameraModel.tap がその物に合わせる
+private struct SubjectBoxesLayer: View {
+    let model: CameraModel
+
+    var body: some View {
+        ForEach(model.subjectBoxes) { b in
+            RoundedRectangle(cornerRadius: b.kind == .face ? 10 : 6)
+                .stroke(Theme.ink.opacity(0.55), lineWidth: 1)
+                .frame(width: b.rect.width, height: b.rect.height)
+                .position(x: b.rect.midX, y: b.rect.midY)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 追従している物の枠（F40）
+private struct TrackLayer: View {
+    let model: CameraModel
+    let reduceMotion: Bool
+
+    var body: some View {
+        if let r = model.trackedRect {
+            TrackBox()
+                .frame(width: r.width, height: r.height)
+                .position(x: r.midX, y: r.midY)
+                .animation(reduceMotion ? nil : .linear(duration: 0.1), value: r)
+                .allowsHitTesting(false)
+        }
     }
 }
 

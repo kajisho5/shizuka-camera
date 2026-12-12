@@ -105,6 +105,12 @@ final class CameraModel {
     private var noticeTask: Task<Void, Never>?
     /// 録画中に読まずにためた知らせ（A3。止めたあとにまとめて読む）
     @ObservationIgnored private var pendingAnnouncements: [String] = []
+    /// 空き容量の直近の値と、読んだ時刻（C5）
+    @ObservationIgnored private var freeCache: Int64?
+    @ObservationIgnored private var freeReadAt: Date?
+    @ObservationIgnored private var freeReading = false
+    /// 追従の枠を最後に画面へ出した時刻（C4）
+    @ObservationIgnored private var lastTrackedDraw: CFTimeInterval = 0
     /// 起動してから ProRAW を撮れるかを確かめたか（B9）
     @ObservationIgnored private var rawChecked = false
     private var spaceTask: Task<Void, Never>?
@@ -934,7 +940,8 @@ final class CameraModel {
     func start() async {
         // 画面が出たときと active の合図の両方から呼ばれるので、動いている・動かし始めたところなら何もしない
         // プロの試験のあいだは試験のセッションがカメラを使うので動かさない
-        guard !proTesting, !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
+        // ビューア・書類のまとめ・設定を出しているあいだは止めておく（閉じたら resumeFromOverlay で動かす。C1）
+        guard !proTesting, !overlayPaused, !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
         starting = true
         // エンジン・同時撮影のキューは順に処理するので、止める途中でも、このあとの start は止めたあとで動く
         stopRequested = false
@@ -965,6 +972,27 @@ final class CameraModel {
             engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
         }
         await loadLatestThumbnail()
+    }
+
+    /// ビューア・書類のまとめ・設定を出しているあいだ、カメラを止めている（C1）
+    @ObservationIgnored private var overlayPaused = false
+
+    /// ビューア・書類のまとめ・設定を出したとき：見えていないカメラを止める（電池と熱）。録画中・録画の開始と停止の途中は止めない。
+    /// ロック中の拡張はカメラを動かし続けないとシステムに終了させられるので止めない
+    func pauseForOverlay() {
+        guard !host.locked, !overlayPaused, !cam.recording, !recordBusy, permission == .allowed else { return }
+        overlayPaused = true
+        stop()
+    }
+
+    /// 閉じたとき：止めていたカメラを動かす（閉じているあいだに変えた設定は、動かすときの構成に入る）
+    func resumeFromOverlay() {
+        guard overlayPaused else { return }
+        overlayPaused = false
+        // applyConfig が止めていたあいだの分（確認の表示・前後同時の左右と歪み補正）を渡してから動かす
+        pushAssist()
+        dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
+        Task { await start() }
     }
 
     func stop() {
@@ -1049,7 +1077,8 @@ final class CameraModel {
     /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
     func applyConfig(zoom: Double? = nil) {
         // 録画を始める・止める途中（recordBusy）に組み直すと、録画の開始・保存とぶつかる（B3）
-        guard permission == .allowed, !cam.recording, !recordBusy else { return }
+        // 止めているあいだ（C1）は組み直さない。閉じて動かすときに、そのときの構成で動かす
+        guard permission == .allowed, !cam.recording, !recordBusy, !overlayPaused else { return }
         pushTimelapse()
         pushLUT()
         pushLook()
@@ -1782,8 +1811,9 @@ final class CameraModel {
 
     nonisolated private static func makeThumbnail(_ data: Data) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        // 写真に入っている縮小画像があればそれを使う（12MP〜48MP を展開し直さない。C6）
         let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 200,
         ]
@@ -1995,7 +2025,7 @@ final class CameraModel {
     /// 残りの見積もり。写真は直近の 1 枚の大きさ（まだ撮っていなければ画素数からの目安）、
     /// ビデオは録画中の増え方（録る前は記録形式からの目安）で、空き容量を割る。どれも目安なので「約」を付ける
     private func updateRemaining() {
-        guard let free = Self.freeBytes(), free > 0 else { remainingText = nil; return }
+        guard let free = freeSpace(), free > 0 else { remainingText = nil; return }
         switch settings.mode {
         case .photo:
             let pixels = Double(cam.photoWidth) * Double(cam.photoHeight)
@@ -2060,10 +2090,31 @@ final class CameraModel {
 
     /// 空きの注意は時間では消さない。録画を止めても、空きが少ないあいだは出したまま（design-spec §2）
     private func updateLowSpace() {
-        guard let rate = bytesPerSecond, rate > 0, let free = Self.freeBytes() else { return }
+        guard let rate = bytesPerSecond, rate > 0, let free = freeSpace() else { return }
         let minutes = Double(free) / rate / 60
         lowSpaceMinutes = minutes < Self.lowSpaceThresholdMinutes ? Int(minutes) : nil
     }
+
+    /// 空き容量。問い合わせはメインスレッドを止めないように別のスレッドで、10 秒に 1 回まで（C5）。
+    /// 返すのは直近に読めた値（まだ読めていなければ nil）。古ければ読み直しを始める
+    private func freeSpace() -> Int64? {
+        let now = Date()
+        if !freeReading, freeReadAt.map({ now.timeIntervalSince($0) >= Self.freeSpaceInterval }) ?? true {
+            freeReading = true
+            freeReadAt = now
+            Task.detached(priority: .utility) { [weak self] in
+                let value = Self.freeBytes()
+                await MainActor.run {
+                    self?.freeCache = value
+                    self?.freeReading = false
+                }
+            }
+        }
+        return freeCache
+    }
+
+    /// 空き容量を読み直す間隔（秒）
+    static let freeSpaceInterval = 10.0
 
     nonisolated private static func freeBytes() -> Int64? {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -2205,8 +2256,13 @@ final class CameraModel {
             trackedRect = nil
             return
         }
-        trackedRect = rect
-        focusPoint = nil
+        // 画面の枠は 1 秒に 12 回までにする（届くたびにカメラ画面を描き直さない。C4）。明るさを合わせるのはエンジンの側で間引いている
+        let now = CACurrentMediaTime()
+        if trackedRect == nil || now - lastTrackedDraw >= 1.0 / 12 {
+            trackedRect = rect
+            lastTrackedDraw = now
+        }
+        if focusPoint != nil { focusPoint = nil }
         engine.exposeTracked(at: layer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: rect.midX, y: rect.midY)))
     }
 

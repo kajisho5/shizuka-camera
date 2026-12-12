@@ -18,7 +18,7 @@ enum BestShotResult {
 /// 写真の出力（AVCapturePhotoOutput）は使わないので、シャッターの音の経路を通らない。
 ///
 /// メモリ：カメラのバッファは持たない（受け取ったらすぐ自分のプールのバッファに写して返す）。
-/// 写したバッファは 6 コマ／秒に間引き、押す前 1 秒・押したあと 0.5 秒の最大 10 枚（12MP の 4:2:0 で約 180MB）まで。
+/// 写したバッファは押す前は 3 コマ／秒、押したあとは 6 コマ／秒に間引き、押す前 1 秒・押したあと 0.5 秒（12MP の 4:2:0 で 1 枚約 18MB）まで。
 /// プールに上限を付け、上限に当たったコマは写さない
 final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     /// 押す前に残しておく秒数
@@ -27,6 +27,9 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     static let after = 0.5
     /// 手元に写す間隔（秒）。まばたき（0.1〜0.3 秒）を外せる細かさで、メモリに収まる数
     static let interval = 1.0 / 6
+    /// 押す前（待っているあいだ）に写す間隔（秒）。待っているあいだはずっと 12MP を写し続けるので、間を空けて電池と熱を抑える（C2）。
+    /// 押したあとは interval で細かく集める
+    static let idleInterval = 1.0 / 3
     /// 写しておく最大の枚数（押す前・押したあと・計算中の 1 枚の余裕）
     static let maxBuffers = Int((before + after) / interval) + 2
     /// 保存の長い辺の上限（12MP 以下）
@@ -128,7 +131,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             // 大きさ・向きが変わった（組み直し・持ち替え）。前のコマは比べない
             ring.removeAll()
         }
-        if time - lastKept >= Self.interval * 0.9 {
+        if time - lastKept >= (pending == nil ? Self.idleInterval : Self.interval) * 0.9 {
             // 古いコマから手放す（プールに返して、次の写しに使う）
             let keepFrom = pending.map { $0.shutter - Self.before } ?? time - Self.before
             ring.removeAll { $0.time < keepFrom }

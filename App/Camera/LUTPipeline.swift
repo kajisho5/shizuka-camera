@@ -659,6 +659,10 @@ final class FramePresenter: @unchecked Sendable {
     private var mirrored = false
     /// GPU に渡したまま終わっていないコマの数の上限（超えたらそのコマは描かない）
     private let inFlight = DispatchSemaphore(value: 3)
+    /// 描く処理のキュー。nextDrawable() は画面の切り替わりまで待つことがあるので、録画（コマを書く）キューでは呼ばない（C9）
+    private let drawQueue = DispatchQueue(label: "shizuka.frame.draw", qos: .userInitiated)
+    /// 描く処理を積んだまま、まだ始まっていない（lock で守る）。積んであれば次のコマは描かずに捨てる
+    private var drawPending = false
 
     init() {
         commandQueue = device?.makeCommandQueue()
@@ -707,7 +711,24 @@ final class FramePresenter: @unchecked Sendable {
     }
 
     /// 1 コマ描く（どのスレッドからでもよい）。done は、描き終わったとき（描かなかったコマでは呼ばない）
+    /// 描くのは drawQueue の上（呼んだキューは待たせない）。前のコマをまだ描き始めていなければ、このコマは描かない
     func present(_ image: CIImage, done: (@Sendable () -> Void)? = nil) {
+        lock.lock()
+        if drawPending {
+            lock.unlock()
+            return
+        }
+        drawPending = true
+        lock.unlock()
+        drawQueue.async {
+            self.lock.lock()
+            self.drawPending = false
+            self.lock.unlock()
+            self.draw(image, done: done)
+        }
+    }
+
+    private func draw(_ image: CIImage, done: (@Sendable () -> Void)?) {
         lock.lock()
         let layer = self.layer
         let size = self.size
