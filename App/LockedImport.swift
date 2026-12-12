@@ -21,6 +21,8 @@ enum LockedImport {
         var unreadable = 0
         /// 写真アプリへの保存を断られている（L7）
         var denied = false
+        /// 許可のほかの理由で入れられなかったものがある（置き場に残し、次に開いたときにやり直す）
+        var failed = false
     }
 
     @MainActor
@@ -35,6 +37,7 @@ enum LockedImport {
             total.moved += o.moved
             total.unreadable += o.unreadable
             total.denied = total.denied || o.denied
+            total.failed = total.failed || o.failed
         } while again
         return total
     }
@@ -69,7 +72,7 @@ enum LockedImport {
                         // 拡張が書き終える前に終わらされたビデオは読めない。何度やり直しても入らないので、
                         // ファイルアプリの「保存できなかったビデオ」へ移す（L7）
                         if !(await playable(file)) {
-                            _ = try VideoFiles.moveTo(file, folder: "保存できなかったビデオ", name: file.lastPathComponent)
+                            _ = try VideoFiles.moveTo(file, folder: PhotoLibrary.rescueFolder, name: file.lastPathComponent)
                             out.unreadable += 1
                             continue
                         }
@@ -87,7 +90,9 @@ enum LockedImport {
                     out.denied = true
                     break
                 } catch {
+                    AppLog.error("ロック中に撮った分を写真アプリに入れる", error)
                     failed = true
+                    out.failed = true
                 }
             }
             if !failed {

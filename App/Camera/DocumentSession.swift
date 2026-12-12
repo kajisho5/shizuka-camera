@@ -53,6 +53,8 @@ final class DocumentSession {
     var searchable = true
     /// 直したページを写真アプリに新しく保存する（CameraModel がつなぐ。保存できたら true）
     var onSaveEdited: ((Data, CLLocation?) async -> Bool)?
+    /// ページを直せなかった・保存できなかったときの知らせ（まとめの画面が出す。出したら nil に戻す）
+    var problem: String?
 
     // 調整用の定数（docs/04 Phase 3：閾値と時間は定数で調整可能に）
     /// 「止まっている」とみなす四隅の動きの上限（画面の割合）
@@ -161,6 +163,7 @@ final class DocumentSession {
     /// ページの直しを当てる（F67）。元の写真から作り直し、写真アプリには新しい 1 枚として保存する（撮ったときの写真は消さない）
     func apply(_ edit: DocEdit, to id: UUID) async {
         guard let i = pages.firstIndex(where: { $0.id == id }), pages[i].edit != edit else { return }
+        let previous = (pages[i].edit, pages[i].saved)
         pages[i].edit = edit
         pages[i].revision += 1
         pages[i].saved = false
@@ -171,7 +174,15 @@ final class DocumentSession {
         processing += 1
         defer { processing -= 1 }
         let result = await Task.detached(priority: .userInitiated) { DocRender.render(original, edit: edit) }.value
-        guard let result, let j = pages.firstIndex(where: { $0.id == id }), pages[j].revision == revision else { return }
+        guard let j = pages.firstIndex(where: { $0.id == id }), pages[j].revision == revision else { return }
+        guard let result else {
+            // 作り直せなかった：直す前のままに戻して知らせる（黙って直したことにしない）
+            AppLog.note("書類のページを作り直せなかった")
+            pages[j].edit = previous.0
+            pages[j].saved = previous.1
+            problem = "ページを直せませんでした。もう一度試してください。"
+            return
+        }
         pages[j].image = result.0
         pages[j].jpeg = result.1
         if await onSaveEdited?(result.1, location) == true, let k = pages.firstIndex(where: { $0.id == id }), pages[k].revision == revision {

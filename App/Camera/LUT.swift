@@ -42,6 +42,15 @@ enum LUTError: LocalizedError {
         case .broken(let why): return "ファイルの中身が読めません（\(why)）。"
         }
     }
+
+    /// 読み込めなかったときに画面に出す文。LUTError ならその文、ほかはシステムの文を記録に残して短い文にする
+    static func message(for error: Error) -> String {
+        if let e = error as? LUTError, let text = e.errorDescription { return text }
+        // 選んだ画面で、選ぶのをやめた
+        if (error as? CocoaError)?.code == .userCancelled { return "" }
+        AppLog.error("LUT を読み込む", error)
+        return "ファイルを読み込めませんでした。空き容量を確かめて、もう一度選んでください。"
+    }
 }
 
 /// .cube（Adobe / Resolve の 3D LUT の文字の形式）を読む

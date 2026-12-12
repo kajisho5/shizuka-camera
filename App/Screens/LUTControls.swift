@@ -185,6 +185,8 @@ struct LUTManageScreen: View {
     let deleteLUT: @MainActor (String) throws -> Void
     @State private var importing = false
     @State private var error: String?
+    /// 削除できなかった（読み込みとは別の知らせにする）
+    @State private var deleteFailed = false
     @State private var pendingDelete: LUTInfo?
 
     var body: some View {
@@ -210,7 +212,7 @@ struct LUTManageScreen: View {
             Section {
                 Button("ファイルから読み込む…") { importing = true }
             } footer: {
-                Text(".cube 形式の 3D LUT を読み込めます（一辺 \(LUTCube.maxSize) まで）。LUT はこの iPhone の中だけに保存します。")
+                Text(".cube 形式の 3D LUT を読み込めます（一辺 \(LUTCube.maxSize) まで）。LUT はこの端末の中だけに保存します。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }
@@ -220,18 +222,28 @@ struct LUTManageScreen: View {
             if !store.imported.isEmpty { EditButton() }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.init(filenameExtension: "cube") ?? .data]) { result in
-            if case .success(let url) = result {
+            switch result {
+            case .success(let url):
                 do {
                     _ = try store.importCube(from: url)
                 } catch {
-                    self.error = error.localizedDescription
+                    self.error = LUTError.message(for: error)
                 }
+            case .failure(let error):
+                // ファイルを渡してもらえなかった（選ぶのをやめたときは何も出さない）
+                let text = LUTError.message(for: error)
+                if !text.isEmpty { self.error = text }
             }
         }
         .alert("LUT を読み込めませんでした", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: {
             Text(error ?? "")
+        }
+        .alert("LUT を削除できませんでした", isPresented: $deleteFailed) {
+            Button("OK") { deleteFailed = false }
+        } message: {
+            Text("もう一度試してください。")
         }
         .confirmationDialog("「\(pendingDelete?.name ?? "")」を削除しますか？", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible) {
@@ -240,7 +252,8 @@ struct LUTManageScreen: View {
                 do {
                     try deleteLUT(info.id)
                 } catch {
-                    self.error = "削除できませんでした（\(error.localizedDescription)）"
+                    AppLog.error("LUT を削除する", error)
+                    deleteFailed = true
                 }
                 pendingDelete = nil
             }

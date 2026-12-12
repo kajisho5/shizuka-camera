@@ -409,7 +409,10 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         var inputs: [ObjectIdentifier: AVCaptureDeviceInput] = [:]
         for dev in plan.devices {
             guard let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) else {
-                return fail("\(dev.localizedName) をつなげませんでした")
+                // 機種が返すカメラの名前（英語）は記録にだけ残し、画面はレンズの名前で伝える
+                AppLog.note("カメラごと：\(dev.localizedName) の入力を足せなかった")
+                let lens = plan.lenses.first { plan.device(for: $0) === dev }
+                return fail("\(lens?.name ?? "一部")のカメラをつなげませんでした")
             }
             session.addInputWithNoConnections(input)
             addedInputs.append(input)

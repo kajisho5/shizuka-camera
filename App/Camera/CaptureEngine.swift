@@ -407,9 +407,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var rotationObservation: NSKeyValueObservation?
 
     /// 熱で録画を止めたときの知らせ（F19。写りを当てた録画）
-    static let heatStopNote = "端末が熱くなったため、録画を止めて、そこまでを保存しました。"
+    static let heatStopNote = "端末が熱くなったので、録画を止めました。"
     /// 1 コマずつ加工する録画でコマが落ち始めたときの知らせ（F37「知らせて続ける」。録画中に 1 回）
-    static let dropNote = "処理が追いつかず、コマが落ちています。録画は続けます"
+    static let dropNote = "コマが抜けています。録画は続けます"
 
     // 録画の決まり（F37。キューの上で触る）
     /// 録画を始めたら色を固定する
@@ -492,7 +492,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 self.state.locked = false
                 self.publish()
             } catch {
-                self.announce("ピントを合わせられませんでした（\(error.localizedDescription)）")
+                AppLog.error("ピントを合わせられませんでした", error)
+                self.announce("ピントを合わせられませんでした。")
                 self.publish()
             }
         }
@@ -733,7 +734,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+            AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
+            announce("レンズの歪み補正を切り替えられませんでした。")
             return
         }
         d.isGeometricDistortionCorrectionEnabled = on
@@ -794,7 +796,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
                 d.unlockForConfiguration()
             } catch {
-                announce("追従をやめられませんでした（\(error.localizedDescription)）")
+                AppLog.error("追従をやめられませんでした", error)
+                announce("追従をやめられませんでした。")
             }
         }
         guard session.outputs.contains(metadataOutput) else {
@@ -871,7 +874,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             do {
                 try d.lockForConfiguration()
             } catch {
-                self.announce("明るさを追っている物に合わせられませんでした（\(error.localizedDescription)）")
+                AppLog.error("明るさを追っている物に合わせられませんでした", error)
+                self.announce("明るさを追っている物に合わせられませんでした。")
                 self.publish()
                 return
             }
@@ -906,7 +910,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("レンズの汚れの検出を切り替えられませんでした（\(error.localizedDescription)）")
+            AppLog.error("レンズの汚れの検出を切り替えられませんでした", error)
+            announce("レンズの汚れの検出を切り替えられませんでした。")
             return
         }
         d.setCameraLensSmudgeDetectionEnabled(want, detectionInterval: want ? Self.smudgeInterval : .invalid)
@@ -1610,7 +1615,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         state.pro.bayer = bayerType != nil
         if c.bayer && c.mode == .photo && proBase != nil && bayerType == nil && !photoOutput.isAppleProRAWEnabled {
-            if bayerNoteDevice != device.uniqueID { announce("このレンズでは Bayer RAWを撮れません。HEIF で撮ります") }
+            if bayerNoteDevice != device.uniqueID { announce("このレンズでは Bayer RAW を撮れません。HEIF で撮ります") }
             bayerNoteDevice = device.uniqueID
         } else {
             bayerNoteDevice = nil
@@ -1978,7 +1983,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             device.setPrimaryConstituentDeviceSwitchingBehavior(behavior, restrictedSwitchingBehaviorConditions: conditions)
             device.unlockForConfiguration()
         } catch {
-            announce("レンズの切り替え方を設定できませんでした（\(error.localizedDescription)）")
+            AppLog.error("レンズの切り替え方を設定できませんでした", error)
+            announce("レンズの切り替え方を設定できませんでした。")
         }
     }
     private var lensSwitchSeen = false
@@ -2006,7 +2012,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 device.isAutoVideoFrameRateEnabled = wantAuto
                 device.unlockForConfiguration()
             } catch {
-                announce("フレームレートの自動を設定できませんでした（\(error.localizedDescription)）")
+                AppLog.error("フレームレートの自動を設定できませんでした", error)
+                announce("フレームレートの自動を設定できませんでした。")
             }
         }
         state.autoFrameRateAvailable = autoFrameRateSeen
@@ -2597,9 +2604,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     static let spatialLandscapeNote = "横に持って撮ってください"
 
     /// カメラが中断されて、自前で書いている録画を閉じたときの知らせ（A2）
-    static let interruptedNote = "カメラが中断されたので、そこまでを保存しました。"
+    static let interruptedNote = "カメラが中断されたので、録画を止めました。"
     /// カメラがエラーで止まって、自前で書いている録画を閉じたときの知らせ（L4）
-    static let stoppedNote = "カメラが止まったので、そこまでを保存しました。"
+    static let stoppedNote = "カメラが止まったので、録画を止めました。"
+
+    /// 1 コマも記録しないうちに止まった録画の知らせ。止めた理由（上の note）があれば、それに合わせる
+    static func notStartedText(_ note: String?) -> String {
+        guard let note else { return "録画を始められませんでした。もう一度押してください。" }
+        if note == interruptedNote { return "カメラが中断されたので、録画を始められませんでした。" }
+        if note == stoppedNote { return "カメラが止まったので、録画を始められませんでした。" }
+        if note == heatStopNote { return "端末が熱くなったので、録画を始められませんでした。" }
+        return note
+    }
     /// カメラがエラーで止まり、動かし直せなかったときの画面の 1 行（L4）
     static let runtimeStopText = "カメラが止まりました。もう一度開いてください"
 
@@ -2779,7 +2795,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 do {
                     url = try make()
                 } catch {
-                    Task { @MainActor in finished(.failure("録画の置き場を作れませんでした（\(error.localizedDescription)）")) }
+                    AppLog.error("ロック中の録画の置き場を作る", error)
+                    Task { @MainActor in finished(.failure("録画を始められませんでした。空き容量を確かめてください。")) }
                     return
                 }
             } else {
@@ -2927,7 +2944,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         storage.replenishCapacity { _, error in
             guard let error else { return }
             self.queue.async {
-                self.announce("ProRes 用の領域を戻せませんでした（\(error.localizedDescription)）")
+                AppLog.error("ProRes 用の領域を戻せませんでした", error)
+                self.announce("ProRes 用の領域を戻せませんでした。")
                 self.publish()
             }
         }
@@ -2985,7 +3003,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("色を固定できませんでした（\(error.localizedDescription)）")
+            AppLog.error("色を固定できませんでした", error)
+            announce("色を固定できませんでした。")
             publish()
             return false
         }
@@ -3013,7 +3032,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             do {
                 try d.lockForConfiguration()
             } catch {
-                announce("色を自動に戻せませんでした（\(error.localizedDescription)）")
+                AppLog.error("色を自動に戻せませんでした", error)
+                announce("色を自動に戻せませんでした。")
                 publish()
                 return
             }
@@ -3615,7 +3635,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("明るさ・ピントを自動に戻せませんでした（\(error.localizedDescription)）")
+            AppLog.error("明るさ・ピントを自動に戻せませんでした", error)
+            announce("明るさ・ピントを自動に戻せませんでした。")
             publish()
             return
         }
@@ -3744,7 +3765,8 @@ extension CaptureEngine {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("カメラの設定を変えられませんでした。少し待ってからもう一度試してください（\(error.localizedDescription)）")
+            AppLog.error("カメラの設定を変えられませんでした", error)
+            announce("カメラの設定を変えられませんでした。少し待ってからもう一度試してください。")
             manual = ManualValues()
             state.pro.manual = manual
             return
@@ -3898,7 +3920,8 @@ extension CaptureEngine {
             d.unlockForConfiguration()
         } catch {
             rackToken += 1
-            announce("フォーカスを動かせませんでした（\(error.localizedDescription)）")
+            AppLog.error("フォーカスを動かせませんでした", error)
+            announce("フォーカスを動かせませんでした。")
             publish()
             return
         }
@@ -4136,7 +4159,8 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let completion: (CaptureResult) -> Void
     private let focus: CGPoint?
     private var photo: CapturedPhoto?
-    private var errorText: String?
+    /// 撮れなかったときの知らせ（CameraModel が出す）
+    static let failedText = "写真を撮れませんでした。もう一度押してください。"
 
     init(willCapture: @escaping @MainActor () -> Void, focus: CGPoint? = nil, completion: @escaping (CaptureResult) -> Void) {
         self.willCapture = willCapture
@@ -4152,22 +4176,22 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let error {
-            errorText = error.localizedDescription
+            AppLog.error("写真の処理", error)
         } else if let d = photo.fileDataRepresentation() {
             self.photo = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto, depth: photo.depthData, focus: focus)
         } else {
-            errorText = "画像のデータを取り出せませんでした"
+            AppLog.note("写真のデータを取り出せなかった")
         }
     }
 
     /// 後から仕上げる方式（24MP）：仮の画像を受け取る。写真アプリに渡すと、写真アプリが仕上げる
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCapturingDeferredPhotoProxy deferredPhotoProxy: AVCaptureDeferredPhotoProxy?, error: Error?) {
         if let error {
-            errorText = error.localizedDescription
+            AppLog.error("後から仕上げる写真の処理", error)
         } else if let d = deferredPhotoProxy?.fileDataRepresentation() {
             photo = CapturedPhoto(data: d, isProxy: true)
         } else {
-            errorText = "画像のデータを取り出せませんでした"
+            AppLog.note("後から仕上げる写真のデータを取り出せなかった")
         }
     }
 
@@ -4175,7 +4199,9 @@ private final class PhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         if let photo {
             completion(.success(photo))
         } else {
-            completion(.failure(errorText ?? error?.localizedDescription ?? "撮影できませんでした"))
+            if let error { AppLog.error("写真の撮影", error) }
+            // システムの文は見せない（記録に残した）。何をすればよいかだけを伝える
+            completion(.failure(Self.failedText))
         }
     }
 }
@@ -4224,19 +4250,22 @@ private final class BracketProcessor: NSObject, AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let error {
-            errorText = error.localizedDescription
+            AppLog.error("続けて届く写真の処理", error)
+            errorText = PhotoProcessor.failedText
         } else if let d = photo.fileDataRepresentation() {
             delivered += 1
             let p = CapturedPhoto(data: d, isProxy: false, isRAW: photo.isRawPhoto)
             let cb = each
             Task { @MainActor in cb(p) }
         } else {
-            errorText = "画像のデータを取り出せませんでした"
+            AppLog.note("続けて届く写真のデータを取り出せなかった")
+            errorText = PhotoProcessor.failedText
         }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        completion(delivered, errorText ?? error?.localizedDescription)
+        if let error { AppLog.error("続けて届く写真の撮影", error) }
+        completion(delivered, errorText ?? (error == nil ? nil : PhotoProcessor.failedText))
     }
 }
 
@@ -4352,16 +4381,18 @@ private final class MovieRecorder: NSObject, AVCaptureFileOutputRecordingDelegat
             let note: String
             switch AVError.Code(rawValue: ns.code) {
             case .diskFull:
-                note = "空き容量がなくなったため、録画を止めて保存しました。"
+                note = "空き容量がなくなったので、録画を止めました。"
             case .maximumFileSizeReached, .maximumDurationReached:
-                note = "録画できる長さの上限に達したため、録画を止めて保存しました。"
+                note = "録画できる長さの上限に達したので、録画を止めました。"
             default:
-                note = "録画が途中で止まったため、そこまでを保存しました。"
+                AppLog.error("録画が途中で止まった", error)
+                note = "録画が途中で止まりました。"
             }
             finished(.recorded(outputFileURL, note: note))
         } else {
             try? FileManager.default.removeItem(at: outputFileURL)
-            finished(.failure("録画できませんでした（\(ns.localizedDescription)）"))
+            AppLog.error("録画", error)
+            finished(.failure("録画できませんでした。もう一度押してください。"))
         }
     }
 }

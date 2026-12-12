@@ -322,12 +322,16 @@ final class AppSettings {
     var presets: [ProPreset] { didSet { savePresets() } }
     var presetSelected: UUID? { didSet { defaults.set(presetSelected?.uuidString, forKey: Key.presetSelected) } }
 
+    /// プリセットを書けなかった（プリセットの画面が知らせて false に戻す）
+    var presetSaveFailed = false
+
     private func savePresets() {
         do {
             defaults.set(try JSONEncoder().encode(presets), forKey: Key.presets)
         } catch {
-            // 書けなかったときは前の一覧が残る（ここで落とさない）。理由は端末のログにだけ出す
-            print("プリセットを保存できませんでした: \(error)")
+            // 書けなかったときは前の一覧が残る（ここで落とさない）。理由は記録に残し、画面で知らせる
+            AppLog.error("プリセットを保存する", error)
+            presetSaveFailed = true
         }
     }
 

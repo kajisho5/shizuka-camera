@@ -495,7 +495,6 @@ final class LUTMovieWriter: @unchecked Sendable {
     static let pendingAudioSeconds = 1.0
     /// 最初に届いた音の形式。違う形式の音を書くと書き手が失敗するので、変わったらそこからの音は書かない（L5）
     private var audioFormat: (rate: Double, channels: UInt32)?
-    private var audioChanged = false
 
     // 書き込みのキューの上だけで触る
     /// 閉じ始めた。このあとに積まれていたコマ・音は書かない
@@ -514,6 +513,10 @@ final class LUTMovieWriter: @unchecked Sendable {
     /// 落ちたコマの数（カメラ側・書き込み側に分けて。終わったら知らせる）
     private var drops = DropCounts()
     private var dropNotified = false
+    /// コマが抜けたので止めた（F37 の「止める」）。閉じたときの知らせを 1 つにまとめる
+    private var stoppedForDrops = false
+    /// 録画の途中でマイクの音の形式が変わり、そこからの音を書いていない（L5）
+    private var audioChanged = false
 
     /// 記録の色（SDR、BT.709）
     static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
@@ -602,7 +605,8 @@ final class LUTMovieWriter: @unchecked Sendable {
             try w.start()
             writer = w
         } catch {
-            fail("録画を始められませんでした（\(error.localizedDescription)）")
+            AppLog.error("LUT の録画を始める", error)
+            fail("録画を始められませんでした。")
         }
     }
 
@@ -756,7 +760,9 @@ final class LUTMovieWriter: @unchecked Sendable {
         guard let first else { return }
         switch dropAction {
         case .stop:
-            finish(note: "\(effect) を当てる処理が追いつかず、コマが落ちたので録画を止めました。そこまでを保存しました。")
+            // 止めた理由は、閉じたときの知らせ（closingNotes）に 1 つだけ書く
+            lock.withLock { stoppedForDrops = true }
+            finish()
         case .notify:
             if first { onDrop?() }
         case .ignore:
@@ -766,7 +772,7 @@ final class LUTMovieWriter: @unchecked Sendable {
 
     /// 音を書く（持ち主のキューから）。書くのは書き込みのキューの上（記録の始まり・コマと順番どおり）
     func appendAudio(_ sb: CMSampleBuffer) {
-        guard !audioChanged else { return }
+        guard !lock.withLock({ audioChanged }) else { return }
         if lock.withLock({ stopping }) {
             pendingAudio = []
             return
@@ -776,7 +782,7 @@ final class LUTMovieWriter: @unchecked Sendable {
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
             if let first = audioFormat {
                 if first.rate != asbd.mSampleRate || first.channels != asbd.mChannelsPerFrame {
-                    audioChanged = true
+                    lock.withLock { audioChanged = true }
                     pendingAudio = []
                     onAudioChanged?()
                     return
@@ -821,31 +827,53 @@ final class LUTMovieWriter: @unchecked Sendable {
     /// 書き込みのキューの上で
     private func closeFinished(note: String?) {
         closed = true
-        let (last, counts) = lock.withLock { (lastTime, drops) }
+        let last = lock.withLock { lastTime }
         if let w = writer, w.status == .failed {
             // 書き手がもう失敗している：理由をそのまま伝える（「コマを書く前に止まった」ではない）。断片を書いた所までは読めることがある（L2）
-            PartialMovie.salvage(url, message: stoppedMessage(w.error), finished: finished)
+            PartialMovie.salvage(url, message: stoppedMessage(w.error), extra: closingNotes(), finished: finished)
             return
         }
         guard let w = writer, w.status == .writing, let last else {
             writer?.cancelWriting()
             try? FileManager.default.removeItem(at: url)
-            finished(.failure("録画できませんでした（コマを書く前に止まりました）"))
+            // 1 コマも書く前に止まった（中断などで止めたときは、その理由で）
+            finished(.failure(CaptureEngine.notStartedText(note)))
             return
         }
-        close(w, at: last) { [url, finished, effect, dropAction] ok, error in
+        let extra = closingNotes()
+        close(w, at: last) { [url, finished] ok, error in
             if ok {
-                var notes = note.map { [$0] } ?? []
-                // 「何もしない」を選んでいるときは、落ちた数も知らせない（F37）
-                if counts.total > 0, dropAction != .ignore {
-                    notes.append("\(effect) を当てる処理が追いつかず、\(counts.total) コマを落としました（\(counts.summary)）。")
-                }
+                let notes = (note.map { [$0] } ?? []) + extra
                 finished(.recorded(url, note: notes.isEmpty ? nil : notes.joined(separator: "\n")))
             } else {
                 // 閉じられなくても、断片を書いた所までは読めることがある（L2）
-                PartialMovie.salvage(url, message: "録画を閉じられませんでした（\(error?.localizedDescription ?? "")）。", finished: finished)
+                AppLog.error("LUT の録画を閉じる", error)
+                PartialMovie.salvage(url, message: "録画が途中で止まりました。", extra: extra, finished: finished)
             }
         }
+    }
+
+    /// 閉じたときに添える知らせ：抜けたコマ（F37）と、途中から音が無いこと（L5）。内訳は記録にだけ残す
+    private func closingNotes() -> [String] {
+        let (counts, stopped, noAudio) = lock.withLock { (drops, stoppedForDrops, audioChanged) }
+        var notes: [String] = []
+        if counts.total > 0 {
+            AppLog.note("録画で抜けたコマ（\(effect)）：\(counts.total)。\(counts.summary)")
+        }
+        // 「何もしない」を選んでいるときは、抜けた数も知らせない（F37）
+        if counts.total > 0, dropAction != .ignore {
+            if counts.camera > 0 {
+                // カメラ側で抜けたコマは、当てる処理のせいとは限らない
+                notes.append(stopped ? "録画中に \(counts.total) コマが抜けたので、録画を止めました。"
+                                     : "録画中に \(counts.total) コマが抜けたので、動きが飛ぶ所があります。")
+            } else {
+                let label = effect.hasSuffix("LUT") ? effect + " " : effect
+                notes.append(stopped ? "\(label)の処理が追いつかず \(counts.total) コマが抜けたので、録画を止めました。"
+                                     : "\(label)の処理が追いつかず、\(counts.total) コマが抜けました。")
+            }
+        }
+        if noAudio { notes.append(audioMissingNote) }
+        return notes
     }
 
     /// 書き込みのキューの上で
@@ -861,8 +889,10 @@ final class LUTMovieWriter: @unchecked Sendable {
         }
     }
 
+    /// 書き手が途中で止まったときの知らせ。システムの文は記録にだけ残す
     private func stoppedMessage(_ error: Error?) -> String {
-        "録画が止まりました（\(error?.localizedDescription ?? "")）"
+        AppLog.error("LUT の録画が止まった", error)
+        return "録画が途中で止まりました。"
     }
 
     /// 失敗した（どのスレッドからでもよい）。閉じるのは書き込みのキューの上
@@ -881,19 +911,21 @@ final class LUTMovieWriter: @unchecked Sendable {
         closed = true
         let last = lock.withLock { lastTime }
         // 途中まで書けていれば、そこまでを残す（黙って捨てない）
+        let extra = closingNotes()
         if let w = writer, w.status == .writing, let last {
-            close(w, at: last) { [url, finished] ok, _ in
+            close(w, at: last) { [url, finished] ok, error in
                 if ok {
-                    finished(.recorded(url, note: message + "そこまでを保存しました。"))
+                    finished(.recorded(url, note: ([message] + extra).joined(separator: "\n")))
                 } else {
-                    PartialMovie.salvage(url, message: message, finished: finished)
+                    AppLog.error("止まった LUT の録画を閉じる", error)
+                    PartialMovie.salvage(url, message: message, extra: extra, finished: finished)
                 }
             }
             return
         }
         if let w = writer, w.status == .failed {
             // 書き手が失敗した：断片を書いた所までは読めることがあるので、確かめてから消す（L2）
-            PartialMovie.salvage(url, message: message, finished: finished)
+            PartialMovie.salvage(url, message: message, extra: extra, finished: finished)
             return
         }
         writer?.cancelWriting()
@@ -926,7 +958,7 @@ struct DropCounts {
     var writer: Int { queueFull + notReady + noBuffer + renderFailed }
     var total: Int { camera + writer }
 
-    /// 知らせに添える内訳（「カメラ側 200・書き込み側 50。カメラ側は遅れ 180・バッファ不足 20、書き込み側は詰まり 50」）
+    /// 記録に残す内訳（「カメラ側 200・書き込み側 50。カメラ側は遅れ 180・バッファ不足 20、書き込み側は詰まり 50」。画面には出さない）
     var summary: String {
         func items(_ list: [(String, Int)]) -> String {
             list.filter { $0.1 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: "・")
@@ -940,23 +972,27 @@ struct DropCounts {
     }
 }
 
-/// マイクが変わって、そこからの音を書かなかったときの知らせ（L5）
+/// マイクが変わって、そこからの音を書かなかったときの知らせ（L5。録画中に出す）
 let audioChangedNote = "マイクが変わったため、ここからの音は入っていません"
+/// 同じことを、録画を保存したあとの知らせに添える文（L5）
+let audioMissingNote = "途中から音が入っていません（マイクが変わったため）。"
 
 /// 途中で止まった録画のファイル（L2）。AVAssetWriter に断片を書かせておき、失敗したときは読める所まで残す
 enum PartialMovie {
     /// 断片を書く間隔
     static let fragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
 
-    /// 失敗した書き手のファイルに長さがあれば、message を添えて保存に回す。無ければ消して失敗を伝える
-    static func salvage(_ url: URL, message: String, finished: @escaping (RecordingResult) -> Void) {
+    /// 失敗した書き手のファイルに長さがあれば、message（止まった理由）と extra を添えて保存に回す。
+    /// 「保存した」とは書かない（保存できたあとで、受け手が「録画を保存しました」の題で出す）。
+    /// 長さが無ければ消して、残っていないことを伝える
+    static func salvage(_ url: URL, message: String, extra: [String] = [], finished: @escaping (RecordingResult) -> Void) {
         Task.detached {
             let seconds = (try? await AVURLAsset(url: url).load(.duration))?.seconds ?? 0
             if seconds.isFinite, seconds > 0 {
-                finished(.recorded(url, note: message + "そこまでを保存しました。"))
+                finished(.recorded(url, note: ([message] + extra).joined(separator: "\n")))
             } else {
                 try? FileManager.default.removeItem(at: url)
-                finished(.failure(message))
+                finished(.failure(message + "録画は残っていません。"))
             }
         }
     }

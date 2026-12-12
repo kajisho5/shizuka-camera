@@ -13,6 +13,8 @@ struct DocumentReviewScreen: View {
     /// 共有のために一時フォルダに書き出した PDF（共有のシートを閉じたら消す）
     @State private var sharedPDF: URL?
     @State private var failed = false
+    /// PDF を作れなかった理由（画面に出す文）
+    @State private var failedText = "空き容量を確かめてください。"
     /// 直しているページ（F67）
     @State private var editingPage: EditTarget?
     /// 直す画面で「撮り直す」を選んだ（閉じきったらカメラに戻る）
@@ -66,10 +68,13 @@ struct DocumentReviewScreen: View {
                      ? "閉じると、このまとめのページは空になります。撮ったページは写真アプリに残ります。"
                      : "閉じると、このまとめのページは空になります。写真アプリに保存できなかったページは残りません。")
             }
+            .alert(doc.problem ?? "", isPresented: Binding(get: { doc.problem != nil }, set: { if !$0 { doc.problem = nil } })) {
+                Button("OK", role: .cancel) { doc.problem = nil }
+            }
             .alert("PDF を作れませんでした", isPresented: $failed) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("空き容量を確かめてください。")
+                Text(failedText)
             }
             // 共有のシートを閉じたら、一時フォルダに書き出した PDF を消す（ビューアの共有と同じ）
             .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url }),
@@ -251,6 +256,12 @@ struct DocumentReviewScreen: View {
             sharedPDF = url
             shareURL = url
         } catch {
+            if case DocumentSession.PDFError.unreadablePage = error {
+                failedText = "読めないページがありました。そのページを撮り直してください。"
+            } else {
+                AppLog.error("PDF を作る", error)
+                failedText = "空き容量を確かめてください。"
+            }
             failed = true
         }
     }

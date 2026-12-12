@@ -252,7 +252,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.isGeometricDistortionCorrectionEnabled = distortionCorrection
                 d.unlockForConfiguration()
             } catch {
-                notice("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+                AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
+                notice("レンズの歪み補正を切り替えられませんでした。")
             }
         }
     }
@@ -269,7 +270,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.unlockForConfiguration()
                 wbLockedByRecording.append(d)
             } catch {
-                notice("色を固定できませんでした（\(error.localizedDescription)）")
+                AppLog.error("色を固定できませんでした", error)
+                notice("色を固定できませんでした。")
             }
         }
     }
@@ -282,7 +284,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.whiteBalanceMode = .continuousAutoWhiteBalance
                 d.unlockForConfiguration()
             } catch {
-                notice("色を自動に戻せませんでした（\(error.localizedDescription)）")
+                AppLog.error("色を自動に戻せませんでした", error)
+                notice("色を自動に戻せませんでした。")
             }
         }
         wbLockedByRecording = []
@@ -333,7 +336,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                             front.setFixedFrameDuration(d)
                             front.unlockForConfiguration()
                         } catch {
-                            self.notice("前のカメラを設定できませんでした（\(error.localizedDescription)）")
+                            AppLog.error("前のカメラを設定できませんでした", error)
+                            self.notice("前のカメラを設定できませんでした。")
                         }
                     }
                 }
@@ -488,7 +492,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.isGeometricDistortionCorrectionEnabled = distortionCorrection
                 d.unlockForConfiguration()
             } catch {
-                notice("レンズの歪み補正を切り替えられませんでした（\(error.localizedDescription)）")
+                AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
+                notice("レンズの歪み補正を切り替えられませんでした。")
             }
         }
         return nil
@@ -540,7 +545,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.setFixedFrameDuration(dur)
                 d.unlockForConfiguration()
             } catch {
-                notice("フレームレートを変えられませんでした（\(error.localizedDescription)）")
+                AppLog.error("フレームレートを変えられませんでした", error)
+                notice("フレームレートを変えられませんでした。")
             }
         }
     }
@@ -593,7 +599,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             dev.unlockForConfiguration()
             return true
         } catch {
-            notice("カメラを設定できませんでした。同時撮影を切って、もう一度入れてください（\(error.localizedDescription)）")
+            AppLog.error("カメラを設定できませんでした", error)
+            notice("カメラを設定できませんでした。同時撮影を一度切って、入れ直してください。")
             return false
         }
     }

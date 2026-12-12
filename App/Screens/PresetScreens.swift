@@ -67,6 +67,9 @@ struct PresetListScreen: View {
                 settings.presetSelected = p.id
             }
         }
+        .alert("プリセットを保存できませんでした。", isPresented: $settings.presetSaveFailed) {
+            Button("OK", role: .cancel) {}
+        }
         .confirmationDialog("プリセットを削除しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             Button("削除", role: .destructive) {

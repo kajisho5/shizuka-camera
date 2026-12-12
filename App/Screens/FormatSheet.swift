@@ -322,7 +322,7 @@ struct FormatSheet: View {
         if model.bayerWanted {
             return cam.pro.bayer
                 ? "Bayer RAW は、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
-                : "このレンズでは Bayer RAWを撮れません。HEIF で撮ります。"
+                : "このレンズでは Bayer RAW を撮れません。HEIF で撮ります。"
         }
         return bayerChoice
             ? "ProRAW と Bayer RAW は、色を後で整えられる DNG で保存します。Bayer RAW は重ねる処理を通しません。"

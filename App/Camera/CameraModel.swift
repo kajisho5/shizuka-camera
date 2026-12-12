@@ -1029,7 +1029,8 @@ final class CameraModel {
                 try await self.library.savePhoto(CapturedPhoto(data: jpeg, isProxy: false), location: location)
                 return true
             } catch {
-                self.saveFailed(error)
+                // カメラの画面は隠れているので、まとめの画面で知らせる
+                self.doc.problem = self.saveFailureText(error)
                 return false
             }
         }
@@ -1134,7 +1135,9 @@ final class CameraModel {
             let fellBack = (s.portrait || s.cinematic) && s.front != settings.front
             if fellBack && !sideFallbackNoted {
                 sideFallbackNoted = true
-                show(notice: s.front ? "後ろのカメラでは使えないので、前のカメラで撮ります" : "前のカメラでは使えないので、後ろのカメラで撮ります")
+                // 何が使えないのかを名前で伝える（ポートレート・シネマティック）
+                let feature = s.cinematic ? "シネマティック" : "ポートレート"
+                show(notice: s.front ? "\(feature)は後ろのカメラでは使えないので、前のカメラで撮ります" : "\(feature)は前のカメラでは使えないので、後ろのカメラで撮ります")
             } else if !fellBack {
                 sideFallbackNoted = false
             }
@@ -1327,14 +1330,21 @@ final class CameraModel {
         photoSaveDenied = !host.locked && library.saveDenied
     }
 
-    /// 写真アプリへの保存に失敗したとき。何をすればよいかを添えて知らせる（A5・D8）
-    func saveFailed(_ error: Error) {
-        if case PhotoLibrary.SaveError.notAllowed = error {
-            photoSaveDenied = !host.locked
-            show(notice: "写真アプリに保存できませんでした。設定アプリで写真への保存を許可してください", seconds: 6)
-        } else {
-            show(notice: "写真アプリに保存できませんでした。空き容量を確かめて、もう一度撮ってください（\(error.localizedDescription)）", seconds: 6)
+    /// 写真アプリへの保存に失敗したとき。何をすればよいかを添えて知らせる（A5・D8）。
+    /// 文は PhotoLibrary.SaveError が持つ（許可がない・ビデオをどこに残したか）。reason は録画を止めた理由（あれば前に添える）
+    func saveFailed(_ error: Error, reason: String? = nil) {
+        let text = saveFailureText(error)
+        show(notice: [reason, text].compactMap { $0 }.joined(), seconds: reason == nil ? 6 : 8)
+    }
+
+    /// 保存の失敗を知らせる文（許可がないときは、撮る前の注意も出す）
+    func saveFailureText(_ error: Error) -> String {
+        if let e = error as? PhotoLibrary.SaveError {
+            if e.isNotAllowed { photoSaveDenied = !host.locked }
+            return e.errorDescription ?? PhotoLibrary.photoFailedText
         }
+        AppLog.error("写真アプリに保存する", error)
+        return PhotoLibrary.photoFailedText
     }
 
     private func refreshMicStatus() {
@@ -1577,7 +1587,7 @@ final class CameraModel {
             guard let self else { return }
             // 届かなかった分を戻す
             self.inFlight -= max(0, n - got)
-            if let error { self.show(notice: got > 0 ? "AE ブラケットの一部を撮れませんでした（\(error)）" : error) }
+            if let error { self.show(notice: got > 0 ? "AE ブラケットの一部を撮れませんでした。" : error) }
         })
     }
 
@@ -1605,7 +1615,7 @@ final class CameraModel {
             guard let self else { return }
             self.inFlight -= max(0, n - got)
             if let error {
-                self.show(notice: got > 0 ? "一部のレンズで撮れませんでした（\(error)）" : error)
+                self.show(notice: got > 0 ? "一部のレンズで撮れませんでした。" : error)
             } else {
                 self.show(notice: "\(got) つのレンズで 1 枚ずつ撮りました", seconds: 2)
             }
@@ -2251,16 +2261,24 @@ final class CameraModel {
         switch result {
         case .recorded(let url, let note):
             if let thumb = await Self.videoThumbnail(url) { thumbnail = thumb }
-            if let note { recordingAlert = note }
+            // 「録画を保存しました」の知らせ（止めた理由など）は、保存できたあとでだけ出す。
+            // 保存できなかったときは、止めた理由を保存の失敗の知らせの前に添える
+            var saved = false
+            var extra: [String] = []
             if proVideo && !dualRunning {
                 // プロのふつうのビデオ（F35）：ファイル名・保存先・プロキシ・スレート
-                await finishProTake(url, seconds: takeSeconds)
+                (saved, extra) = await finishProTake(url, seconds: takeSeconds, reason: note)
             } else {
                 do {
                     try await library.saveVideo(url, location: shotLocation)
+                    saved = true
                 } catch {
-                    saveFailed(error)
+                    saveFailed(error, reason: note)
                 }
+            }
+            if saved {
+                let lines = (note.map { [$0] } ?? []) + extra
+                if !lines.isEmpty { recordingAlert = lines.joined(separator: "\n") }
             }
             updateLowSpace()
         case .failure(let text):
@@ -2409,7 +2427,7 @@ final class CameraModel {
     static let stopRecordingFreeBytes: Int64 = 300 * 1024 * 1024
     /// 空きが少ないので録画を止めた（保存したあとで知らせる。L3）
     @ObservationIgnored private var lowSpaceStopped = false
-    static let lowSpaceStopNote = "空きが少ないので録画を止めて保存しました"
+    static let lowSpaceStopNote = "空き容量が少なくなったので、録画を止めました。"
 
     /// 空き容量。問い合わせはメインスレッドを止めないように別のスレッドで、10 秒に 1 回まで（C5）。
     /// 返すのは直近に読めた値（まだ読めていなければ nil）。古ければ読み直しを始める

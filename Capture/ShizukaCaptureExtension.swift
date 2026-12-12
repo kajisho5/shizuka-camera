@@ -66,9 +66,9 @@ struct LockedCameraView: View {
             do {
                 try await session.openApplication(for: activity)
             } catch {
-                // 開けなかった理由を画面に出す（Apple の資料のとおり failureReason を見せる）
-                let reason = (error as? LocalizedError)?.failureReason ?? error.localizedDescription
-                ref.model?.show(notice: "アプリを開けませんでした（\(reason)）")
+                // システムの文（英語のことがある）は記録にだけ残し、画面には短い日本語で伝える
+                AppLog.error("ロック中のカメラからアプリを開く", error)
+                ref.model?.show(notice: "アプリを開けませんでした。もう一度試してください。")
             }
         }
     }

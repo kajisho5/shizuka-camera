@@ -83,7 +83,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
         guard let w = writer, let video else { return }
         if w.status == .failed {
-            fail("タイムラプスが止まりました（\(w.error?.localizedDescription ?? "")）")
+            AppLog.error("タイムラプスの書き手が止まった", w.error)
+            fail(Self.stoppedText)
             return
         }
         let time = CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(VideoSpec.timelapseFps))
@@ -91,7 +92,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             // 受け口が詰まっているときは、次のコマで書き直す（間隔は進めない）
             guard try video.appendImmediately(CVReadOnlyPixelBuffer(unsafeBuffer: pb), with: time) else { return }
         } catch {
-            fail("タイムラプスが止まりました（\((w.error ?? error).localizedDescription)）")
+            AppLog.error("タイムラプスのコマを書く", w.error ?? error)
+            fail(Self.stoppedText)
             return
         }
         frames += 1
@@ -113,7 +115,10 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
-            guard w.canAdd(v) else { return fail("タイムラプスの準備ができませんでした") }
+            guard w.canAdd(v) else {
+                AppLog.note("タイムラプスの書き手にコマの入り口を足せなかった")
+                return fail("タイムラプスを始められませんでした。")
+            }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
             // 2 秒ごとに断片を書く（途中で止まっても、書いた所までは読める。L2）
             w.movieFragmentInterval = PartialMovie.fragmentInterval
@@ -122,7 +127,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             writer = w
             started?()
         } catch {
-            fail("タイムラプスを始められませんでした（\(error.localizedDescription)）")
+            AppLog.error("タイムラプスを始める", error)
+            fail("タイムラプスを始められませんでした。")
         }
     }
 
@@ -132,23 +138,30 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         Task { @MainActor in cb?(n) }
     }
 
-    /// 閉じる。note は保存できたときに添える知らせ、emptyMessage は 1 コマも無かったときの理由
-    private func finish(note: String?, emptyMessage: String = "1 コマも撮らないうちに止めました") {
+    /// 途中で止まったときの知らせ（保存できたら「録画を保存しました」の題で出る）
+    static let stoppedText = "タイムラプスが途中で止まりました。"
+
+    /// 閉じる。note は止めた理由（中断など。保存できたときに添える）。failure は書き手が失敗したときの知らせ
+    private func finish(note: String?, failure: String? = nil) {
         guard recording, !finishing else { return }
         finishing = true
         let done = finished
         let n = frames
         if let w = writer, w.status == .failed, n > 0, let url {
-            // 書き手が失敗した：断片を書いた所までは読めることがあるので、確かめてから消す（L2）
+            // 書き手が失敗した：断片を書いた所までは読めることがあるので、確かめてから消す（L2）。
+            // コマは撮れているので「1 コマも撮らないうちに」とは言わない
             reset()
-            if let done { PartialMovie.salvage(url, message: emptyMessage, finished: done) }
+            if let done { PartialMovie.salvage(url, message: failure ?? Self.stoppedText, finished: done) }
             return
         }
         guard let w = writer, w.status == .writing, n > 0, let url else {
             writer?.cancelWriting()
             if let url { try? FileManager.default.removeItem(at: url) }
             reset()
-            done?(.failure(emptyMessage))
+            // 1 コマも書いていない：失敗ならその知らせ、中断などで止めたならその理由で「始められなかった」と伝える
+            let empty = failure.map { $0 == Self.stoppedText ? "タイムラプスを始められませんでした。" : $0 }
+                ?? (note == nil ? "1 コマも撮らないうちに止めました。" : CaptureEngine.notStartedText(note))
+            done?(.failure(empty))
             return
         }
         w.endSession(atSourceTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(VideoSpec.timelapseFps)))
@@ -158,9 +171,10 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             let error = w.error
             self?.queue.async { self?.reset() }
             if ok {
-                done?(.recorded(url, note: note))
+                done?(.recorded(url, note: failure ?? note))
             } else if let done {
-                PartialMovie.salvage(url, message: "タイムラプスを閉じられませんでした（\(error?.localizedDescription ?? "")）。", finished: done)
+                AppLog.error("タイムラプスを閉じる", error)
+                PartialMovie.salvage(url, message: failure ?? Self.stoppedText, finished: done)
             } else {
                 try? FileManager.default.removeItem(at: url)
             }
@@ -168,8 +182,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     private func fail(_ message: String) {
-        // 途中まで書けていれば、そこまでを残す（黙って捨てない）
-        finish(note: message + "そこまでを保存しました。", emptyMessage: message)
+        // 途中まで書けていれば、そこまでを残す（黙って捨てない。「保存した」は保存できたあとで出す）
+        finish(note: nil, failure: message)
     }
 
     private func reset() {

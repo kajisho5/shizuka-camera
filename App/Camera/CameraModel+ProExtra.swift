@@ -102,8 +102,11 @@ extension CameraModel {
         }
     }
 
-    /// プロのふつうのビデオを録り終えたとき（F35）：プロキシを作り、ファイル名を付けて保存先に入れ、テイクを進める
-    func finishProTake(_ url: URL, seconds: Double) async {
+    /// プロのふつうのビデオを録り終えたとき（F35）：プロキシを作り、ファイル名を付けて保存先に入れ、テイクを進める。
+    /// reason は録画を止めた理由（保存できなかったときの知らせの前に添える）。
+    /// 保存できたかと、保存できたときの知らせに添える文（プロキシを作れなかった、など）を返す
+    func finishProTake(_ url: URL, seconds: Double, reason: String?) async -> (saved: Bool, notes: [String]) {
+        var notes: [String] = []
         let name = takeFileName(url)
         let slateName = "シーン \(settings.slate.scene)・テイク \(settings.slate.take)"
         if settings.timecode == .run { settings.timecodeRun += seconds }
@@ -113,8 +116,8 @@ extension CameraModel {
                 let p = try await ProxyMaker.make(from: url, name: name)
                 show(notice: "プロキシをファイルアプリに保存しました（\(p.lastPathComponent)）", seconds: 4)
             } catch {
-                // 本体のビデオは続けて保存する（プロキシだけ作れなかったことを伝える）
-                recordingAlert = "プロキシを作れませんでした（\(error.localizedDescription)）。ビデオは保存します"
+                // 本体のビデオは続けて保存する（プロキシだけ作れなかったことを、保存できたあとの知らせに添える。理由は記録に残した）
+                notes.append("プロキシは作れませんでした。")
             }
         }
         var assetID: String?
@@ -130,15 +133,18 @@ extension CameraModel {
         } catch {
             // 何をすればよいかを添える（D8）
             if settings.videoDestination == .photos {
-                saveFailed(error)
+                saveFailed(error, reason: reason)
             } else {
-                show(notice: "\(error.localizedDescription)。iPhone の空き容量を確かめてください", seconds: 6)
+                // VideoFiles の文は「空き容量を確かめてください」まで書いてある
+                let text = (error as? VideoFiles.FileError)?.errorDescription ?? "ファイルアプリにビデオを保存できませんでした。空き容量を確かめてください。"
+                show(notice: [reason, text].compactMap { $0 }.joined(), seconds: 8)
             }
-            return
+            return (false, notes)
         }
         lastTake = TakeRecord(name: slateName, seconds: seconds, fileName: savedName, assetID: assetID)
         // 録り終えたらテイクを 1 つ進める（design-spec §10）
         settings.slate.take += 1
+        return (true, notes)
     }
 
     /// 直前のテイクを「良いテイク」にする・外す（写真アプリのお気に入りの印）
@@ -153,7 +159,8 @@ extension CameraModel {
             take.good = on
             lastTake = take
         } catch {
-            show(notice: "\(error.localizedDescription)。写真アプリへのアクセスを「フルアクセス」にすると印を付けられます", seconds: 6)
+            // 知らせの文は PhotoLibrary.SaveError が持つ（何をすればよいかも含む）
+            show(notice: error.localizedDescription, seconds: 6)
         }
     }
 

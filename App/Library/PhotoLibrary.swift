@@ -22,16 +22,47 @@ final class PhotoLibrary: @unchecked Sendable {
     /// ロック中に写真アプリへ入れたものの識別子（ビューアは今回撮った分だけを見せる。design-spec の F10）
     private var sessionIDs: [String] = []
 
+    /// 保存できなかったとき。errorDescription はそのまま画面に出せる短い日本語（システムの文は AppLog に残す）
     enum SaveError: LocalizedError {
+        /// 写真アプリに保存する許可がない
         case notAllowed
+        /// ビデオを写真アプリに入れられず、ファイルアプリに残した（notAllowed は許可がなかったとき。残した場所が違う）
+        case videoKept(notAllowed: Bool)
+        /// ビデオを写真アプリにも、ファイルアプリにも入れられなかった
+        case videoLost(notAllowed: Bool)
+        /// そのほか（画面に出す文）
         case failed(String)
+
         var errorDescription: String? {
             switch self {
-            case .notAllowed: return "写真アプリに保存する許可がありません"
-            case .failed(let s): return s
+            case .notAllowed:
+                return "写真アプリに保存する許可がありません。設定アプリ→Sotto→写真で許可してください。"
+            case .videoKept(notAllowed: true):
+                return "写真アプリに保存する許可がありません。ビデオはファイルアプリの「Sotto」に残しました。設定アプリ→Sotto→写真で許可してください。"
+            case .videoKept(notAllowed: false):
+                return "写真アプリに入れられませんでした。ビデオはファイルアプリの「Sotto」→「\(PhotoLibrary.rescueFolder)」にあります。"
+            case .videoLost(notAllowed: true):
+                return "写真アプリに保存する許可がなく、ビデオをファイルアプリにも残せませんでした。設定アプリ→Sotto→写真で許可してください。"
+            case .videoLost(notAllowed: false):
+                return "写真アプリに入れられず、ビデオをファイルアプリにも残せませんでした。空き容量を確かめてください。"
+            case .failed(let s):
+                return s
+            }
+        }
+
+        /// 許可がないことが原因か
+        var isNotAllowed: Bool {
+            switch self {
+            case .notAllowed, .videoKept(notAllowed: true), .videoLost(notAllowed: true): return true
+            default: return false
             }
         }
     }
+
+    /// 写真アプリに入れられなかったビデオを残す、ファイルアプリの「Sotto」の中のフォルダ（許可がないときは「Sotto」の直下）
+    static let rescueFolder = "保存できなかったビデオ"
+    /// 写真を写真アプリに保存できなかったときの知らせ
+    static let photoFailedText = "写真アプリに保存できませんでした。空き容量を確かめてください。"
 
     // MARK: - 許可
 
@@ -102,7 +133,8 @@ final class PhotoLibrary: @unchecked Sendable {
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {
-            throw SaveError.failed("写真アプリに保存できませんでした（\(error.localizedDescription)）")
+            AppLog.error("写真を写真アプリに保存する", error)
+            throw SaveError.failed(Self.photoFailedText)
         }
         guard let id = box.value else { return }
         await putInAlbum(id)
@@ -123,14 +155,16 @@ final class PhotoLibrary: @unchecked Sendable {
             return try await addVideo(url, location: location, filename: filename)
         } catch {
             guard rescue, FileManager.default.fileExists(atPath: url.path) else { throw error }
-            let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            let notAllowed = (error as? SaveError)?.isNotAllowed ?? false
             do {
                 let name = filename ?? url.lastPathComponent
-                _ = try VideoFiles.moveTo(url, folder: "保存できなかったビデオ", name: name)
+                // 許可がないときは「Sotto」の直下（保存先「ファイルアプリ」と同じ所）、ほかは「保存できなかったビデオ」へ
+                _ = try VideoFiles.moveTo(url, folder: notAllowed ? nil : Self.rescueFolder, name: name)
             } catch {
-                throw SaveError.failed(reason + "。ビデオをファイルアプリにも残せませんでした")
+                AppLog.error("写真アプリに入れられなかったビデオをファイルアプリへ移す", error)
+                throw SaveError.videoLost(notAllowed: notAllowed)
             }
-            throw SaveError.failed(reason + "。ビデオはファイルアプリの「Sotto」→「保存できなかったビデオ」に残しました")
+            throw SaveError.videoKept(notAllowed: notAllowed)
         }
     }
 
@@ -148,7 +182,8 @@ final class PhotoLibrary: @unchecked Sendable {
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {
-            throw SaveError.failed("写真アプリにビデオを保存できませんでした（\(error.localizedDescription)）")
+            AppLog.error("ビデオを写真アプリに保存する", error)
+            throw SaveError.failed("写真アプリに入れられませんでした。空き容量を確かめてください。")
         }
         guard let id = box.value else { return nil }
         await putInAlbum(id)
@@ -158,17 +193,18 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 写真アプリのビデオに「お気に入り」の印を付ける・外す（F35 の良いテイク）
     func setFavorite(_ id: String, _ on: Bool) async throws {
         guard canReadWrite else {
-            throw SaveError.failed("良いテイクの印（お気に入り）を付けるには、写真ライブラリへのアクセスを許可してください")
+            throw SaveError.failed("良いテイクの印（お気に入り）を付けるには、写真アプリへのアクセスを「フルアクセス」にしてください。")
         }
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
-            throw SaveError.failed("写真アプリにそのビデオが見つかりません")
+            throw SaveError.failed("写真アプリにそのビデオが見つかりません。")
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetChangeRequest(for: asset).isFavorite = on
             }
         } catch {
-            throw SaveError.failed("お気に入りの印を変えられませんでした（\(error.localizedDescription)）")
+            AppLog.error("お気に入りの印を変える", error)
+            throw SaveError.failed("お気に入りの印を変えられませんでした。もう一度試してください。")
         }
     }
 
@@ -194,7 +230,8 @@ final class PhotoLibrary: @unchecked Sendable {
         do {
             try store.write(photo: photo.data, proxy: photo.isProxy)
         } catch {
-            throw SaveError.failed("写真を保存できませんでした（\(error.localizedDescription)）")
+            AppLog.error("ロック中の写真を置き場に書く", error)
+            throw SaveError.failed("写真を保存できませんでした。空き容量を確かめてください。")
         }
     }
 
@@ -222,7 +259,8 @@ final class PhotoLibrary: @unchecked Sendable {
             try store.move(video: url)
         } catch {
             try? FileManager.default.removeItem(at: url)
-            throw SaveError.failed("ビデオを保存できませんでした（\(error.localizedDescription)）")
+            AppLog.error("ロック中のビデオを置き場に移す", error)
+            throw SaveError.failed("ビデオを保存できませんでした。空き容量を確かめてください。")
         }
     }
 

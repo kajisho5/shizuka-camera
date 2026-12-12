@@ -225,11 +225,12 @@ struct CameraScreen: View {
                     let info = try LUTStore.shared.importCube(from: url)
                     model.chooseLUT(info.id)
                 } catch {
-                    lutError = error.localizedDescription
+                    lutError = LUTError.message(for: error)
                 }
-            case .failure:
-                // 選ぶのをやめたときなど。元の状態のまま
-                break
+            case .failure(let error):
+                // ファイルを渡してもらえなかった（選ぶのをやめたときは何も出さず、元の状態のまま）
+                let text = LUTError.message(for: error)
+                if !text.isEmpty { lutError = text }
             }
         }
         .alert("LUT を読み込めませんでした", isPresented: Binding(get: { lutError != nil }, set: { if !$0 { lutError = nil } })) {

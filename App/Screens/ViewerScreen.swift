@@ -71,7 +71,7 @@ struct ViewerScreen: View {
         .alert("共有できませんでした", isPresented: $shareFailed) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("この写真・ビデオを書き出せませんでした（iCloud にだけある、空き容量が足りないなど）。写真アプリからも共有できます。")
+            Text("この写真・ビデオを書き出せませんでした（端末にまだ読み込まれていない、空き容量が足りないなど）。写真アプリからも共有できます。")
         }
     }
 

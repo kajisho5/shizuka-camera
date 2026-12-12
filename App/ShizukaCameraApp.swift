@@ -59,18 +59,24 @@ struct ShizukaCameraApp: App {
                 await model.loadLatestThumbnail()
             }
             if out.unreadable > 0 {
-                model.show(notice: "ロック中に撮ったビデオ \(out.unreadable) 本は読めなかったので、ファイルアプリの「Sotto」→「保存できなかったビデオ」に移しました", seconds: 8)
+                model.show(notice: "ロック中に撮ったビデオ \(out.unreadable) 本は読めなかったので、ファイルアプリの「Sotto」→「\(PhotoLibrary.rescueFolder)」に移しました", seconds: 8)
             }
             // 許可が無いことは、アプリを開いているあいだ 1 回だけ知らせる（開くたびに出さない。L7）
             if out.denied, !Self.deniedNoticeShown {
                 Self.deniedNoticeShown = true
-                model.show(notice: "ロック中に撮った分を写真アプリに入れられません。設定アプリで写真への保存を許可してください", seconds: 8)
+                model.show(notice: "ロック中に撮った分を写真アプリに入れられません。設定アプリ→Sotto→写真で許可してください。", seconds: 8)
+            } else if out.failed, !out.denied, !Self.failedNoticeShown {
+                // 許可のほかの理由で入らなかった分も、アプリを開いているあいだ 1 回だけ知らせる（次に開いたときにやり直す）
+                Self.failedNoticeShown = true
+                model.show(notice: "ロック中に撮った分の一部を、写真アプリに入れられませんでした。空き容量を確かめてください。", seconds: 8)
             }
         }
     }
 
     /// ロック中に撮った分を入れられない（許可が無い）ことを知らせたか（L7）
     @MainActor private static var deniedNoticeShown = false
+    /// ロック中に撮った分の一部が、許可のほかの理由で入らなかったことを知らせたか
+    @MainActor private static var failedNoticeShown = false
 
     private func handleLocked(_ activity: NSUserActivity) {
         if let s = activity.userInfo?[LockedRequest.urlKey] as? String, let url = URL(string: s) {

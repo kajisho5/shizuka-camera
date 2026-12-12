@@ -89,7 +89,8 @@ enum MicRouter {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             return nil
         } catch {
-            return "マイクの設定を戻せませんでした（\(error.localizedDescription)）"
+            AppLog.error("マイクの設定を戻す", error)
+            return "マイクの設定を戻せませんでした。"
         }
     }
 

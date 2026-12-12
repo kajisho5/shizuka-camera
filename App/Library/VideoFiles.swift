@@ -19,7 +19,8 @@ enum VideoFiles {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         } catch {
-            throw FileError.failed("ファイルアプリの保存先を作れませんでした（\(error.localizedDescription)）")
+            AppLog.error("ファイルアプリの保存先を作る", error)
+            throw FileError.failed("ファイルアプリの保存先を作れませんでした。空き容量を確かめてください。")
         }
     }
 
@@ -47,7 +48,8 @@ enum VideoFiles {
         do {
             try FileManager.default.moveItem(at: url, to: dest)
         } catch {
-            throw FileError.failed("ファイルアプリにビデオを保存できませんでした（\(error.localizedDescription)）")
+            AppLog.error("ビデオをファイルアプリへ移す", error)
+            throw FileError.failed("ファイルアプリにビデオを保存できませんでした。空き容量を確かめてください。")
         }
         return dest
     }
@@ -65,7 +67,8 @@ enum ProxyMaker {
         do {
             try await session.export(to: dest, as: .mov)
         } catch {
-            throw VideoFiles.FileError.failed("プロキシを作れませんでした（\(error.localizedDescription)）")
+            AppLog.error("プロキシを作る", error)
+            throw VideoFiles.FileError.failed("プロキシを作れませんでした。")
         }
         return dest
     }
