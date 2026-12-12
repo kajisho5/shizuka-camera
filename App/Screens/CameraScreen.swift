@@ -772,6 +772,10 @@ struct CameraScreen: View {
                         TimelapseStatus(frames: model.timelapseFrames, videoSeconds: model.timelapseVideoSeconds,
                                         remaining: { model.timelapseRemaining })
                     }
+                    if let why = model.cam.interruption, !model.cam.running {
+                        // 着信・ほかのアプリ・画面の分割・熱で止まったとき、プレビューが止まった理由を出す（中断が終われば消える）
+                        WarnBand(text: why)
+                    }
                     if let m = model.lowSpaceMinutes, isVideo {
                         WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
                     }
@@ -1284,13 +1288,15 @@ private struct FocusBox: View {
     let locked: Bool
     let bias: Float
     @State private var appear = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             RoundedRectangle(cornerRadius: 4)
                 .strokeBorder(Theme.ink, lineWidth: 1.5)
                 .frame(width: 76, height: 76)
-                .scaleEffect(appear ? 1 : 1.25)
+                // 視差効果を減らす設定では縮む動きをしない（design-spec §5）
+                .scaleEffect(appear || reduceMotion ? 1 : 1.25)
             if locked || bias != 0 {
                 VStack(spacing: 2) {
                     Image(systemName: "sun.max.fill").font(.system(size: 13))
@@ -1701,9 +1707,9 @@ private struct ThumbnailButton: View {
             .rotatesWithDevice()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("写真")
+        .accessibilityLabel("撮った写真とビデオ")
         .accessibilityValue(busy ? "仕上げ中" : (image == nil ? "まだありません" : ""))
-        .accessibilityHint("撮った写真を見る")
+        .accessibilityHint("撮った写真とビデオを見ます")
     }
 }
 

@@ -2056,6 +2056,10 @@ final class CameraModel {
 
     func show(notice text: String, seconds: Double = 4) {
         notice = text
+        // 画面の知らせは VoiceOver でも読む（チップは時間で消えるので、読み上げないと伝わらない）
+        if UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .announcement, argument: text)
+        }
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))

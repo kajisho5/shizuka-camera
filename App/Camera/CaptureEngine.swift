@@ -39,6 +39,8 @@ struct ExposureReading: Equatable {
 
 struct CameraState: Equatable {
     var running = false
+    /// カメラが中断されている理由（着信・ほかのアプリ・画面の分割・熱）。画面に 1 行で出す。中断していなければ nil
+    var interruption: String?
     var front = false
     var mode: CaptureMode = .photo
     /// 倍率のボタン（画面の表示の倍率。例 0.5、1、2、4）
@@ -492,6 +494,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.reconfigure(c, zoom: zoom)
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
+            if self.state.running { self.state.interruption = nil }
             // 動き出してからでないとライトを付けられない機種があるので、もう一度付ける
             if self.wantTorch { self.applyTorch(true) }
             self.publish()
@@ -2378,13 +2381,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // 着信・ほかのアプリがカメラを使ったときなどの中断。中断中は止まっていると画面に伝え、夜（F41）の集めはやめる
         interruptionObservers.append(NotificationCenter.default.addObserver(
             forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil
-        ) { [weak self] _ in
+        ) { [weak self] note in
             guard let self else { return }
+            // 理由は画面に出す文にしてから渡す（通知そのものは別のスレッドへ持ち出さない）
+            let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+            let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(Self.interruptionText)
             self.queue.async {
                 self.night.cancel(because: "カメラが中断された")
                 self.bestShot.cancel(because: "カメラが中断された")
                 self.panorama.cancel(because: "カメラが中断された")
                 self.state.running = false
+                self.state.interruption = why
                 self.publish()
             }
         })
@@ -2396,9 +2403,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // ふつうはセッションが自分で動き直す。動いていなければ、アプリがカメラを使っているときだけ動かし直す
                 if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
                 self.state.running = self.session.isRunning
+                self.state.interruption = nil
                 self.publish()
             }
         })
+    }
+
+    /// 中断の理由を画面の 1 行にする。アプリが裏へ回ったとき（画面に見えない）と分からない理由は nil
+    private static func interruptionText(_ reason: AVCaptureSession.InterruptionReason) -> String? {
+        switch reason {
+        case .videoDeviceInUseByAnotherClient: return "ほかのアプリがカメラを使っています"
+        case .audioDeviceInUseByAnotherClient: return "ほかのアプリがマイクを使っています"
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: return "画面を分けているあいだは、カメラを使えません"
+        case .videoDeviceNotAvailableDueToSystemPressure: return "端末が熱いので、カメラを止めています"
+        default: return nil
+        }
     }
 
     // MARK: - ライト（F6）
