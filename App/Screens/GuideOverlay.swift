@@ -17,7 +17,7 @@ struct GuideOverlay: View {
     let landscape: Bool
     /// 線の色と濃さ（F34。0〜1）
     var color: Color = .white
-    var opacity: Double = 0.38
+    var opacity: Double = 0.40
     /// セーフエリアの大きさ（F34。0〜1）
     var safe: CGFloat = 0.9
 

@@ -60,13 +60,12 @@ extension FormatSheet {
     var timelapseForm: some View {
         Form {
             Section {
+                // タイムラプスの解像度は、ふつうのビデオとは別に覚える（T10）
                 ForEach(cam.videoOptions, id: \.self) { s in
                     row(title: s.resolution.rawValue,
                         detail: "\(s.resolution.width) × \(s.resolution.height)・\(VideoSpec.timelapseFps)fps で書き出し",
                         selected: current.resolution == s.resolution) {
-                        var v = settings.video
-                        v.resolution = s.resolution
-                        settings.video = v
+                        settings.timelapseResolution = s.resolution
                     }
                 }
             } header: {
@@ -121,6 +120,8 @@ private struct ProFrameRateSection: View {
         return VideoSpec.proFrameRates.map { Rate(fps: $0.fps, ntsc: $0.ntsc) }.filter { r in
             sheet.cam.videoOptions.contains { $0.resolution == cur.resolution && $0.log == cur.log && $0.fps == r.fps && $0.ntsc == r.ntsc }
                 && (!sheet.model.eraSmallActive || r.fps == 24 || r.fps == 30)
+                // LUT・写りを当てて録るあいだは、録れる値だけ（T4）
+                && (!sheet.sdrOnly || CameraModel.writerFrameRates.contains(r.fps))
         }
     }
 
@@ -234,10 +235,20 @@ private struct ProCodecSection: View {
 
     private var codecs: [VideoCodecChoice] { model.cam.pro.codecs }
     private var kinds: [ProResKind] { model.cam.pro.proResKinds }
-    private var usesProRes: Bool { current.log || model.cam.pro.codec == .prores }
+    private var usesProRes: Bool { !model.lutRecordsHEVC && (current.log || model.cam.pro.codec == .prores) }
 
     var body: some View {
-        if !current.log && codecs.count > 1 {
+        if model.lutRecordsHEVC {
+            // LUT を当てる録画は HEVC で書く。選んだ形式は覚えたまま、LUT をやめたら戻る（T3）
+            Section {
+                LabeledContent("形式", value: "HEVC")
+            } header: {
+                Text("形式")
+            } footer: {
+                Text("LUT のあいだは HEVC で録ります")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        } else if !current.log && codecs.count > 1 {
             Section {
                 Picker("形式", selection: Binding(get: { model.cam.pro.codec ?? settings.videoCodec }, set: { settings.videoCodec = $0 })) {
                     ForEach(codecs) { Text($0.name).tag($0) }

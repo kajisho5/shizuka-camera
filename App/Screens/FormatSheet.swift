@@ -493,6 +493,8 @@ struct FormatSheet: View {
         VideoSpec.frameRates.filter { f in
             cam.videoOptions.contains { $0.resolution == current.resolution && $0.log == current.log && $0.fps == f }
                 && (!model.eraSmallActive || f == 24 || f == 30)
+                // LUT・写りを当てて録るあいだは、録れる値だけ（T4）
+                && (!sdrOnly || CameraModel.writerFrameRates.contains(f))
         }
     }
 
@@ -649,7 +651,7 @@ struct FormatSheet: View {
     /// ProRes 用の領域（F60）：ProRes（Apple Log を含む）を本体に録るときだけ出す（ロック中の拡張では出さない）
     @ViewBuilder
     var proStorageSection: some View {
-        if model.cam.pro.codec == .prores && !model.recordsExternal && !model.host.locked && AVProVideoStorage.isSupported {
+        if model.recordedCodec == .prores && !model.recordsExternal && !model.host.locked && AVProVideoStorage.isSupported {
             ProVideoStorageSection()
         }
     }

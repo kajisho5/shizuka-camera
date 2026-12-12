@@ -38,6 +38,20 @@ struct SettingsScreen: View {
     /// 設定を最初に戻す（CameraModel.resetSettings。F37）。ロック中の拡張では nil（行を出さない）
     var resetSettings: (@MainActor () -> Void)?
     @Environment(\.dismiss) private var dismiss
+
+    /// 「写真の解像度」の説明。プロのあいだと ProRAW では、ここで選んだ大きさで撮らないことを書く（T8）
+    private var photoResolutionNote: String {
+        var text = "おまかせの背面カメラの写真の解像度です。撮影中はカメラ画面の記録形式のボタンからも変えられます。"
+        if settings.pro {
+            text += "プロのあいだは使いません（記録形式のボタンで 48MP か標準の大きさを選びます）。"
+        }
+        if settings.raw {
+            text += settings.photoResolution == .mp48
+                ? "ProRAW は 48MP で撮ります（2 倍などに寄せると、真ん中を切り出すので小さくなります）。"
+                : "ProRAW は 12MP で撮ります（24MP の ProRAW はありません）。"
+        }
+        return text
+    }
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）
     @State private var locationRefused = false
     /// 「設定を最初に戻す」の確かめ（F37）
@@ -57,7 +71,7 @@ struct SettingsScreen: View {
                         }
                         .pickerStyle(.menu)
                     } footer: {
-                        Text("背面カメラの写真の解像度です。撮影中はカメラ画面の記録形式のボタンからも変えられます。")
+                        Text(photoResolutionNote)
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
@@ -222,8 +236,10 @@ extension SettingsScreen {
         } header: {
             Text("プロの表示")
         } footer: {
+            // 写真の手動の明るさは無音を確かめるまで出さないので、ISO・シャッター速度の割り当ては写真では効かない（T9）
             Text(controlsSupported
                  ? "どれもプレビューに重ねるだけで、写真とビデオには写りません。カメラコントロールは、なぞって値を変えます（プロのとき）。"
+                    + (Experimental.enabled ? "" : "ISO とシャッター速度は、ビデオのときだけ変えられます。")
                  : "どれもプレビューに重ねるだけで、写真とビデオには写りません。")
                 .foregroundStyle(Theme.secondaryText)
         }

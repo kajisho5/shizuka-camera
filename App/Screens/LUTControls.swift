@@ -69,6 +69,8 @@ struct LUTStrip: View {
     let importFile: (() -> Void)?
     /// 記録形式が Log のとき、LUT の当て方（表示だけ／記録にも当てる。F28）
     var logMode: Binding<LUTLogMode>? = nil
+    /// 録り方の説明（LUT のあいだは HEVC で録る・フレームレートを変えて録る。T3・T4）
+    var note: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -114,6 +116,13 @@ struct LUTStrip: View {
                         .foregroundStyle(Theme.dim)
                 }
                 .padding(.horizontal, 16)
+            }
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(Theme.ink.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
             }
             if selected != nil {
                 HStack(spacing: 10) {

@@ -10,7 +10,7 @@ extension CameraModel {
     }
 
     /// タイムラプスを撮っている
-    var timelapseOn: Bool { settings.mode == .video && settings.videoKind == .timelapse && !host.locked }
+    var timelapseOn: Bool { Experimental.enabled && settings.mode == .video && settings.videoKind == .timelapse && !host.locked }
 
     /// タイムラプスのできあがりの長さ（秒）
     var timelapseVideoSeconds: Double { Double(timelapseFrames) / Double(VideoSpec.timelapseFps) }
@@ -224,7 +224,8 @@ extension CameraModel {
         if AudioRecordSettings.sampleRates.contains(p.audioRate) { settings.audioRate = p.audioRate }
         if Desqueeze.factors.contains(p.desqueeze) { settings.desqueeze = p.desqueeze }
         settings.presetSelected = p.id
-        let duration = p.duration, iso = p.iso, kelvin = p.kelvin, tint = p.tint, aperture = p.aperture
+        // 絞りは無音を確かめるまで Experimental.enabled のときだけ（T2。画面にも出さない）
+        let duration = p.duration, iso = p.iso, kelvin = p.kelvin, tint = p.tint, aperture = Experimental.enabled ? p.aperture : nil
         // 範囲の外の値は、カメラの側で範囲に収めるか自動に戻して知らせる
         engine.setManual { m in
             m.duration = duration

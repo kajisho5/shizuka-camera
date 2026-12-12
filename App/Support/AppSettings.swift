@@ -80,6 +80,8 @@ final class AppSettings {
         static let flicker = "pro.flicker"
         static let timelapseInterval = "camera.timelapseInterval"
         static let timelapseLength = "camera.timelapseLength"
+        /// タイムラプスの解像度（ふつうのビデオの解像度とは別に覚える。T10）
+        static let timelapseResolution = "camera.timelapseResolution"
         static let falseColor = "pro.falseColor"
         static let falseColorLegend = "pro.falseColorLegend"
         /// 以前の「ヒストグラムを RGB で出す」。いまは常に RGB と明るさ（LP と同じ）なので読まない
@@ -140,7 +142,7 @@ final class AppSettings {
             numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, histogram, waveform,
             legacyMeter, legacyVideoMeter, peakingColor, zebraLevel, lutLogMode, proBayer, bracket, recordExternal,
             controlAssignment, videoNTSC, videoCodec, proResKind, bitrate, stabilization, flicker,
-            timelapseInterval, timelapseLength, falseColor, falseColorLegend, legacyMeterRGB, guideColor,
+            timelapseInterval, timelapseLength, timelapseResolution, falseColor, falseColorLegend, legacyMeterRGB, guideColor,
             guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
@@ -279,6 +281,8 @@ final class AppSettings {
     /// タイムラプスの間隔（秒）と長さ（秒。0 は止めるまで）。既定は 2 秒ごと・止めるまで
     var timelapseInterval: Double { didSet { defaults.set(timelapseInterval, forKey: Key.timelapseInterval) } }
     var timelapseLength: Double { didSet { defaults.set(timelapseLength, forKey: Key.timelapseLength) } }
+    /// タイムラプスの解像度（4K か 1080p。T10）
+    var timelapseResolution: VideoResolution { didSet { defaults.set(timelapseResolution.rawValue, forKey: Key.timelapseResolution) } }
     // F34（確認の道具）
     /// 偽色（確認の表示の 1 つ）と、その凡例を出すか（既定は出す）
     var falseColor: Bool { didSet { defaults.set(falseColor, forKey: Key.falseColor) } }
@@ -369,14 +373,30 @@ final class AppSettings {
             // 構図の線と枠：プロの「表示」の帯で替えた分は、プロのあいだだけ（手動の値と同じく持ち越さない）。
             // 入るときにおまかせの値を覚え、出るときに戻す（ビルド 44 の実機：戻してもプロで選んだ線が残った）
             if pro {
-                defaults.set([grid ? "1" : "0", guideLine.rawValue, guideFrame.rawValue], forKey: Key.autoGuide)
-            } else if let saved = defaults.stringArray(forKey: Key.autoGuide), saved.count == 3 {
+                saveAutoGuide()
+            } else if let saved = defaults.stringArray(forKey: Key.autoGuide), saved.count >= 3 {
                 grid = saved[0] == "1"
                 guideLine = GuideLine(rawValue: saved[1]) ?? guideLine
                 guideFrame = GuideFrame(rawValue: saved[2]) ?? guideFrame
+                // 三角形・らせんの向きも戻す（前のビルドの控えは 3 つだけ。T5）
+                if saved.count >= 5 {
+                    triangleTurn = Int(saved[3]) ?? triangleTurn
+                    spiralTurn = Int(saved[4]) ?? spiralTurn
+                }
                 defaults.removeObject(forKey: Key.autoGuide)
             }
         }
+    }
+
+    /// おまかせの構図の線と枠の控え（線を出すか・線・枠・三角形とらせんの向き）を書く（プロのあいだだけある。T5）
+    private func saveAutoGuide() {
+        defaults.set([grid ? "1" : "0", guideLine.rawValue, guideFrame.rawValue, "\(triangleTurn)", "\(spiralTurn)"], forKey: Key.autoGuide)
+    }
+
+    /// 設定の「構図の線と枠」（S-12）で変えたとき：プロのあいだなら控えも同じにする。
+    /// 設定で選んだものはおまかせにも残す（プロを出たときに前の値へ戻さない。T5）
+    func guideSettingsChanged() {
+        if pro { saveAutoGuide() }
     }
     /// プロのあいだ使うレンズ（F21）。覚える
     var proLens: CameraLens { didSet { defaults.set(proLens.rawValue, forKey: Key.proLens) } }
@@ -474,6 +494,7 @@ final class AppSettings {
             Key.videoNTSC: false, Key.videoCodec: VideoCodecChoice.hevc.rawValue, Key.proResKind: ProResKind.hq.rawValue,
             Key.bitrate: BitrateLevel.high.rawValue, Key.stabilization: StabilizationChoice.standard.rawValue,
             Key.flicker: FlickerChoice.off.rawValue, Key.timelapseInterval: 2.0, Key.timelapseLength: 0.0,
+            Key.timelapseResolution: VideoResolution.uhd.rawValue,
             Key.falseColor: false, Key.falseColorLegend: true,
             Key.guideColor: GuideColor.white.rawValue, Key.guideOpacity: 40, Key.safeArea: 90, Key.rackDuration: 1.0,
             Key.audioFormat: AudioFormatChoice.aac.rawValue, Key.audioChannels: AudioChannelsChoice.stereo.rawValue,
@@ -528,6 +549,8 @@ final class AppSettings {
         timelapseInterval = Timelapse.intervals.contains(ti) ? ti : 2
         let tl = defaults.double(forKey: Key.timelapseLength)
         timelapseLength = Timelapse.lengths.contains(tl) ? tl : 0
+        // 4K と 1080p だけ（全面 4:3 では録らない）
+        timelapseResolution = VideoResolution(rawValue: defaults.string(forKey: Key.timelapseResolution) ?? "") == .hd ? .hd : .uhd
         falseColor = defaults.bool(forKey: Key.falseColor)
         falseColorLegend = defaults.bool(forKey: Key.falseColorLegend)
         guideColor = GuideColor(rawValue: defaults.string(forKey: Key.guideColor) ?? "") ?? .white
@@ -559,7 +582,9 @@ final class AppSettings {
         assignButtons = ab.count == 3 ? ab : [.falseColor, .zebra, .orientationLock]
         presets = defaults.data(forKey: Key.presets).flatMap { try? JSONDecoder().decode([ProPreset].self, from: $0) } ?? []
         presetSelected = defaults.string(forKey: Key.presetSelected).flatMap(UUID.init(uuidString:))
-        videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
+        let kind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
+        // タイムラプスは無音を確かめるまで Experimental.enabled のときだけ。提出用のビルドでは、覚えていてもふつうのビデオにする（T1）
+        videoKind = kind == .timelapse && !Experimental.enabled ? .normal : kind
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         mixAudio = defaults.bool(forKey: Key.mixAudio)
         windNoise = defaults.bool(forKey: Key.windNoise)
@@ -650,7 +675,7 @@ final class AppSettings {
         compositionCoach = d.compositionCoach; allLenses = d.allLenses
         video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
         stabilization = d.stabilization; flicker = d.flicker
-        timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength
+        timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength; timelapseResolution = d.timelapseResolution
         falseColor = d.falseColor; falseColorLegend = d.falseColorLegend
         guideColor = d.guideColor; guideOpacity = d.guideOpacity; safeArea = d.safeArea
         rackPositions = d.rackPositions; rackDuration = d.rackDuration
@@ -711,7 +736,7 @@ final class AppSettings {
     /// ロック中の拡張へ渡す設定（F10）
     var context: CaptureContext {
         // 拡張はいつもおまかせで始めるので、構図の線と枠はプロに入る前に覚えたおまかせの値を渡す（プロの「表示」で替えた分は渡さない。B14）
-        let auto = pro ? defaults.stringArray(forKey: Key.autoGuide).flatMap { $0.count == 3 ? $0 : nil } : nil
+        let auto = pro ? defaults.stringArray(forKey: Key.autoGuide).flatMap { $0.count >= 3 ? $0 : nil } : nil
         let grid = auto.map { $0[0] == "1" } ?? self.grid
         let guideLine = auto.flatMap { GuideLine(rawValue: $0[1]) } ?? self.guideLine
         let guideFrame = auto.flatMap { GuideFrame(rawValue: $0[2]) } ?? self.guideFrame
@@ -726,7 +751,8 @@ final class AppSettings {
                        lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength),
                        eraDate: eraDate,
                        guideLine: guideLine.rawValue, guideFrame: guideFrame.rawValue,
-                       triangleTurn: triangleTurn, spiralTurn: spiralTurn,
+                       triangleTurn: auto.flatMap { $0.count >= 5 ? Int($0[3]) : nil } ?? triangleTurn,
+                       spiralTurn: auto.flatMap { $0.count >= 5 ? Int($0[4]) : nil } ?? spiralTurn,
                        mirrorFront: mirrorFront, distortionCorrection: distortionCorrection,
                        lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue, smudgeNotice: smudgeNotice,
                        autoStill: autoStill,

@@ -178,6 +178,7 @@ struct CameraScreen: View {
         .onChange(of: settings.portrait48) { _, _ in model.applyConfig() }
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
+        .onChange(of: settings.timelapseResolution) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.night) { _, _ in model.applyConfig() }
         .onChange(of: settings.longExposure) { _, _ in model.applyConfig() }
@@ -359,7 +360,7 @@ struct CameraScreen: View {
     /// 全面 4:3 のビデオ（F36）
     private var openGate: Bool { isVideo && model.cam.video?.resolution == .openGate }
     /// タイムラプス（F33）
-    private var isTimelapse: Bool { isVideo && settings.videoKind == .timelapse }
+    private var isTimelapse: Bool { isVideo && model.timelapseOn }
     /// レンズの伸ばし（F36）を当てているときの倍率
     private var desqueezeFactor: Double? {
         model.proVideo && !model.dualRunning && settings.desqueeze > 0 ? settings.desqueeze : nil
@@ -925,7 +926,8 @@ struct CameraScreen: View {
                                  choose: { model.chooseLUT($0) },
                                  setStrength: { model.setLUTStrength($0) },
                                  importFile: model.host.locked ? nil : { importingLUT = true },
-                                 logMode: model.lutLogChoice ? $settings.lutLogMode : nil)
+                                 logMode: model.lutLogChoice ? $settings.lutLogMode : nil,
+                                 note: model.lutStripNote)
                     }
                     if lookOpen && showsLook {
                         LookStrip(lensSide: $settings.lookLensSide, look: model.lookSelection,

@@ -64,6 +64,12 @@ struct GuideSettingsScreen: View {
         }
         .navigationTitle("構図の線と枠")
         .navigationBarTitleDisplayMode(.inline)
+        // プロのあいだに変えたら、プロを出たときに戻す控えも同じにする（T5）
+        .onChange(of: settings.grid) { _, _ in settings.guideSettingsChanged() }
+        .onChange(of: settings.guideLine) { _, _ in settings.guideSettingsChanged() }
+        .onChange(of: settings.guideFrame) { _, _ in settings.guideSettingsChanged() }
+        .onChange(of: settings.triangleTurn) { _, _ in settings.guideSettingsChanged() }
+        .onChange(of: settings.spiralTurn) { _, _ in settings.guideSettingsChanged() }
     }
 }
 

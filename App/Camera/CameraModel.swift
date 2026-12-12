@@ -26,6 +26,8 @@ final class CameraModel {
     private(set) var quadRunning = false
     /// カメラごとの同時撮影がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
     @ObservationIgnored private var quadTouchedFormats = false
+    /// ポートレートの 48MP を撮れないと知らせたカメラ（前なら true。T6）
+    @ObservationIgnored private var portrait48Noted: Bool?
     /// カメラごとの同時撮影で、最後に動いた組（選び直した組が負荷で動かなかったとき、ここへ戻す）
     @ObservationIgnored private var quadLastGood: Set<QuadCamera.Lens>?
     let library = PhotoLibrary()
@@ -261,7 +263,9 @@ final class CameraModel {
         switch settings.mode {
         // 写真の前後同時（F48）もプロを出さない（ビデオの同時と同じ。B5）
         case .photo: return !portraitOn && !panoramaOn && !wantsDual
-        case .video: return (settings.videoKind == .normal || settings.videoKind == .slow || settings.videoKind == .timelapse) && !wantsDual
+        // タイムラプスは Experimental.enabled のときだけ（T1）
+        case .video: return (settings.videoKind == .normal || settings.videoKind == .slow
+                             || (settings.videoKind == .timelapse && Experimental.enabled)) && !wantsDual
         case .document: return false
         }
     }
@@ -834,11 +838,11 @@ final class CameraModel {
         case .spatial: return .spatial
         // ロック中はシネマティックを使わない（cinematicOn と同じ。D11）。ふつうのビデオの形式にする
         case .cinematic where !host.locked: return .cinematic(settings.cinematic4K ? .uhd : .hd)
-        case .timelapse:
-            // タイムラプス（F33）：選んでいる解像度（全面 4:3 は 4K）の 30fps・SDR
-            let r: VideoResolution = settings.video.resolution == .hd ? .hd : .uhd
-            return VideoSpec(resolution: r, fps: VideoSpec.timelapseFps, hdr: false, kind: .timelapse)
-        case .normal, .cinematic:
+        case .timelapse where Experimental.enabled:
+            // タイムラプス（F33）：タイムラプス用に選んだ解像度（ふつうのビデオとは別に覚える。T10）の 30fps・SDR
+            return VideoSpec(resolution: settings.timelapseResolution, fps: VideoSpec.timelapseFps, hdr: false, kind: .timelapse)
+        // タイムラプスは無音を確かめるまで Experimental.enabled のときだけ。提出用のビルドではふつうのビデオにする（T1）
+        case .normal, .cinematic, .timelapse:
             var v = settings.video
             v.kind = .normal
             // 細かいフレームレート（F33）と全面 4:3（F36）はプロだけ。おまかせでは近い呼び名の値にする（設定は覚えたまま）
@@ -856,9 +860,9 @@ final class CameraModel {
             if (lutActive && !lutMonitorOnly) || lookActive {
                 v.hdr = false
                 v.log = false
-                if !VideoSpec.frameRates.contains(v.fps) { v.fps = 30 }
-                // LUT を当てる録画は 60fps まで（1 コマずつ Core Image で当てて書くので、120fps は間に合わない。B7。写りは lookMaxFps）
-                if lutActive && !lutMonitorOnly && v.fps > 60 { v.fps = 60 }
+                // LUT・写りを当てる録画は 24・30・60fps（120fps は 1 コマずつ当てて書くのが間に合わない。B7。写りは lookMaxFps）。
+                // ほかの値はいちばん近いものにする（25→24、48・50・100・120→60。T4）。理由は writerRateNote で帯に出す
+                v.fps = Self.writerFps(v.fps)
                 // LUT・写りを当てる録画は 16:9 で書く
                 if v.resolution == .openGate { v.resolution = .uhd }
             }
@@ -871,6 +875,39 @@ final class CameraModel {
             }
             return v
         }
+    }
+
+    /// LUT・写りを当てる録画で録れるフレームレート（T4）
+    static let writerFrameRates = [24, 30, 60]
+
+    /// LUT・写りを当てる録画のフレームレート：録れる値のうち、いちばん近いもの（同じ近さなら小さいほう）
+    static func writerFps(_ fps: Int) -> Int {
+        writerFrameRates.min { abs($0 - fps) < abs($1 - fps) } ?? 30
+    }
+
+    /// LUT・写りを当てて録るので、選んだフレームレートと違う値で録るときの説明（LUT の帯に出す。T4）。同じなら nil
+    var writerRateNote: String? {
+        guard settings.mode == .video, settings.videoKind == .normal, !wantsDual, (lutActive && !lutMonitorOnly) || lookActive else { return nil }
+        let want = settings.video.fps
+        let got = Self.writerFps(want)
+        guard got != want else { return nil }
+        return "LUT・写りを当てるあいだは \(want)fps では録れないので、\(got)fps で録ります"
+    }
+
+    /// LUT を当てて録るとき、選んだ形式（ProRes・H.264・Log）ではなく HEVC で録る（T3）
+    var lutRecordsHEVC: Bool {
+        settings.mode == .video && lutActive && !lutMonitorOnly && !wantsDual
+    }
+
+    /// いまの録画で使う形式（LUT のあいだは HEVC。T3）
+    var recordedCodec: VideoCodecChoice? { lutRecordsHEVC ? .hevc : cam.pro.codec }
+
+    /// LUT の帯に出す説明（T3・T4）。無ければ nil
+    var lutStripNote: String? {
+        var notes: [String] = []
+        if lutRecordsHEVC, proActive, proCodec != .hevc, !settings.video.log { notes.append("LUT のあいだは HEVC で録ります") }
+        if let r = writerRateNote { notes.append(r) }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
     /// 選んだマイク。保存した id のマイクがつながっていなければ内蔵（自動）
@@ -1039,9 +1076,12 @@ final class CameraModel {
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
         // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）
+        // 黙って戻さない（シネマティックと同じ。T11）
         if s.running, s.mode == .video,
            (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
+            let name = settings.videoKind == .slow ? "スロー" : "空間ビデオ"
             settings.videoKind = .normal
+            show(notice: "この機種・構成では\(name)を使えませんでした。ふつうのビデオにします")
             applyConfig()
         }
         // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）。
@@ -1070,10 +1110,15 @@ final class CameraModel {
             if s.mode == .photo { show(notice: "この機種ではポートレートを使えませんでした。ふつうの写真にします") }
             if s.mode == .photo { applyConfig() }
         }
-        // ポートレートの 48MP を撮れないと分かったら（奥行きつきの 48MP のフォーマットが無い・断られた）、12MP に戻して知らせる（D8）
+        // ポートレートの 48MP を撮れないカメラでは（奥行きつきの 48MP のフォーマットが無い・断られた）、12MP で撮って知らせる（D8）。
+        // 設定は書き換えない（前のカメラに無くても、後ろのカメラに戻れば 48MP で撮る。T6）。知らせはカメラごとに 1 回
         if s.running, s.mode == .photo, s.portrait, settings.portrait48, !s.portrait48Available {
-            settings.portrait48 = false
-            show(notice: "このカメラではポートレートを 48MP で撮れませんでした。12MP で撮ります")
+            if portrait48Noted != s.front {
+                portrait48Noted = s.front
+                show(notice: "このカメラではポートレートを 48MP で撮れません。12MP で撮ります")
+            }
+        } else if s.portrait48Available {
+            portrait48Noted = nil
         }
         // ポートレート・シネマティックを選んだ側のカメラで使えず、反対側で動いているときは知らせる（黙って移らない。D3）。
         // 切り替えの途中（前の構成の知らせ）では判断しない
@@ -2053,8 +2098,14 @@ final class CameraModel {
     }
 
     private func beginRecording() async {
-        // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる
-        guard await library.canStore() else {
+        // 外部ストレージに録る設定なのに、つながっていない：本体に録ることを先に知らせる（黙って本体に録らない。T7）
+        if proActive, settings.recordExternal, external.device == nil {
+            show(notice: "外部ストレージがつながっていないので、本体に録ります")
+        }
+        // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる。
+        // 外部ストレージ・ファイルアプリに入れるときは写真アプリを使わないので確かめない（T7）
+        let toPhotos = !recordsExternal && !(proVideo && !dualRunning && settings.videoDestination == .files)
+        guard !toPhotos || (await library.canStore()) else {
             recordBusy = false
             refreshSaveStatus()
             show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
@@ -2286,7 +2337,7 @@ final class CameraModel {
             } else {
                 // 目安：HEVC は 1 画素 1 コマあたり約 0.1 ビット、ProRes 422 HQ は約 3.2 ビット。プロは形式とビットレートから（F33）
                 let bits: Double
-                if let k = cam.pro.proResKind, cam.pro.codec == .prores {
+                if let k = cam.pro.proResKind, recordedCodec == .prores {
                     bits = k.bitsPerPixel
                 } else if let b = cam.pro.bitrate {
                     bits = b.bitsPerPixel
