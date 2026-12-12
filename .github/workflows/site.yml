@@ -1,5 +1,5 @@
 # サポートとプライバシーポリシーのページ（site/）を Cloudflare に公開する（tower の共通ワークフロー）。
-# 公開先：https://shizuka-camera.seventh-well.com/ （DNS とトークンは kajisho5/tower の projects/shizuka-camera.toml）
+# 公開先：https://sotto.seventh-well.com/ （DNS とトークンは kajisho5/tower の projects/shizuka-camera.toml）
 name: site
 on:
   push:

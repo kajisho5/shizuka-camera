@@ -158,8 +158,8 @@ such as recitals and meetings without disturbing others.
 
 ## 6.5 公開したページ（2026-12-11）
 
-- サポート URL：https://shizuka-camera.seventh-well.com/support
-- プライバシーポリシーの URL：https://shizuka-camera.seventh-well.com/privacy
+- サポート URL：https://sotto.seventh-well.com/support
+- プライバシーポリシーの URL：https://sotto.seventh-well.com/privacy
 - 問い合わせ先：info@seventh-well.com（利用者が決めた）
 - 中身は site/public。site/ を push すると Actions「site」が tower の deploy-workers で公開する（Worker「shizuka-camera-site」）。
   DNS とトークンは kajisho5/tower の projects/shizuka-camera.toml。
@@ -222,3 +222,4 @@ such as recitals and meetings without disturbing others.
   - 入れていないもの：審査の連絡先（名前・電話・メール。個人の情報なので持ち主が入れる）、App のプライバシー（「データを収集しない」。API に項目が無い）、スクリーンショット（実機で撮る）。
 - アプリのバージョンを 0.0.1 から 1.0 にした（App Store のバージョン 1.0 にそろえるため。ビルドの番号は続きから）。
 - 提出用のビルド（2026-12-12）：Actions の testflight を手で動かすとき「提出用」にチェックを入れると、App/Support/Experimental.swift の enabled を false にしてからビルドする（コードは書き換えない）。ビルドできるかだけ見るときは、Actions の build を「提出用」にチェックを入れて動かす。§9 の「false にしてビルドし直す」はこれで済む。
+- サイトの住所を sotto.seventh-well.com に移した（2026-12-12、利用者の依頼）。旧 shizuka-camera.seventh-well.com は site/src/worker.js が同じパスのまま 301 で転送する。DNS は tower の projects/shizuka-camera.toml（PR #9）。アプリの設定のリンク、App Store Connect のプライバシーポリシー・サポート・マーケティングの URL も新しい住所にした。

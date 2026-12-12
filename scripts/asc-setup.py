@@ -13,8 +13,8 @@ from asc_api import call
 
 from asc_api import BUNDLE
 NAME = {"ja": "Sotto カメラ", "en-US": "Sotto Camera"}
-PRIVACY = {"ja": "https://shizuka-camera.seventh-well.com/privacy",
-           "en-US": "https://shizuka-camera.seventh-well.com/en/privacy"}
+PRIVACY = {"ja": "https://sotto.seventh-well.com/privacy",
+           "en-US": "https://sotto.seventh-well.com/en/privacy"}
 PRICE_JPY = 1000          # 目安。いちばん近い価格の段階を選ぶ
 TERRITORIES = ["JPN"]     # 出す国・地域（最初は日本だけ。あとで増やせる）
 
@@ -49,55 +49,57 @@ if ONLY != "territories":
         ok &= good
         print(f"  {loc}：名前「{name}」 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
 
-    # 2. 価格（日本を基準にして、いちばん近い段階）
-    points, url, params = [], f"/v1/apps/{app_id}/appPricePoints", {"filter[territory]": "JPN", "limit": 200}
+    if ONLY != "names":
+        # 2. 価格（日本を基準にして、いちばん近い段階）
+        points, url, params = [], f"/v1/apps/{app_id}/appPricePoints", {"filter[territory]": "JPN", "limit": 200}
+        while url:
+            st, r = call("GET", url, params=params)
+            if st != 200:
+                print(f"価格の段階を読めない：{st} {r.get('error', '')}")
+                break
+            points += r["data"]
+            url, params = r.get("links", {}).get("next"), None
+        if points:
+            best = min(points, key=lambda p: abs(float(p["attributes"]["customerPrice"]) - PRICE_JPY))
+            price = best["attributes"]["customerPrice"]
+            body = {"data": {"type": "appPriceSchedules", "relationships": {
+                        "app": {"data": {"type": "apps", "id": app_id}},
+                        "baseTerritory": {"data": {"type": "territories", "id": "JPN"}},
+                        "manualPrices": {"data": [{"type": "appPrices", "id": "${price1}"}]}}},
+                    "included": [{"type": "appPrices", "id": "${price1}", "attributes": {"startDate": None},
+                                  "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": best["id"]}}}}]}
+            st, res = call("POST", "/v1/appPriceSchedules", body)
+            good = st in (200, 201)
+            ok &= good
+            print(f"価格：{price} 円 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
+        else:
+            ok = False
+
+if ONLY != "names":
+    # 3. 出す国・地域（全部の国・地域を「出す／出さない」で並べて送る決まり）
+    terr, url, params = [], "/v1/territories", {"limit": 200}
     while url:
         st, r = call("GET", url, params=params)
         if st != 200:
-            print(f"価格の段階を読めない：{st} {r.get('error', '')}")
+            print(f"国・地域の一覧を読めない：{st} {r.get('error', '')}")
+            terr = []
             break
-        points += r["data"]
+        terr += [t["id"] for t in r["data"]]
         url, params = r.get("links", {}).get("next"), None
-    if points:
-        best = min(points, key=lambda p: abs(float(p["attributes"]["customerPrice"]) - PRICE_JPY))
-        price = best["attributes"]["customerPrice"]
-        body = {"data": {"type": "appPriceSchedules", "relationships": {
-                    "app": {"data": {"type": "apps", "id": app_id}},
-                    "baseTerritory": {"data": {"type": "territories", "id": "JPN"}},
-                    "manualPrices": {"data": [{"type": "appPrices", "id": "${price1}"}]}}},
-                "included": [{"type": "appPrices", "id": "${price1}", "attributes": {"startDate": None},
-                              "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": best["id"]}}}}]}
-        st, res = call("POST", "/v1/appPriceSchedules", body)
+    if terr:
+        body = {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": False},
+                         "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
+                                           "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}"}
+                                                                                for i, _ in enumerate(terr)]}}},
+                "included": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": t in TERRITORIES},
+                              "relationships": {"territory": {"data": {"type": "territories", "id": t}}}}
+                             for i, t in enumerate(terr)]}
+        st, res = call("POST", "/v2/appAvailabilities", body)
         good = st in (200, 201)
         ok &= good
-        print(f"価格：{price} 円 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
+        print(f"出す国：{TERRITORIES}（全 {len(terr)} のうち）、新しい国には自動で出さない → "
+              f"{'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')[:400]}")
     else:
         ok = False
-
-# 3. 出す国・地域（全部の国・地域を「出す／出さない」で並べて送る決まり）
-terr, url, params = [], "/v1/territories", {"limit": 200}
-while url:
-    st, r = call("GET", url, params=params)
-    if st != 200:
-        print(f"国・地域の一覧を読めない：{st} {r.get('error', '')}")
-        terr = []
-        break
-    terr += [t["id"] for t in r["data"]]
-    url, params = r.get("links", {}).get("next"), None
-if terr:
-    body = {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": False},
-                     "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
-                                       "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}"}
-                                                                            for i, _ in enumerate(terr)]}}},
-            "included": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": t in TERRITORIES},
-                          "relationships": {"territory": {"data": {"type": "territories", "id": t}}}}
-                         for i, t in enumerate(terr)]}
-    st, res = call("POST", "/v2/appAvailabilities", body)
-    good = st in (200, 201)
-    ok &= good
-    print(f"出す国：{TERRITORIES}（全 {len(terr)} のうち）、新しい国には自動で出さない → "
-          f"{'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')[:400]}")
-else:
-    ok = False
 
 print("まとめ：" + ("全部できた" if ok else "できなかったものがある（上を見る）"))

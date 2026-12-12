@@ -1,9 +1,20 @@
-// しずかカメラのサポートとプライバシーポリシー（静的なページだけ）。
+// Sotto の紹介・ヘルプ・サポート・プライバシーポリシー（静的なページだけ）。
 // 公開は tower の deploy-workers（.github/workflows/site.yml）。DNS は tower の projects/shizuka-camera.toml で用意する。
+// 住所は sotto.seventh-well.com。古い shizuka-camera.seventh-well.com は src/worker.js が新しい住所へ 301 で送る。
 {
   "name": "shizuka-camera-site",
+  "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public", "html_handling": "auto-trailing-slash", "not_found_handling": "404-page" },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": true
+  },
   "workers_dev": false,
-  "routes": [{ "pattern": "shizuka-camera.seventh-well.com/*", "zone_name": "seventh-well.com" }]
+  "routes": [
+    { "pattern": "sotto.seventh-well.com/*", "zone_name": "seventh-well.com" },
+    { "pattern": "shizuka-camera.seventh-well.com/*", "zone_name": "seventh-well.com" }
+  ]
 }

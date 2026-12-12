@@ -21,4 +21,4 @@ jobs:
       - run: pip install --quiet pyjwt cryptography
       - run: python3 scripts/asc-setup.py
         env:
-          ASC_SETUP_ONLY: territories
+          ASC_SETUP_ONLY: names

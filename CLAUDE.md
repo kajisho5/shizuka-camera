@@ -4,7 +4,7 @@
 
 - F67 書類を撮ったあとに直す（四隅・回転・仕上げ・撮り直し・文字を検索できる PDF。App/Camera/DocumentEdit.swift・App/Screens/DocumentEditScreen.swift）：実装した。実機では何も確かめていない。docs/03 の P133〜P139。
 - サイト：おまかせと Pro の LP・ヘルプ・英語版（site/src/build.py で site/public を作る）。
-- 2026-12-12：アプリ名を「Sotto」に変えた（利用者の決定）。画面・ホーム画面・サイトの表示を直した。リポジトリ名・Bundle ID・ドメインは shizuka-camera のまま。詳細は docs/05 §2。
+- 2026-12-12：アプリ名を「Sotto」に変えた（利用者の決定）。画面・ホーム画面・サイトの表示を直した。リポジトリ名と Bundle ID は shizuka-camera のまま。サイトの住所は 2026-12-12 に sotto.seventh-well.com へ移した（旧 shizuka-camera.seventh-well.com は 301 で転送）。詳細は docs/05 §2。
 
 ## 今どこか（2026-12-10）
 
@@ -71,7 +71,7 @@
 4. 追加の機能の確認（ビルド 21〜23。docs/03 の「追加の機能」の 1〜6）。
 5. Phase 5（仕上げと提出の準備）：実装した（撮影場所・数値の帯・設定の残り・起動画面・アイコン）。ビルド 24 で TestFlight へ。
    実機の確認は docs/03 の「Phase 5」の 7〜9。提出の文面案と、決めることは docs/05。
-   サポートとプライバシーポリシーのページは https://shizuka-camera.seventh-well.com/ に公開した（site/、tower 経由の Cloudflare）。
+   サポートとプライバシーポリシーのページは https://sotto.seventh-well.com/ に公開した（site/、tower 経由の Cloudflare）。
    アプリの設定にもリンクを置いた（ビルド 25）。残る決めごとは価格と出す国・地域（docs/05 §7）。
 
 ## 守ること（利用者の決まり）

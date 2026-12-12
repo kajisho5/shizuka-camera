@@ -282,8 +282,8 @@ struct NoticeScreen: View {
 
 /// サポートとプライバシーポリシーのページ（site/。Cloudflare の Worker で公開）
 enum SiteLinks {
-    static let support = URL(string: "https://shizuka-camera.seventh-well.com/support")!
-    static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
+    static let support = URL(string: "https://sotto.seventh-well.com/support")!
+    static let privacy = URL(string: "https://sotto.seventh-well.com/privacy")!
 }
 
 /// 録音（F50・F52）：音楽を止めずに録画・風の音を減らす
