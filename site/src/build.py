@@ -329,6 +329,7 @@ PRIV = {
 <li><strong>設定</strong>：選んだ設定は、端末の中に保存します。</li>
 </ul>
 <p>これらは端末の中だけで扱い、外へは送りません。使うかどうかは、iPhone の「設定」アプリでいつでも変えられます。</p>
+<p>撮った写真とビデオは写真アプリ（またはファイルアプリ・外部ストレージ）に残り、そこで消せます。本アプリの中に置いたもの（設定・読み込んだ LUT・ロック中に撮って移す前のもの）は、本アプリを削除すると消えます。</p>
 <h2>3. 第三者への提供</h2>
 <p>本アプリは、利用者の情報を第三者に提供しません。広告、利用状況の解析、落ちたときの記録を集める外部の仕組みは入っていません。</p>
 <p>Apple の「App Store」や「TestFlight」を通じて、Apple が利用者の同意のもとで集める情報（クラッシュの報告など）は、Apple のプライバシーポリシーに従います。開発者が受け取るのは、個人を特定しない形のものだけです。</p>
@@ -355,6 +356,7 @@ PRIV = {
 <li><strong>Settings</strong>: stored on your device.</li>
 </ul>
 <p>All of this stays on your device. You can change access any time in the iPhone Settings app.</p>
+<p>Your photos and videos stay in Photos (or the Files app or external storage), where you can delete them. Anything kept inside the app (settings, imported LUTs, shots waiting to move from the Lock Screen) is removed when you delete the app.</p>
 <h2>3. Sharing with third parties</h2>
 <p>The app does not share your information with anyone. It contains no advertising, analytics or third-party crash reporting.</p>
 <p>Information Apple collects with your consent through the App Store or TestFlight (such as crash reports) is governed by Apple's privacy policy. The developer receives only non-identifying data.</p>
