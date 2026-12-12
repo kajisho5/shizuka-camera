@@ -97,6 +97,8 @@ final class CameraModel {
     // ビデオ（F2）
     /// 録り始めた時刻（経過時間の表示に使う）。録画中でなければ nil
     private(set) var recordStart: Date?
+    /// 録画を止める操作をして、終わるのを待っているあいだ true（recordBusy を戻す目安）
+    @ObservationIgnored private var stoppingRecording = false
     /// 録画を一時停止した時刻（F58。止めていなければ nil）。再開したら、止めていた長さだけ recordStart を後ろへずらす
     /// （経過時間・通しのタイムコード・録った長さが止めていたあいだを数えないように）
     private(set) var recordPausedAt: Date?
@@ -1067,6 +1069,11 @@ final class CameraModel {
         let wasRecording = cam.recording
         cam = s
         if wasRecording && !s.recording { flushAnnouncements() }
+        // 録画を止める操作のあとで録画がもう終わっていたら、止める途中の印を外す（終わった知らせを待つものが残っていない）
+        if !s.recording && recordBusy && stoppingRecording && recordStart == nil {
+            recordBusy = false
+            stoppingRecording = false
+        }
         // 起動して最初に背面のカメラで写真を動かしたとき、ProRAW を撮れない機種（別の機種から設定を移したときなど）なら
         // 覚えている ProRAW を外す（ProRAW のつもりで 24MP の切り抜き・RAW（合成なし）が止まらないように。B9）
         if !rawChecked, s.running, s.mode == .photo, !s.front, !proActive, !portraitOn, !panoramaOn, !wantsDual, !host.locked {
@@ -2087,8 +2094,11 @@ final class CameraModel {
     /// 録画ボタン。録画中なら止める。
     func recordPressed() {
         if cam.recording {
-            guard !recordBusy else { return }
+            // 録画の終わり（recordingFinished で recordStart が nil）が、cam.recording が false になる知らせより先に届くことがある。
+            // そのあいだに押されても止めるものは無く、終わった知らせも来ないので recordBusy が戻らなくなる（組み直しも録画もできなくなる）
+            guard !recordBusy, recordStart != nil else { return }
             recordBusy = true
+            stoppingRecording = true
             if dualRunning { dual.stopRecording() } else { engine.stopRecording() }
             return
         }
@@ -2222,6 +2232,7 @@ final class CameraModel {
         recordStart = nil
         recordPausedAt = nil
         recordBusy = false
+        stoppingRecording = false
         screenDimmed = false
         if settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         if let ext = externalRecording {
