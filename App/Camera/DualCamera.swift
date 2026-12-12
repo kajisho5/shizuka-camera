@@ -420,7 +420,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let image = CIImage(cvPixelBuffer: pb)
+        let image = Self.upright(CIImage(cvPixelBuffer: pb), front: output === frontOut, mirrored: connection.isVideoMirrored)
         if output === frontOut {
             latestFront = image
             return
@@ -471,6 +471,17 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === backOut else { return }
         writer?.frameDropped()
+    }
+
+    /// 縦向きのコマにそろえる。つながりで 90 度の回転を頼んでいても、横長のコマが届くことがある
+    /// （ビルド 50 の実機で、前のカメラの小窓が横倒しになった）。そのときはここで回す。
+    /// 後ろ・鏡にした前は時計回り（.right）、鏡にしていない前は反時計回り（.left）で縦になる
+    /// （前のカメラは後ろと逆向きに付いているため。鏡にすると向きが入れ替わる）。回転では左右は変わらない
+    static func upright(_ image: CIImage, front: Bool, mirrored: Bool) -> CIImage {
+        guard image.extent.width > image.extent.height else { return image }
+        let clockwise = !front || mirrored
+        let turned = image.oriented(clockwise ? .right : .left)
+        return turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX, y: -turned.extent.minY))
     }
 
     /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す
