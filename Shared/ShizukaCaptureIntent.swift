@@ -73,4 +73,9 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var smudgeNotice: Bool?
     /// 録画中に写真を自動で撮る間隔（F42。秒、0 はしない）
     var autoStill: Double?
+    /// 構図の線の色・濃さ（%）・セーフエリアの大きさ（%）（F32）と、数値を表示（ロック画面でもアプリと同じに見せる）
+    var guideColor: String?
+    var guideOpacity: Int?
+    var safeArea: Int?
+    var numbers: Bool?
 }

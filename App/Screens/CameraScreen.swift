@@ -520,6 +520,7 @@ struct CameraScreen: View {
                     // ロック中はアプリの設定を変えられないので、ロックを外してアプリで開く（F10）
                     if model.host.locked { model.host.openApp?(.settings) } else { showSettings = true }
                 }
+                .accessibilityHint(model.host.locked ? "ロックを外して、アプリで設定を開きます" : "")
             }
         }
     }

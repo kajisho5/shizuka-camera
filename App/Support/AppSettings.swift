@@ -673,7 +673,8 @@ final class AppSettings {
                        triangleTurn: triangleTurn, spiralTurn: spiralTurn,
                        mirrorFront: mirrorFront, distortionCorrection: distortionCorrection,
                        lockWBOnRecord: lockWBOnRecord, dropAction: dropAction.rawValue, smudgeNotice: smudgeNotice,
-                       autoStill: autoStill)
+                       autoStill: autoStill,
+                       guideColor: guideColor.rawValue, guideOpacity: guideOpacity, safeArea: safeArea, numbers: numbers)
     }
 
     /// アプリがまだ一度も設定を渡していないとき（入れてすぐロック画面から開いたなど）の設定。アプリの既定と同じ
@@ -729,6 +730,11 @@ final class AppSettings {
         smudgeNotice = c.smudgeNotice ?? true
         // 録画中に写真を自動で撮る（F42）。F42 より前のアプリが渡した設定には無いので、そのときは既定（しない）
         autoStill = c.autoStill.flatMap { Self.autoStillChoices.contains($0) ? $0 : nil } ?? 0
+        // 構図の線の色・濃さ・セーフエリアと数値を表示（ブラッシュアップ 2026-12-12）。前のアプリが渡した設定に無いときは既定
+        guideColor = c.guideColor.flatMap(GuideColor.init(rawValue:)) ?? .white
+        guideOpacity = c.guideOpacity.flatMap { GuideColor.opacities.contains($0) ? $0 : nil } ?? 40
+        safeArea = c.safeArea.flatMap { (5...100).contains($0) && $0 % 5 == 0 ? $0 : nil } ?? 90
+        numbers = c.numbers ?? false
         torch = false
         onboarded = true
     }
