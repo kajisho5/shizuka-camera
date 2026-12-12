@@ -131,6 +131,8 @@ struct CameraState: Equatable {
     var quadLenses: [QuadCamera.Lens] = []
     /// ポートレート（F19）を使える機種か（奥行きを取れるカメラがあるか。モードの列に出すか）
     var portraitAvailable = false
+    /// いまの撮り方（ポートレート・シネマティック）を、反対側のカメラでも使えるか（使えなければ前後の切り替えを出さない。D3）
+    var flipAvailable = true
     /// ポートレートで動いている
     var portrait = false
     /// いまのポートレートのカメラで、奥行きつきの 48MP を選べるか（フォーマットを調べた結果。F19）
@@ -318,8 +320,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private let qrReader = QRReader()
     /// ポートレートのプレビューのボケに使う、粗い奥行き（F19）。写真の奥行き（AVCapturePhotoOutput）とは別の出力
     private let depthOutput = AVCaptureDepthDataOutput()
-    /// プレビューのボケをやめた理由（重い・作れない）。アプリを開いているあいだは出し直さない
+    /// プレビューのボケをやめた理由（重い・作れない）。同じポートレートのカメラのあいだは出し直さない
     private var liveBokehStopped: BokehPreview?
+    /// やめた理由を覚えているポートレートのカメラ（uniqueID。ポートレートでなければ nil。D10）
+    private var liveBokehDevice: String?
     private var input: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?
@@ -388,8 +392,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var contentAwareSeen = false
     /// 暗い所のビデオ（F59）のノイズ低減・フレームレートの自動に対応する構成を一度でも見たか
     private var lowLightNRSeen = false
-    /// シネマティックのピント直し（F61）の情報を、この機種では入れられなかった
-    private var cinematicRefocusUnsupported = false
+    /// シネマティックのピント直し（F61）の情報を入れられなかったカメラ（uniqueID。カメラごとに覚える。D2）
+    private var cinematicRefocusUnsupported: Set<String> = []
     private var autoFrameRateSeen = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
@@ -1094,8 +1098,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // 写り（F19）も同じ経路（コマを受け取って加工したプレビューを重ねる）を使う
         // シネマティックビデオ（F19 の段階 4）も、ぼかしたコマを受け取ってこの経路で記録する
         // あとからピント直し（F61）のシネマティックは MovieFileOutput で録る（ピントの情報は MovieFileOutput だけが書ける）。写り・LUT は当てない
-        let wantRefocus = wantCinematic && c.cinematicRefocus && !cinematicRefocusUnsupported
-        let wantsLUT = (c.lut || c.look || (wantCinematic && !wantRefocus)) && c.mode != .document
+        let wantRefocus = wantCinematic && c.cinematicRefocus && !cinematicRefocusUnsupported.contains(dev.uniqueID)
+        // 写り・LUT を当てないシネマティックは、MovieFileOutput で録る（背景のボケはカメラがコマに付けてある。Apple の説明。D1）
+        // https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iscinematicvideocaptureenabled
+        let wantsLUT = (c.lut || c.look) && c.mode != .document
         // Log を LUT の色で見るあいだ（F28）は、記録は MovieFileOutput（Log のまま）、LUT の出力はプレビューだけ
         let monitorOnly = wantsLUT && c.lutMonitor && c.mode == .video && !wantCinematic
         let wantTimelapse = c.mode == .video && c.video.kind == .timelapse
@@ -1235,6 +1241,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // ポートレートのプレビューのボケ（F19）：レンズを選んでいるあいだだけ、粗い奥行きの出力をつなぐ。
         // つなげない機種・重くてやめたあとは、つながない（プレビューにはボケを出さず、画面の文でそう伝える）
         var liveDepth = false
+        // プレビューのボケをやめたのは、そのポートレートのカメラのあいだだけ（ポートレートを出た・カメラを替えたら試し直す。D10）
+        let bokehKey = portrait ? device?.uniqueID : nil
+        if bokehKey != liveBokehDevice {
+            liveBokehStopped = nil
+            liveBokehDevice = bokehKey
+        }
         if c.previewDepth && portrait && wantsLUT && liveBokehStopped == nil {
             if !session.outputs.contains(depthOutput), session.canAddOutput(depthOutput) {
                 depthOutput.isFilteringEnabled = true
@@ -1343,6 +1355,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             // レンズの汚れの検出（F38）は、フォーマットを決めたのと同じ組み直しの中で（有効にすると組み直しが長くかかるため）
             applySmudgeDetection(device, want: c.smudgeDetection)
+            // ポートレート（F19）の奥行きも同じ組み直しの中で有効にする（あとで別に組み直すと、プレビューがもう一度止まる。D5）。
+            // 使える倍率に入れてから。ここで有効にならなければ、確定のあとでもう一度確かめる（下の「奥行きを一緒に取る」）
+            if portrait, photoOutput.isDepthDataDeliverySupported, !photoOutput.isDepthDataDeliveryEnabled {
+                snapDepthZoom(device)
+                photoOutput.isDepthDataDeliveryEnabled = true
+            }
             session.commitConfiguration()
             // 選んだマイクでビデオを撮っていた（アプリが音声を受け持って有効にしていた）なら、マイクを外したあとでやめる（B6）
             if manualAudioActive {
@@ -1422,13 +1440,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     cinematicOn = true
                     applyAperture()
                 } else {
-                    cinematicUnsupported.insert(device.uniqueID)
-                    var normal = c
-                    normal.video = VideoSpec(resolution: c.video.resolution, fps: VideoSpec.cinematicFps, hdr: false)
-                    config = normal
-                    reconfigure(normal, zoom: zoom)
-                    // 反対側のカメラが使えても cinematicAvailable は true のままなので、画面に戻すための合図を別に立てる
-                    state.cinematicFailed = true
+                    cinematicFallback(c, zoom: zoom, device: device)
                     return
                 }
             }
@@ -1618,13 +1630,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         depthZoom = []
         if portrait, photoOutput.isDepthDataDeliverySupported {
             let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
-            if !ranges.isEmpty {
-                let snapped = Self.snap(device.videoZoomFactor, to: ranges)
-                if snapped != device.videoZoomFactor, (try? device.lockForConfiguration()) != nil {
-                    device.videoZoomFactor = snapped
-                    device.unlockForConfiguration()
-                }
-            }
+            snapDepthZoom(device)
+            // 組み直しの中で有効にできなかったとき（確定してから対応が分かる構成）だけ、ここで有効にする
             if !photoOutput.isDepthDataDeliveryEnabled {
                 session.beginConfiguration()
                 photoOutput.isDepthDataDeliveryEnabled = true
@@ -1700,7 +1707,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
             }
             if !movieOutput.isCinematicVideoMetadataCaptureEnabled {
-                cinematicRefocusUnsupported = true
+                cinematicRefocusUnsupported.insert(device.uniqueID)
                 reconfigure(c, zoom: zoom)
                 return
             }
@@ -1711,9 +1718,24 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.commitConfiguration()
         }
         state.cinematicRefocus = cinematicOn && wantRefocus && movieOutput.isCinematicVideoMetadataCaptureEnabled
-        state.cinematicRefocusAvailable = !cinematicRefocusUnsupported
+        state.cinematicRefocusAvailable = !cinematicRefocusUnsupported.contains(device.uniqueID)
+        // 組み直しの途中（あとから当てた出力・フォーマットの確認）でシネマティックが切れていないかを最後に確かめる。
+        // 切れていたら、ボケなしをシネマティックと偽らずにふつうのビデオへ（D4）
+        if cinematicOn, let input, !input.isCinematicVideoCaptureEnabled {
+            cinematicOn = false
+            cinematicFallback(c, zoom: zoom, device: device)
+            return
+        }
         state.cinematic = cinematicOn
         if !cinematicOn { state.cinematicAperture = nil }
+        // 反対側のカメラでも同じ撮り方ができるか（D3）
+        if portrait {
+            state.flipAvailable = (device.position == .front ? depthBack() : depthFront()) != nil
+        } else if cinematicOn {
+            state.flipAvailable = cinematicCamera(front: device.position != .front) != nil
+        } else {
+            state.flipAvailable = true
+        }
         state.portrait = portrait
         state.portrait48 = portrait && portrait48
         state.depth = portrait && photoOutput.isDepthDataDeliveryEnabled
@@ -1797,6 +1819,28 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         makeRotationCoordinator()
         applyZoom(display: zoom, ramp: false, allowSwitch: false)
         if wantTorch { applyTorch(true) }
+    }
+
+    /// 奥行きを取れる倍率の中に、いまの倍率を入れる（ポートレート。F19）
+    private func snapDepthZoom(_ device: AVCaptureDevice) {
+        let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
+        guard !ranges.isEmpty else { return }
+        let snapped = Self.snap(device.videoZoomFactor, to: ranges)
+        if snapped != device.videoZoomFactor, (try? device.lockForConfiguration()) != nil {
+            device.videoZoomFactor = snapped
+            device.unlockForConfiguration()
+        }
+    }
+
+    /// シネマティックを有効にできなかった：このカメラでは選べなくして、ふつうのビデオで組み直す（キューの上で）
+    private func cinematicFallback(_ c: CaptureConfig, zoom: Double, device: AVCaptureDevice) {
+        cinematicUnsupported.insert(device.uniqueID)
+        var normal = c
+        normal.video = VideoSpec(resolution: c.video.resolution, fps: VideoSpec.cinematicFps, hdr: false)
+        config = normal
+        reconfigure(normal, zoom: zoom)
+        // 反対側のカメラが使えても cinematicAvailable は true のままなので、画面に戻すための合図を別に立てる
+        state.cinematicFailed = true
     }
 
     /// シネマティックビデオを有効にする（キューの上で）。有効にできたら true。
@@ -2703,7 +2747,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
             self.externalURL = nil
             // 一時停止（F58）はふつうのビデオだけ（スロー・空間ビデオは録り方が違うので出さない）
-            let pausable = self.state.video?.kind == .normal
+            // 写り・LUT を当てないシネマティック（MovieFileOutput で録る。D1）も止められる。あとからピント直し（F61）は確かめていないので出さない
+            let pausable = self.state.video?.kind == .normal || (self.state.video?.kind == .cinematic && !self.state.cinematicRefocus)
             // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
             let rec = MovieRecorder(started: {
                 self.queue.async {
@@ -3176,10 +3221,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if rawType == nil, self.bayerType == nil, self.photoOutput.isContentAwareDistortionCorrectionEnabled {
                 settings.isAutoContentAwareDistortionCorrectionEnabled = true
             }
-            // ポートレート（F19）：奥行きを一緒に取る。写真のファイルには入れない（当てた画素だけを保存するため）
+            // ポートレート（F19）：奥行きを一緒に取る。レンズ（背景のボケ）を当てるときは写真のファイルには入れない（当てた画素だけを保存するため）。
+            // レンズを当てないときはファイルに入れる（写真アプリであとからボケを変えられるように。書き直しでも奥行きを残す。PhotoAux。D7）
             if rawType == nil, self.state.depth, self.photoOutput.isDepthDataDeliveryEnabled {
                 settings.isDepthDataDeliveryEnabled = true
-                settings.embedsDepthDataInPhoto = false
+                settings.embedsDepthDataInPhoto = self.config?.previewDepth != true
             }
             let id = settings.uniqueID
             let processor = PhotoProcessor(willCapture: willCapture, focus: self.focusPoint) { result in

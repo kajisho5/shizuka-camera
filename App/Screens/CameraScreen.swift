@@ -1317,7 +1317,8 @@ struct CameraScreen: View {
             } else if isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial) {
                 // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)
-            } else if model.permission == .allowed && model.cam.running {
+            } else if model.permission == .allowed && model.cam.running && model.cam.flipAvailable {
+                // ポートレート・シネマティックで反対側のカメラが使えないときは出さない（D3）
                 Button {
                     model.switchCamera()
                 } label: {

@@ -121,6 +121,8 @@ final class CameraModel {
     @ObservationIgnored private var lastTrackedDraw: CFTimeInterval = 0
     /// 起動してから ProRAW を撮れるかを確かめたか（B9）
     @ObservationIgnored private var rawChecked = false
+    /// ポートレート・シネマティックが反対側のカメラで動いていると知らせた（同じことを何度も出さない。D3）
+    @ObservationIgnored private var sideFallbackNoted = false
     private var spaceTask: Task<Void, Never>?
     /// 録画中に写真を自動で撮る（F42）
     private var autoStillTask: Task<Void, Never>?
@@ -538,6 +540,8 @@ final class CameraModel {
     /// モードの列の「ポートレート」／「写真」
     func setPortrait(_ on: Bool) {
         guard !cam.recording, panoramaStatus == nil, !(settings.mode == .photo && settings.portrait == on && !settings.panorama) else { return }
+        // 写真の仕上げ中に奥行きの出力を付け外しすると、撮っている写真の奥行きが消える（D5）。終わるまで待ってもらう
+        guard !photosPending() else { return }
         settings.portrait = on
         settings.panorama = false
         if settings.mode == .photo {
@@ -547,6 +551,13 @@ final class CameraModel {
         } else {
             setMode(.photo)
         }
+    }
+
+    /// 撮った写真がまだ届いていない（仕上げ中）なら知らせて true（D5）
+    private func photosPending() -> Bool {
+        guard inFlight > 0 else { return false }
+        show(notice: "写真を仕上げています。終わってから切り替えてください")
+        return true
     }
 
     // MARK: - LUT（F15）
@@ -796,12 +807,13 @@ final class CameraModel {
         switch settings.videoKind {
         case .slow: return .slow
         case .spatial: return .spatial
-        case .cinematic: return .cinematic(settings.cinematic4K ? .uhd : .hd)
+        // ロック中はシネマティックを使わない（cinematicOn と同じ。D11）。ふつうのビデオの形式にする
+        case .cinematic where !host.locked: return .cinematic(settings.cinematic4K ? .uhd : .hd)
         case .timelapse:
             // タイムラプス（F33）：選んでいる解像度（全面 4:3 は 4K）の 30fps・SDR
             let r: VideoResolution = settings.video.resolution == .hd ? .hd : .uhd
             return VideoSpec(resolution: r, fps: VideoSpec.timelapseFps, hdr: false, kind: .timelapse)
-        case .normal:
+        case .normal, .cinematic:
             var v = settings.video
             v.kind = .normal
             // 細かいフレームレート（F33）と全面 4:3（F36）はプロだけ。おまかせでは近い呼び名の値にする（設定は覚えたまま）
@@ -1011,20 +1023,39 @@ final class CameraModel {
         // あとからピント直し（F61）の情報をこの機種で入れられないと分かったら、ぼかして録る形に戻して知らせる
         if s.running, settings.cinematicRefocus, !s.cinematicRefocusAvailable {
             settings.cinematicRefocus = false
-            show(notice: "この機種では、あとからピント直しできる形で録れませんでした。ぼかして録ります")
+            show(notice: "このカメラでは、あとからピント直しできる形で録れませんでした。ぼかして録ります")
             applyConfig()
         }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
         if s.running, settings.portrait, !s.portraitAvailable {
             settings.portrait = false
+            // 黙って写真に戻さない（シネマティックと同じ。D9）
+            if s.mode == .photo { show(notice: "この機種ではポートレートを使えませんでした。ふつうの写真にします") }
             if s.mode == .photo { applyConfig() }
+        }
+        // ポートレートの 48MP を撮れないと分かったら（奥行きつきの 48MP のフォーマットが無い・断られた）、12MP に戻して知らせる（D8）
+        if s.running, s.mode == .photo, s.portrait, settings.portrait48, !s.portrait48Available {
+            settings.portrait48 = false
+            show(notice: "このカメラではポートレートを 48MP で撮れませんでした。12MP で撮ります")
+        }
+        // ポートレート・シネマティックを選んだ側のカメラで使えず、反対側で動いているときは知らせる（黙って移らない。D3）。
+        // 切り替えの途中（前の構成の知らせ）では判断しない
+        if s.running, switchFrom == nil {
+            let fellBack = (s.portrait || s.cinematic) && s.front != settings.front
+            if fellBack && !sideFallbackNoted {
+                sideFallbackNoted = true
+                show(notice: s.front ? "後ろのカメラでは使えないので、前のカメラで撮ります" : "前のカメラでは使えないので、後ろのカメラで撮ります")
+            } else if !fellBack {
+                sideFallbackNoted = false
+            }
         }
         // スロー・空間ビデオと書類は背面で撮るので、前面の設定は書き換えない
         // （書き換えると、書類から写真に戻ったときに前面を選んでいたのに背面になる）
         // ポートレート・シネマティックも、選んだ側で使えないときは反対側のカメラで動くので書き換えない
         // （利用者がこの中で前後を切り替えたときは、switchCamera で設定を書き換える）
         if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document
-            && !s.portrait && !s.cinematic {
+            && !s.portrait && !s.cinematic, settings.front != s.front {
+            // 本当に変わったときだけ書く（D3）
             settings.front = s.front
         }
         // 書類は 1 倍で撮るので、写真・ビデオの倍率は書き換えない（戻ったときに元の倍率にする）
@@ -1152,6 +1183,8 @@ final class CameraModel {
 
     func setMode(_ m: CaptureMode) {
         guard m != settings.mode, !cam.recording, !recordBusy else { return }
+        // ポートレートを出るときも同じ（D5）
+        if portraitOn, photosPending() { return }
         let fromDocument = settings.mode == .document
         cancelCountdown()
         if burstTask != nil { burstEnd() }
@@ -2044,7 +2077,8 @@ final class CameraModel {
         autoStillTask = nil
         let interval = settings.autoStill
         // あとからピント直しのシネマティック（F61）は、録画中の静止画を撮れない（写真の出力もコマの出力もつながない）
-        guard interval > 0, settings.videoKind != .timelapse, !cam.cinematicRefocus else { return }
+        // 写り・LUT を当てないシネマティック（D1）も撮れない（stillWhileRecordingAvailable と同じ）
+        guard interval > 0, settings.videoKind != .timelapse, !cam.cinematicRefocus, stillWhileRecordingAvailable else { return }
         show(notice: interval < 60 ? "\(Int(interval)) 秒ごとに写真を撮ります" : "\(Int(interval / 60)) 分ごとに写真を撮ります")
         autoStillTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -2280,7 +2314,14 @@ final class CameraModel {
     var stillWhileRecordingAvailable: Bool {
         // スロー（240fps）の録画中は出さない（B13）
         if cam.video?.kind == .slow { return false }
+        // 写り・LUT を当てないシネマティックは MovieFileOutput で録る（D1）。写真の出力もコマの出力もつながないので出さない
+        if plainCinematicRecording { return false }
         return !SilentFallback.framesOnly || dualRunning || lookActive || cam.cinematic || cam.frameStill
+    }
+
+    /// 写り・LUT を当てずにシネマティックで録っている（MovieFileOutput で録る。D1）
+    private var plainCinematicRecording: Bool {
+        cam.cinematic && !lookActive && !(lutActive && !lutMonitorOnly)
     }
 
     /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）
@@ -2539,7 +2580,8 @@ final class CameraModel {
 
     func switchCamera() {
         // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
-        guard !cam.recording, !recordBusy, !dualRunning, nightProgress == nil, panoramaStatus == nil else { return }
+        // ポートレート・シネマティックで反対側のカメラが使えないときは替えない（ボタンも出さない。D3）
+        guard !cam.recording, !recordBusy, !dualRunning, nightProgress == nil, panoramaStatus == nil, cam.flipAvailable else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false
