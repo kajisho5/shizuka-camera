@@ -467,8 +467,19 @@ struct FormatSheet: View {
                         }
                     }
                 } footer: {
-                    Text("シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。ボケの量は「写り」のレンズで変わります（録る前だけ）。タップでその物にピントを合わせ、長押しでその距離に固定します。ぼかした画をそのまま記録するので、あとからピントを変えることはできません。")
+                    Text(settings.cinematicRefocus
+                         ? "シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。タップでその物にピントを合わせ、長押しでその距離に固定します。"
+                         : "シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。ボケの量は「写り」のレンズで変わります（録る前だけ）。タップでその物にピントを合わせ、長押しでその距離に固定します。ぼかした画をそのまま記録するので、あとからピントを変えることはできません。")
                         .foregroundStyle(Theme.secondaryText)
+                }
+                if cam.cinematicRefocusAvailable {
+                    Section {
+                        Toggle("あとからピント直し", isOn: $settings.cinematicRefocus)
+                    } footer: {
+                        Text("オンにすると、ピントの情報もファイルに入れ、対応するアプリであとからピントの位置やボケの量を変えられる形で録ります。写り・LUT は当たらず、録画中の静止画は撮れません。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .disabled(cam.recording)
                 }
                 micSection
             }

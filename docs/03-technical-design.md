@@ -1653,3 +1653,25 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P113 領域なし：設定アプリで領域を取っていない状態で ProRes（4K 30）を録り、今までどおり録れて写真アプリに入るか。シートの「残り」が「取っていません」か。
 - P114 領域あり：設定アプリ（ボタンから開く）で領域を取ってから ProRes と Apple Log を 1 分ずつ録る。写真アプリに入るか、録画中の「残り」の減り方と、録り終えたあとに戻るか（シートを開き直して見る）。録り終えてすぐに次を録ると「準備しています」が出るか、少し待つと録れるか。
 - P115 4K 60：この領域があるとき、プロの ProRes で 4K 60 を選べないまま（出ない）か。将来広げるかどうかの材料として、写真アプリの標準のカメラで 4K 60 ProRes を本体に録れる機種かを記録する。
+
+## F61 シネマティックをあとからピント直し（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.cinematicRefocus（"camera.cinematicRefocus"、既定オフ、「設定を最初に戻す」で戻る。拡張ではシネマティック自体を出さない）。CameraModel.cinematicRefocusOn → CaptureConfig.cinematicRefocus。
+  オンのあいだ lookAllowed・lutAllowed は false（写り・LUT は lut.videoOutput のコマに当てて AVAssetWriter で書く作りなので、MovieFileOutput の録画には当たらない）。
+- CaptureEngine.reconfigure：シネマティックでピント直しのときは lut.videoOutput をつながず MovieFileOutput をつなぐ（ふつうのビデオと同じ道。記録は HEVC）。
+  シネマティックを有効にしたあと（フォーマット確定のあと）で AVCaptureMovieFileOutput.isCinematicVideoMetadataCaptureSupported を読み、
+  automaticallyAdjustsCinematicVideoMetadataCaptureEnabled = false → isCinematicVideoMetadataCaptureEnabled = true を begin/commitConfiguration の中で当てる（iOS 27。自動のまま当てると例外。自動では入らないことがあると Apple の説明にあるので、必ず入れる側にする）。
+  https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/iscinematicvideometadatacaptureenabled
+  https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/iscinematicvideometadatacapturesupported
+  https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/automaticallyadjustscinematicvideometadatacaptureenabled
+  入れられなければ cinematicRefocusUnsupported を立てて組み直し（今までの書き方）、CameraModel がオフに戻して知らせる。ほかの録画では自動（既定）に戻す。
+- ピント（タップ・長押し）は今までどおりカメラ側の setCinematicVideoTrackingFocus など（記録の道に関係しない）。
+- 録画中の静止画は、シネマティックでは lut.videoOutput のコマを撮る作り（写真の出力はつながない）なので、ピント直しの形では撮れない。白い輪を出さず、自動の写真（F42）も始めない。一時停止（F58）はシネマティックでは出さない（今までどおり）。
+
+確かめること（iPhone で。シネマティックに対応する機種）：
+
+- P116 録画：あとからピント直しをオンにして 4K・1080p で 20 秒ずつ録る。音が鳴らないか、写真アプリに入るか、写真アプリの編集でピントの位置・ボケの量を変えられるか（変えられなければ、どのアプリなら変えられるかを記録）。
+- P117 画面：オンのあいだ写り・LUT の帯が出ないか、白い輪が出ないか、タップ・長押しでピントが動くか。オフに戻すと写りが当たる今までの録り方に戻るか。
+- P118 出せない機種：シートに「あとからピント直し」が出ない、またはオンにすると「録れませんでした」が出てオフに戻るかを記録する。

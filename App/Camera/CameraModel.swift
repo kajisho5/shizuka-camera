@@ -182,7 +182,8 @@ final class CameraModel {
                              coach: coachWanted, allLenses: allLensesWanted,
                              fastBurst: settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
                              contentAwareDistortion: settings.contentAwareDistortion,
-                             lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive)
+                             lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
+                             cinematicRefocus: cinematicRefocusOn)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -325,8 +326,8 @@ final class CameraModel {
             // 夜（重ね撮り。F41）・長時間露光（F43）のあいだは使わない（重ねた画に当てる作りにしていない）
             return portraitOn || (!rawOn && !bayerOn && !framePhotoOn)
         case .video:
-            // シネマティックビデオは 30fps の SDR なので、写りを当てられる
-            if cinematicOn { return true }
+            // シネマティックビデオは 30fps の SDR なので、写りを当てられる（あとからピント直しの形（F61）では当てない）
+            if cinematicOn { return !cinematicRefocusOn }
             guard settings.videoKind == .normal else { return false }
             if wantsDual { return true }
             // 60fps までは帯を出す（上限を超えるときは lookLimitNote で理由を伝える）
@@ -395,6 +396,9 @@ final class CameraModel {
 
     /// シネマティックビデオを選んでいる（F19 の段階 4。ロック中の拡張では出さない）
     var cinematicOn: Bool { settings.mode == .video && settings.videoKind == .cinematic && !host.locked }
+
+    /// シネマティックをあとからピント直しできる形で録る（F61）。写り・LUT は当てない（MovieFileOutput で録るため）
+    var cinematicRefocusOn: Bool { cinematicOn && settings.cinematicRefocus }
 
     /// シネマティックビデオのボケの量：選んだレンズの絞り値 ÷ 強さ（強さを下げるとボケが小さくなる）。
     /// レンズを選んでいなければ機種の標準（nil）。機種が出せる範囲には、カメラの側で収める
@@ -488,7 +492,7 @@ final class CameraModel {
         guard proActive else { return false }
         switch settings.mode {
         case .photo: return !rawOn && !bayerOn && !framePhotoOn
-        case .video: return settings.videoKind == .normal || cinematicOn
+        case .video: return settings.videoKind == .normal || (cinematicOn && !cinematicRefocusOn)
         case .document: return false
         }
     }
@@ -829,6 +833,12 @@ final class CameraModel {
         if s.running, s.mode == .photo, settings.allLenses, !s.allLensesAvailable {
             settings.allLenses = false
             show(notice: "この機種では全レンズで撮れませんでした。1 枚ずつ撮ります")
+            applyConfig()
+        }
+        // あとからピント直し（F61）の情報をこの機種で入れられないと分かったら、ぼかして録る形に戻して知らせる
+        if s.running, settings.cinematicRefocus, !s.cinematicRefocusAvailable {
+            settings.cinematicRefocus = false
+            show(notice: "この機種では、あとからピント直しできる形で録れませんでした。ぼかして録ります")
             applyConfig()
         }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
@@ -1730,7 +1740,8 @@ final class CameraModel {
         autoStillTask?.cancel()
         autoStillTask = nil
         let interval = settings.autoStill
-        guard interval > 0, settings.videoKind != .timelapse else { return }
+        // あとからピント直しのシネマティック（F61）は、録画中の静止画を撮れない（写真の出力もコマの出力もつながない）
+        guard interval > 0, settings.videoKind != .timelapse, !cam.cinematicRefocus else { return }
         show(notice: interval < 60 ? "\(Int(interval)) 秒ごとに写真を撮ります" : "\(Int(interval / 60)) 分ごとに写真を撮ります")
         autoStillTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1936,7 +1947,7 @@ final class CameraModel {
 
     /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）
     func stillDuringRecording() {
-        guard cam.recording, inFlight < Self.maxInFlight else { return }
+        guard cam.recording, inFlight < Self.maxInFlight, !cam.cinematicRefocus else { return }
         if dualRunning {
             // 合成した画面をそのまま撮る（F16 の決定）
             inFlight += 1

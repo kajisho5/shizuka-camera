@@ -73,6 +73,10 @@ struct CameraState: Equatable {
     var contentAware = false
     /// いま連写を速くする構成か（F57。responsive capture と fast capture prioritization の両方が有効）
     var fastBurst = false
+    /// シネマティックをあとからピント直しできる形で録っているか（F61）
+    var cinematicRefocus = false
+    /// この機種でピント直しの形を選べるか（一度出せないと分かったら false）
+    var cinematicRefocusAvailable = true
     /// 暗い所のビデオのノイズ低減（F59）に対応する録画を一度でも見た（設定に行を出す）
     var lowLightNRAvailable = false
     /// いまの録画の接続でノイズ低減が効いているか
@@ -344,6 +348,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var contentAwareSeen = false
     /// 暗い所のビデオ（F59）のノイズ低減・フレームレートの自動に対応する構成を一度でも見たか
     private var lowLightNRSeen = false
+    /// シネマティックのピント直し（F61）の情報を、この機種では入れられなかった
+    private var cinematicRefocusUnsupported = false
     private var autoFrameRateSeen = false
     /// ライトを付けたいか（カメラを組み替えたあとも付け直す）
     private var wantTorch = false
@@ -968,7 +974,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // LUT（F15）：書類では使わない。ビデオで当てるときは MovieFileOutput の代わりに AVAssetWriter で記録する
         // 写り（F19）も同じ経路（コマを受け取って加工したプレビューを重ねる）を使う
         // シネマティックビデオ（F19 の段階 4）も、ぼかしたコマを受け取ってこの経路で記録する
-        let wantsLUT = (c.lut || c.look || wantCinematic) && c.mode != .document
+        // あとからピント直し（F61）のシネマティックは MovieFileOutput で録る（ピントの情報は MovieFileOutput だけが書ける）。写り・LUT は当てない
+        let wantRefocus = wantCinematic && c.cinematicRefocus && !cinematicRefocusUnsupported
+        let wantsLUT = (c.lut || c.look || (wantCinematic && !wantRefocus)) && c.mode != .document
         // Log を LUT の色で見るあいだ（F28）は、記録は MovieFileOutput（Log のまま）、LUT の出力はプレビューだけ
         let monitorOnly = wantsLUT && c.lutMonitor && c.mode == .video && !wantCinematic
         let wantTimelapse = c.mode == .video && c.video.kind == .timelapse
@@ -1519,6 +1527,33 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.contentAwareAvailable = contentAwareSeen
         state.contentAware = photoOutput.isContentAwareDistortionCorrectionEnabled
         applyLowLightVideo(c, device: device)
+        // あとからピント直し（F61）：シネマティックを有効にしたあとで、MovieFileOutput がピントの情報を書けるかを読み、自動に任せず必ず書くようにする。
+        // 書けない構成なら、この機種では選べなくして、ぼかしたコマを書く今までの録り方で組み直す（情報なしをピント直しと偽らない）。
+        // 自動（既定）を外してから当てる（自動のまま当てると例外。Apple の説明）
+        // https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/iscinematicvideometadatacaptureenabled
+        // https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/automaticallyadjustscinematicvideometadatacaptureenabled
+        if cinematicOn && wantRefocus && session.outputs.contains(movieOutput) {
+            if movieOutput.isCinematicVideoMetadataCaptureSupported {
+                if movieOutput.automaticallyAdjustsCinematicVideoMetadataCaptureEnabled || !movieOutput.isCinematicVideoMetadataCaptureEnabled {
+                    session.beginConfiguration()
+                    movieOutput.automaticallyAdjustsCinematicVideoMetadataCaptureEnabled = false
+                    movieOutput.isCinematicVideoMetadataCaptureEnabled = true
+                    session.commitConfiguration()
+                }
+            }
+            if !movieOutput.isCinematicVideoMetadataCaptureEnabled {
+                cinematicRefocusUnsupported = true
+                reconfigure(c, zoom: zoom)
+                return
+            }
+        } else if session.outputs.contains(movieOutput), !movieOutput.automaticallyAdjustsCinematicVideoMetadataCaptureEnabled {
+            // ほかの録画ではカメラの既定（自動）に戻す
+            session.beginConfiguration()
+            movieOutput.automaticallyAdjustsCinematicVideoMetadataCaptureEnabled = true
+            session.commitConfiguration()
+        }
+        state.cinematicRefocus = cinematicOn && wantRefocus && movieOutput.isCinematicVideoMetadataCaptureEnabled
+        state.cinematicRefocusAvailable = !cinematicRefocusUnsupported
         state.cinematic = cinematicOn
         if !cinematicOn { state.cinematicAperture = nil }
         state.portrait = portrait

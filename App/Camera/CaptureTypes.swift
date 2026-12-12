@@ -271,6 +271,8 @@ struct CaptureConfig: Equatable {
     var lowLightNR = true
     /// 暗い所でフレームレートを自動で下げる（F59。おまかせのふつうのビデオの 30・60fps で、対応する形式だけ）
     var autoFrameRate = false
+    /// シネマティックをあとからピント直しできる形で録る（F61。MovieFileOutput で録り、ピントの情報をファイルに入れる）
+    var cinematicRefocus = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

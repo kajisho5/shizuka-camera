@@ -114,6 +114,7 @@ final class AppSettings {
         static let contentAwareDistortion = "settings.contentAwareDistortion"
         static let lowLightVideoNR = "settings.lowLightVideoNR"
         static let autoVideoFrameRate = "settings.autoVideoFrameRate"
+        static let cinematicRefocus = "camera.cinematicRefocus"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -135,6 +136,7 @@ final class AppSettings {
             contentAwareDistortion,
             lowLightVideoNR,
             autoVideoFrameRate,
+            cinematicRefocus,
         ]
     }
 
@@ -381,6 +383,8 @@ final class AppSettings {
     var distortionCorrection: Bool { didSet { defaults.set(distortionCorrection, forKey: Key.distortionCorrection) } }
     /// レンズの汚れを知らせる（F38。対応するカメラだけ）。既定はオン
     var smudgeNotice: Bool { didSet { defaults.set(smudgeNotice, forKey: Key.smudgeNotice) } }
+    /// シネマティックをあとからピント直しできる形で録る（F61。MovieFileOutput にピントの情報を入れる。写り・LUT は当てない）。既定はオフ
+    var cinematicRefocus: Bool { didSet { defaults.set(cinematicRefocus, forKey: Key.cinematicRefocus) } }
     /// 暗い所でフレームレートを自動で下げる（F59。おまかせのふつうのビデオの 30・60fps だけ）。既定はオフ
     var autoVideoFrameRate: Bool { didSet { defaults.set(autoVideoFrameRate, forKey: Key.autoVideoFrameRate) } }
     /// 暗い所のビデオのノイズを減らす（F59。対応する形式だけ。iOS 27）。既定はオン（カメラの既定と同じ自動）
@@ -421,7 +425,7 @@ final class AppSettings {
             Key.videoDestination: VideoDestination.photos.rawValue, Key.proxy: false, Key.slateInFile: true,
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
-            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
+            Key.distortionCorrection: true, Key.smudgeNotice: true, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
             Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
@@ -542,6 +546,7 @@ final class AppSettings {
         contentAwareDistortion = defaults.bool(forKey: Key.contentAwareDistortion)
         lowLightVideoNR = defaults.bool(forKey: Key.lowLightVideoNR)
         autoVideoFrameRate = defaults.bool(forKey: Key.autoVideoFrameRate)
+        cinematicRefocus = defaults.bool(forKey: Key.cinematicRefocus)
     }
 
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
@@ -585,6 +590,7 @@ final class AppSettings {
         contentAwareDistortion = d.contentAwareDistortion
         lowLightVideoNR = d.lowLightVideoNR
         autoVideoFrameRate = d.autoVideoFrameRate
+        cinematicRefocus = d.cinematicRefocus
     }
 
     /// 枠を読む。まだ枠を保存していない（F32 より前のアプリから上げた）ときは、

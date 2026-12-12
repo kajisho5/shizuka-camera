@@ -159,6 +159,7 @@ struct CameraScreen: View {
         .onChange(of: settings.contentAwareDistortion) { _, _ in model.applyConfig() }
         .onChange(of: settings.burst) { _, _ in model.applyConfig() }
         .onChange(of: settings.lowLightVideoNR) { _, _ in model.applyConfig() }
+        .onChange(of: settings.cinematicRefocus) { _, _ in model.applyConfig() }
         .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
@@ -1116,8 +1117,8 @@ struct CameraScreen: View {
 
     private var bottomRow: some View {
         HStack {
-            if model.cam.recording && isTimelapse {
-                // タイムラプスでは録画中の静止画を出さない（design-spec §10）
+            if model.cam.recording && (isTimelapse || model.cam.cinematicRefocus) {
+                // タイムラプスでは録画中の静止画を出さない（design-spec §10）。あとからピント直しのシネマティック（F61）も撮れない
                 Color.clear.frame(width: 48, height: 48)
             } else if model.cam.recording {
                 // 録画中の静止画（白い輪）。design-spec §2 の S-02
