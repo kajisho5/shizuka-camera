@@ -70,12 +70,13 @@ struct DocumentReviewScreen: View {
             .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url })) { target in
                 ActivitySheet(items: [target.url])
             }
-            .fullScreenCover(item: $editingPage) { target in
+            .fullScreenCover(item: $editingPage, onDismiss: {
+                // 撮り直し：直す画面を閉じきってからカメラに戻る（次に撮った 1 枚をそのページと入れ替える）
+                if doc.retakeID != nil { dismiss() }
+            }) { target in
                 DocumentEditScreen(doc: doc, pageID: target.id, retake: {
-                    // 撮り直し：カメラに戻り、次に撮った 1 枚をこのページと入れ替える
                     doc.retakeID = target.id
                     editingPage = nil
-                    dismiss()
                 })
             }
         }
