@@ -701,6 +701,13 @@ final class FramePresenter: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// 層の画素の大きさ（どのスレッドからでもよい）。まだ分からなければ zero（4 枚同時の 2×2 のプレビューを画面の形で作るのに使う。F68）
+    var layerSize: CGSize {
+        lock.lock()
+        defer { lock.unlock() }
+        return size
+    }
+
     /// 画像を層いっぱい（aspect fill）に描くときの倍率。層の大きさがまだ分からなければ 1
     func fillScale(for ext: CGRect) -> CGFloat {
         lock.lock()

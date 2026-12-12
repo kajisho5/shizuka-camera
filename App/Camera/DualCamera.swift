@@ -303,6 +303,23 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                     return
                 }
                 self.session.beginConfiguration()
+                if self.frontStale {
+                    // 4 枚同時（F68）が前のカメラの形式を変えたので、1080p・30fps に戻す
+                    self.frontStale = false
+                    if let front = self.devices.first(where: { $0.position == .front }), let fmt = Self.format(front) {
+                        do {
+                            try front.lockForConfiguration()
+                            front.activeFormat = fmt
+                            if front.isAutoVideoFrameRateEnabled { front.isAutoVideoFrameRateEnabled = false }
+                            let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
+                            front.activeVideoMinFrameDuration = d
+                            front.activeVideoMaxFrameDuration = d
+                            front.unlockForConfiguration()
+                        } catch {
+                            self.notice("前のカメラを設定できませんでした（\(error.localizedDescription)）")
+                        }
+                    }
+                }
                 let fitted = self.fitBackFormat(back, photo: photo)
                 self.session.commitConfiguration()
                 if !fitted {
@@ -324,6 +341,18 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if !self.session.isRunning {
                 Task { @MainActor in failed("前と後ろのカメラを同時に動かせませんでした") }
             }
+        }
+    }
+
+    /// 4 枚同時（F68）の形式を変えたカメラの印。次に動かすときに後ろと前の形式を当て直す（sessionQueue の上で触る）
+    private var frontStale = false
+
+    /// ほかのセッション（4 枚同時。F68）が同じカメラの形式を変えたあとに呼ぶ。次に動かすときに、後ろと前の形式を当て直す
+    func formatsChanged() {
+        sessionQueue.async {
+            guard self.configured else { return }
+            self.configuredPhoto = nil
+            self.frontStale = true
         }
     }
 

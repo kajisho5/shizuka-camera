@@ -20,6 +20,12 @@ final class CameraModel {
     private(set) var dualSwapped = false
     /// 同時撮影を写真（F48）の形式で動かしているか
     @ObservationIgnored private var dualPhotoRunning = false
+    /// 4 枚同時（F68。後ろの超広角・広角・望遠と前）。写真の同時で「4 枚」を選んだとき、dual の代わりに動かす
+    let quad = QuadCamera()
+    /// 同時撮影のうち、いま動かしているのが 4 枚同時か（dualRunning も true）
+    private(set) var quadRunning = false
+    /// 4 枚同時がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
+    @ObservationIgnored private var quadTouchedFormats = false
     let library = PhotoLibrary()
     /// 水準器と、端末が止まっているか（F43 長時間露光・F46 星空）。CMMotionManager はアプリに 1 つにするので、ここで持つ
     let level = LevelMonitor()
@@ -588,6 +594,20 @@ final class CameraModel {
     /// 写真で同時撮影にしているか（F48）
     var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
 
+    /// 写真の同時に「4 枚」（F68）を出すか：確認用のビルド（Experimental.enabled）で、機種の組み合わせに後ろの 3 本と前があり、
+    /// 負荷で断られていないとき。ロック中の拡張では写真の同時そのものを出さない（dualAvailable）
+    var quadAvailable: Bool { Experimental.enabled && dualPhotoOn && QuadCamera.isSupported }
+
+    /// いま 4 枚同時にしているか（F68）
+    var quadOn: Bool { quadAvailable && settings.dualQuad }
+
+    /// 写真の同時を「小窓」（F48）と「4 枚」（F68）で切り替える
+    func setQuad(_ on: Bool) {
+        guard quadAvailable, settings.dualQuad != on, !recordBusy else { return }
+        settings.dualQuad = on
+        syncBackend()
+    }
+
     func toggleDual() {
         // 録画を始める・止める途中（recordBusy）も組み直さない（B3）
         guard dualAvailable, !cam.recording, !recordBusy else { return }
@@ -614,7 +634,7 @@ final class CameraModel {
 
     /// 前後の入れ替え（録画中もできる。記録にもそのまま入る）
     func swapDual() {
-        guard dualRunning else { return }
+        guard dualRunning, !quadRunning else { return }
         dualSwapped.toggle()
         dual.set(swap: dualSwapped, corner: settings.dualCorner)
     }
@@ -628,10 +648,20 @@ final class CameraModel {
     /// 設定に合わせて、ふつうのカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
-        if wantsDual && dualRunning && dualPhotoRunning != (settings.mode == .photo) {
+        if wantsDual && dualRunning && quadRunning != quadOn {
+            // 小窓（F48）と 4 枚（F68）を入れ替える。同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
+            let toQuad = quadOn
+            quadRunning = toQuad
+            let next: @MainActor () -> Void = { [weak self] in
+                guard let self, self.dualRunning, self.quadRunning == toQuad else { return }
+                self.startDual()
+            }
+            if toQuad { dual.stop(then: next) } else { quad.stop(then: next) }
+        } else if wantsDual && dualRunning && !quadRunning && dualPhotoRunning != (settings.mode == .photo) {
             startDual()
         } else if wantsDual && !dualRunning {
             dualRunning = true
+            quadRunning = quadOn
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
@@ -644,12 +674,15 @@ final class CameraModel {
             }
         } else if !wantsDual && dualRunning {
             dualRunning = false
-            dual.stop { [weak self] in
+            let wasQuad = quadRunning
+            quadRunning = false
+            let next: @MainActor () -> Void = { [weak self] in
                 guard let self, !self.dualRunning else { return }
                 self.pushLook()
                 // 書類は 1 倍で始める（同時撮影から書類へ移ったときも。setMode と同じ。B13）
                 self.engine.start(config: self.config, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch)
             }
+            if wasQuad { quad.stop(then: next) } else { dual.stop(then: next) }
         }
     }
 
@@ -657,6 +690,22 @@ final class CameraModel {
     private func startDual() {
         let photo = settings.mode == .photo
         dualPhotoRunning = photo
+        if quadRunning {
+            // 4 枚同時（F68）：写真だけ。音は録らない。断られたら（負荷が上限を超えるなど）小窓の同時に戻す
+            quadTouchedFormats = true
+            quad.start(mirrorFront: settings.mirrorFront) { [weak self] why in
+                guard let self else { return }
+                self.show(notice: why)
+                self.settings.dualQuad = false
+                self.syncBackend()
+            }
+            return
+        }
+        if quadTouchedFormats {
+            // 4 枚同時が同じカメラの形式を変えたので、小窓の同時の形式を当て直させる
+            quadTouchedFormats = false
+            dual.formatsChanged()
+        }
         pushLook()
         let mic = currentMic
         dual.start(photo: photo, withAudio: !photo && mic != .silent, manualAudio: !photo && MicRouter.needsManualSession(mic),
@@ -807,13 +856,17 @@ final class CameraModel {
             self?.timelapseFrames = n
         }
         dual.onState = { [weak self] s in
-            guard let self, self.dualRunning else { return }
+            guard let self, self.dualRunning, !self.quadRunning else { return }
             let wasRecording = self.cam.recording
             self.cam = s
             if wasRecording && !s.recording { self.flushAnnouncements() }
         }
         dual.onNotice = { [weak self] text in
             self?.show(notice: text)
+        }
+        quad.onState = { [weak self] s in
+            guard let self, self.dualRunning, self.quadRunning else { return }
+            self.cam = s
         }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
@@ -1002,9 +1055,10 @@ final class CameraModel {
         location.setActive(false)
         engine.stop()
         if dualRunning {
-            dual.stop()
+            if quadRunning { quad.stop() } else { dual.stop() }
             // 次に start() したときに同時撮影から動かし直す
             dualRunning = false
+            quadRunning = false
         }
     }
 
@@ -1017,11 +1071,14 @@ final class CameraModel {
     func beginProTest(_ ready: @escaping @MainActor () -> Void) {
         proTesting = true
         let wasDual = dualRunning
+        let wasQuad = quadRunning
         stop()
         // エンジン・同時撮影のキューは順に処理するので、この then は上の停止のあとで呼ばれる
         engine.stop { [weak self] in
             guard let self else { return }
-            if wasDual {
+            if wasQuad {
+                self.quad.stop(then: ready)
+            } else if wasDual {
                 self.dual.stop(then: ready)
             } else {
                 ready()
@@ -1235,6 +1292,10 @@ final class CameraModel {
     }
 
     private func takePhoto() {
+        if quadRunning {
+            takeQuadPhoto()
+            return
+        }
         if dualRunning {
             takeDualPhoto()
             return
@@ -1295,6 +1356,26 @@ final class CameraModel {
             var photo = CapturedPhoto(data: data, isProxy: false)
             photo.finished = true
             Task { await self.finish(photo, style) }
+        }
+    }
+
+    /// 4 枚同時（F68）：最後に届いた 4 つのカメラのコマを 1 枚ずつ HEIF にし、ふつうの写真と同じ仕上げ（写り・縦横比・撮影場所）で保存する。
+    /// 写真の出力は使わない（コマから作るので、シャッターの音の決まりに関わらない）
+    private func takeQuadPhoto() {
+        let n = QuadCamera.Lens.allCases.count
+        inFlight += n
+        signalCaptured()
+        let style = currentStyle()
+        quad.snapshot { [weak self] shots in
+            guard let self else { return }
+            self.inFlight -= n - shots.count
+            if shots.count < n {
+                let missing = QuadCamera.Lens.allCases.filter { l in !shots.contains { $0.lens == l } }.map(\.name)
+                self.show(notice: shots.isEmpty ? "写真を撮れませんでした" : "\(missing.joined(separator: "・"))のカメラでは撮れませんでした")
+            }
+            for shot in shots {
+                Task { await self.finish(CapturedPhoto(data: shot.data, isProxy: false), style) }
+            }
         }
     }
 

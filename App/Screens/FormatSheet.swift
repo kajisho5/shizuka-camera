@@ -41,6 +41,22 @@ struct FormatSheet: View {
 
     private var photoForm: some View {
         List {
+            if model.quadAvailable {
+                // 写真の同時の撮り方（F48 の小窓・F68 の 4 枚）。4 枚は機種が対応する確認用のビルドだけ
+                Section {
+                    row(title: "小窓", detail: "後ろの画に前の小窓を重ねた 1 枚", selected: !model.quadOn) {
+                        model.setQuad(false)
+                    }
+                    row(title: "4 枚", detail: "超広角・広角・望遠・前のカメラで 1 枚ずつ", selected: model.quadOn) {
+                        model.setQuad(true)
+                    }
+                } header: {
+                    Text("同時")
+                } footer: {
+                    Text("4 枚は、1 回押すと後ろの 3 つのレンズと前のカメラで同時に撮り、カメラごとに 1 枚ずつ保存します。4 つのカメラを同時に動かすので、1 枚の大きさは小さくなります（プレビューのコマから作ります）。試験中の機能です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
             Section {
                 if model.dualPhotoOn {
                     // 前後同時（F48）：後ろのカメラのコマの中央 3:4 を土台にした合成を、縦横比で切り抜いて保存する
@@ -343,6 +359,9 @@ struct FormatSheet: View {
     }
 
     private var photoNote: String {
+        if model.quadOn {
+            return "4 枚のあいだは、広角のコマの中央 3:4 の大きさで、カメラごとに 1 枚ずつ保存します（ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
+        }
         if model.dualPhotoOn {
             return "同時のあいだは、後ろのカメラの画に前のカメラの小窓を重ねた 1 枚を、プレビューのコマから作って保存します。前のカメラの小窓は縦横比の枠の内側に入ります。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。上の「同時」を切ると使えます。"
         }

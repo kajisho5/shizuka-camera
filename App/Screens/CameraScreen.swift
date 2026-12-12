@@ -577,8 +577,10 @@ struct CameraScreen: View {
             .background(Theme.surf)
             .overlay {
                 // 前後同時撮影（F16）：2 つのカメラを合成したプレビュー
+                // 4 枚同時（F68）は 4 つのカメラを 2×2 に並べたプレビュー（描く層を持ち替えるので、切り替えで作り直す）
                 if model.dualRunning {
-                    FramePreview(presenter: model.dual.presenter)
+                    FramePreview(presenter: model.quadRunning ? model.quad.presenter : model.dual.presenter)
+                        .id(model.quadRunning)
                         .background(Color.black)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -642,11 +644,12 @@ struct CameraScreen: View {
                 if isVideo, let z = settings.safeZone.insets {
                     SafeZoneOverlay(insets: z, name: settings.safeZone.name)
                 }
-                if showsAspect && settings.aspect != .r4x3 {
+                // 4 枚同時（F68）は 2×2 に並べるので、画面全体の覆いは出さない（縦横比は保存する 1 枚ずつに当てる）
+                if showsAspect && settings.aspect != .r4x3 && !model.quadRunning {
                     AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
                 // 構図の線と枠（F32）。書類では出さない。縦横比で切り抜くあいだ、線は切り抜きの内側に描き、枠は出さない
-                if !isDocument && !magnify && (settings.grid || settings.guideFrame != .off) {
+                if !isDocument && !magnify && !model.quadRunning && (settings.grid || settings.guideFrame != .off) {
                     let cropped = showsAspect && settings.aspect != .r4x3
                     GuideOverlay(line: settings.grid ? settings.guideLine : nil, turn: settings.guideTurn,
                                  frame: cropped || settings.guideFrame.isSocial ? .off : settings.guideFrame,
@@ -695,7 +698,9 @@ struct CameraScreen: View {
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
                 }
-                if model.dualRunning {
+                if model.quadRunning {
+                    QuadLabels()
+                } else if model.dualRunning {
                     // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
                     let area = model.dualPhotoOn && settings.aspect != .r4x3
                         ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
@@ -1259,6 +1264,9 @@ struct CameraScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("撮ったページを確かめて PDF にします")
                 }
+            } else if model.quadRunning {
+                // 4 枚同時（F68）は入れ替えるものが無いので、場所だけ空けておく
+                Color.clear.frame(width: 48, height: 48)
             } else if model.dualRunning {
                 // 同時撮影のあいだは「前後の入れ替え」（録画中もできる。F16）
                 Button {
@@ -1955,6 +1963,35 @@ private struct AspectMask: View {
         let r = aspect.shortOverLong
         let frame: CGSize = (w / h) <= r ? CGSize(width: w, height: w / r) : CGSize(width: h * r, height: h)
         return CGRect(x: (w - frame.width) / 2, y: (h - frame.height) / 2, width: frame.width, height: frame.height)
+    }
+}
+
+/// 4 枚同時（F68）のプレビューの区画の名前（左上 超広角・右上 広角・左下 望遠・右下 前）。
+/// プレビューは操作を受けないので、読み上げ用にここで並びを伝える
+private struct QuadLabels: View {
+    var body: some View {
+        GeometryReader { geo in
+            // QuadCamera.grid とほぼ同じ区画（間を少し空けた 2×2）。各区画の中央に保存する範囲（3:4）を収めて描いているので、その下端の内側に名前を置く
+            let cw = (geo.size.width - 2) / 2
+            let ch = (geo.size.height - 2) / 2
+            let w = min(cw, ch * 3 / 4)
+            let h = w * 4 / 3
+            ForEach(QuadCamera.Lens.allCases, id: \.rawValue) { lens in
+                let col = CGFloat(lens.rawValue % 2)
+                let row = CGFloat(lens.rawValue / 2)
+                Text(lens.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.5)))
+                    .position(x: col * (cw + 2) + cw / 2, y: row * (ch + 2) + ch / 2 + h / 2 - 16)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("4 枚同時のプレビュー")
+        .accessibilityValue("左上 超広角、右上 広角、左下 望遠、右下 前のカメラ")
     }
 }
 

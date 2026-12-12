@@ -50,6 +50,9 @@ struct ProTestScreen: View {
     @State private var capturing = false
     @State private var rawLines: [String] = []
     @State private var switchLines: [String] = []
+    /// 4 枚同時（F68）の組み合わせと負荷
+    @State private var quadLines: [String] = []
+    @State private var quadBusy = false
     @State private var copied = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -81,6 +84,7 @@ struct ProTestScreen: View {
             rawSection
             switchSection
             rangeSection
+            quadSection
         }
         .navigationTitle("プロの試験（P1〜P5）")
         .navigationBarTitleDisplayMode(.inline)
@@ -333,6 +337,9 @@ struct ProTestScreen: View {
         t.append("")
         t.append("【P5 範囲（\(state.lens?.name ?? "—")・\(state.shot.name)）】")
         t += state.ranges.isEmpty ? ["読めていません"] : state.ranges
+        t.append("")
+        t.append("【4 枚同時（F68）】")
+        t += quadLines.isEmpty ? ["調べていません"] : quadLines
         return t.joined(separator: "\n")
     }
 
@@ -374,6 +381,50 @@ struct ProTestScreen: View {
         } footer: {
             Text("今の本体と同じまとめたカメラと、レンズ 1 本のカメラを入れ替えるのにかかる時間です。")
                 .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    private var quadSection: some View {
+        Section {
+            Button {
+                probeQuad()
+            } label: {
+                HStack {
+                    Text(quadBusy ? "調べています…" : "調べる")
+                    if quadBusy { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(quadBusy || state.busy || capturing || !state.running)
+            ForEach(quadLines, id: \.self) { Text($0).font(.footnote) }
+        } header: {
+            Text("4 枚同時（F68）")
+        } footer: {
+            Text("この機種で同時に使えるカメラの組み合わせと、後ろの超広角・広角・望遠と前の 4 つをつないだときの負荷（hardwareCost・systemPressureCost。1 以下なら動かせる）を調べます。調べるあいだ、上のプレビューは止まります。結果はコピーにも入ります。")
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    /// 試験のセッションを止めてから、4 つのカメラを別のセッションにつないで負荷を読み、試験のセッションを動かし直す
+    /// （同じカメラの形式を 2 つのセッションで同時に変えないため）
+    private func probeQuad() {
+        quadBusy = true
+        let sets = QuadCamera.setLines()
+        test.stop {
+            let resume = {
+                quadBusy = false
+                guard visible else { return }
+                test.start(lens: lens, shot: shot)
+                test.setExposure(manual: manual, duration: duration, iso: iso)
+            }
+            guard QuadCamera.plan != nil else {
+                quadLines = sets + ["4 つをつなぐ組が無いので、負荷は調べていません"]
+                resume()
+                return
+            }
+            QuadCamera().probe { lines in
+                quadLines = sets + lines
+                resume()
+            }
         }
     }
 

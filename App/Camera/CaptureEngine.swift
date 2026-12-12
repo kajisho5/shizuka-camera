@@ -125,6 +125,8 @@ struct CameraState: Equatable {
     var cinematicAperture: Double?
     /// 前後同時撮影（F16）で動いている
     var dual = false
+    /// 4 枚同時（F68。後ろの 3 本と前を 1 枚ずつ）で動いている。dual も true
+    var quad = false
     /// ポートレート（F19）を使える機種か（奥行きを取れるカメラがあるか。モードの列に出すか）
     var portraitAvailable = false
     /// ポートレートで動いている
@@ -198,6 +200,8 @@ struct CameraState: Equatable {
         case .photo:
             let mp = Double(PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight))
             // 写真の前後同時撮影（F48）：合成の土台（後ろのカメラのコマの中央 3:4）の大きさ
+            // 4 枚同時（F68）：広角のコマの中央 3:4 の大きさで、カメラごとに 1 枚
+            if quad { return photoWidth > 0 ? "HEIF \(Int(mp))MP 4 枚" : "4 枚" }
             if dual { return photoWidth > 0 ? "HEIF \(Int(mp))MP 同時" : "同時" }
             if raw { return photoWidth > 0 ? "RAW \(rawMegapixels)MP" : "RAW" }
             // 全レンズ（F55）：レンズごとに 1 枚ずつ
