@@ -18,7 +18,7 @@
 <link rel="alternate" hreflang="x-default" href="https://sotto.seventh-well.com/pro">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
-<link rel="stylesheet" href="/site.css?v=dcd66651">
+<link rel="stylesheet" href="/site.css?v=5f146eeb">
 </head>
 <body class="pro">
 <header class="bar">
@@ -36,10 +36,10 @@
     </div>
   </div>
   <figure class="vf plate" aria-labelledby="vf-cap">
-    <figcaption id="vf-cap" class="sr">A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and change the focus distance</figcaption>
+    <figcaption id="vf-cap" class="sr">A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and move the focus from near to far</figcaption>
     <div class="screen">
       <canvas class="view" role="img" aria-label="Viewfinder sample: a peach, a cup, a lemon, a gingham cloth and a green vase on a table in window light. Tap to focus there"></canvas>
-      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF 0.95m</span><span>f/1.8</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="vf-clip opt">Clipped 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
+      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF</span><span>f/1.78</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="opt">EV 0</span><span class="vf-clip opt">Clipped 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
       <div class="af" aria-hidden="true"></div>
       <button class="pp" type="button" aria-pressed="false" aria-label="Pause animation" data-state="playing"></button>
       <p class="msg" role="status" hidden></p>
@@ -48,9 +48,9 @@
   </figure>
   <div class="tools">
     <div class="pills" role="group" aria-label="Monitoring tools"><button type="button" class="pill" data-k="peak">Focus peaking</button><button type="button" class="pill" data-k="zebra">Zebras</button><button type="button" class="pill" data-k="false">False color</button><button type="button" class="pill" data-k="hist">Histogram</button><button type="button" class="pill" data-k="wave">Waveform</button></div>
-    <label class="focusctl" for="focus"><span>Focus distance</span><input id="focus" type="range" min="0" max="1000" step="1"><output id="focus-v" for="focus">0.95 m</output></label>
+    <div class="focusctl"><span aria-hidden="true">Focus</span><span class="end" aria-hidden="true">Near</span><input id="focus" type="range" min="0" max="1000" step="1" aria-label="Focus (near to far)"><span class="end" aria-hidden="true">Far</span></div>
   </div>
-  <ul class="fc-legend mono" hidden aria-label="False color key"><li><i style="background:#7333a6"></i>Crushed 0–2</li><li><i style="background:#1f61e6"></i>Shadows 2–10</li><li><i style="background:#33b84d"></i>Middle gray 40–50</li><li><i style="background:#f280a6"></i>Skin +1 stop 60–70</li><li><i style="background:#f2d926"></i>Highlights 90–97</li><li><i style="background:#eb261f"></i>Clipped 97–100</li></ul>
+  <ul class="fc-legend mono" hidden aria-label="False color key"><li><i style="background:#7333a6"></i>Crushed 0–2.5</li><li><i style="background:#1f61e6"></i>Dark 2.5–10</li><li><i style="background:#33b84d"></i>18% gray 40–50</li><li><i style="background:#f280a6"></i>Skin 60–70</li><li><i style="background:#f2d926"></i>Bright 90–97</li><li><i style="background:#eb261f"></i>Clipped 97–100</li></ul>
   <p class="howto">Tap the picture to focus there. Red peaking edges mark what is in focus. Zebras show areas above 95% brightness. Every overlay is computed each frame from the pixels drawn on this page.</p>
 </section>
 <section>
@@ -79,7 +79,7 @@
   <a class="btn" href="/en/">See Auto</a>
 </section>
 </main>
-<script src="/lp.js?v=6a7928b8" defer></script>
+<script src="/lp.js?v=9b7a8065" defer></script>
 <footer class="foot">
   <nav><a href="/en/">Auto</a><a href="/en/pro">Pro</a><a href="/en/help">Help</a><a href="/en/support">Support</a><a href="/en/privacy">Privacy</a></nav>
   <p>© SEVENTHWELL</p>

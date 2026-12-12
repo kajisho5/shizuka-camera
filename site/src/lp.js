@@ -8,13 +8,13 @@ const TX = EN ? {
   noGL: 'WebGL is not available in this browser, so the live sample can’t be shown.',
   noGLLut: 'WebGL is not available in this browser, so the LUT sample can’t be shown. The color swatches are listed below.',
   noGLVf: 'WebGL is not available in this browser, so the live viewfinder can’t be shown.',
-  split: (n) => `Left ${n}% shows the original`, sep: ': ', meters: ' meters', clip: 'Clipped ',
+  split: (n) => `Left ${n}% shows the original`, sep: ': ', focusAt: (p) => `${p}% toward far`, clip: 'Clipped ',
 } : {
   pause: '動きを止める', resume: '動きを再開する', restart: '表示の準備をやり直しています…',
   noGL: 'このブラウザでは WebGL が使えないため、動く見本を表示できません。',
   noGLLut: 'このブラウザでは WebGL が使えないため、LUT の見本を表示できません。色見本は下の一覧で見られます。',
   noGLVf: 'このブラウザでは WebGL が使えないため、ライブのファインダーを表示できません。',
-  split: (n) => `左 ${n}% が元の画`, sep: '：', meters: ' メートル', clip: '白とび ',
+  split: (n) => `左 ${n}% が元の画`, sep: '：', focusAt: (p) => `遠い側へ ${p}%`, clip: '白とび ',
 };
 /* ---- 共通：WebGL の小道具と、画面に入っている板だけを動かす仕組み ---- */
 const RM = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -798,13 +798,11 @@ class Viewfinder extends Plate {
     this.focus = 0.95;       // 目標
     this.focusCur = 0.95;    // レンズが動く途中
     this.frameNo = 0;
-    this.hud = el.querySelector('.vf-focus');
     this.clipEl = el.querySelector('.vf-clip');
     this.histC = el.querySelector('canvas.hist');
     this.waveC = el.querySelector('canvas.wave');
     this.legend = document.querySelector('.fc-legend');
     this.slider = document.querySelector('#focus');
-    this.sliderV = document.querySelector('#focus-v');
     this.mark = el.querySelector('.af');
     document.querySelectorAll('.pill[data-k]').forEach((b) => {
       const k = b.dataset.k;
@@ -833,10 +831,9 @@ class Viewfinder extends Plate {
   setFocus(m, fromCode) {
     this.focus = m;
     if (RM.matches || !this.isLive()) this.focusCur = m;
-    const txt = m.toFixed(2);
-    this.sliderV.textContent = txt + ' m';
-    this.slider.setAttribute('aria-valuetext', txt + TX.meters);
+    // アプリと同じく距離（m）は出さない（iPhone はレンズの位置しか教えない）。近い〜遠いの位置だけ
     if (fromCode) this.slider.value = mToSlider(m);
+    this.slider.setAttribute('aria-valuetext', TX.focusAt(Math.round(+this.slider.value / 10)));
     this.request();
   }
   /* 押した所の距離を、1 枚目（距離入り）から 1 画素だけ読む */
@@ -897,7 +894,6 @@ class Viewfinder extends Plate {
       this.focusCur = 1 / (a + (b - a) * Math.min(1, dt * 7));
       if (Math.abs(this.focusCur - this.focus) > 0.002) this.request();
     } else this.focusCur = this.focus;
-    this.hud.textContent = 'MF ' + this.focusCur.toFixed(2) + 'm';
     const { w, h } = this.tScene;
     // 1. 静物
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.tScene.fbo);
@@ -909,7 +905,7 @@ class Viewfinder extends Plate {
     gl.uniform3f(this.pScene.u.uJit, j[0], j[1], j[2]);
     gl.uniform1f(this.pScene.u.uExpo, 1.0);
     this.quad();
-    // 2. 被写界深度（f/1.8 相当の見え方）
+    // 2. 被写界深度（f/1.78 相当の見え方）
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.tDof.fbo);
     gl.useProgram(this.pDof.p);
     gl.activeTexture(gl.TEXTURE0);

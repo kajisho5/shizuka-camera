@@ -224,12 +224,12 @@ PRO = {
   ],
   note="使える機能は機種によって違います。写真の手動露出・AE ブラケット・Bayer RAW・フリッカー低減・ラックフォーカス・オープンゲートなどは、音が鳴らないことを実機で確かめてから加えます。",
   back="おまかせを見る",
-  vf_cap="ライブのファインダーの見本。窓の光が差す机の静物。下のボタンで確認の表示を切り替え、フォーカス距離を変えられます",
+  vf_cap="ライブのファインダーの見本。窓の光が差す机の静物。下のボタンで確認の表示を切り替え、ピントの位置を近い側から遠い側まで動かせます",
   vf_label="ファインダーの見本。窓の光が差す机の上の桃・カップ・レモン・ギンガムの布・緑の花瓶。押した所にピントが合います",
-  clip="白とび", pause="動きを止める", pills_label="確認の表示", focus="フォーカス距離",
+  clip="白とび", pause="動きを止める", pills_label="確認の表示", focus="フォーカス", near="近い", far="遠い", focus_label="フォーカス（近い〜遠い）",
   pills=[("peak", "フォーカスピーキング"), ("zebra", "ゼブラ"), ("false", "フォルスカラー"), ("hist", "ヒストグラム"), ("wave", "ウェーブフォーム")],
   legend_label="フォルスカラーの色",
-  legend=[("#7333a6", "黒つぶれ 0–2"), ("#1f61e6", "暗部 2–10"), ("#33b84d", "中間の灰 40–50"), ("#f280a6", "肌 +1 段 60–70"), ("#f2d926", "明部 90–97"), ("#eb261f", "白とび 97–100")],
+  legend=[("#7333a6", "黒つぶれ 0–2.5"), ("#1f61e6", "暗い 2.5–10"), ("#33b84d", "18% の灰 40–50"), ("#f280a6", "肌 60–70"), ("#f2d926", "明るい 90–97"), ("#eb261f", "白とび 97–100")],
   howto="画面を押すと、そこにピントが合います。ピーキングの赤い縁はピントの合った所に付きます。ゼブラは明るさ 95% 以上の所。どの表示も、この画面に描いた画素から毎コマ計算しています。",
   lut_p="内蔵の 20 種類を、アプリと同じ式でこの画に当てています。画面を左右に引くと、元の画と比べられます。",
  ),
@@ -248,12 +248,12 @@ PRO = {
   ],
   note="Available features depend on your iPhone model. Manual-exposure photos, AE bracketing, Bayer RAW, flicker reduction, rack focus, open gate and more will be added once they are confirmed silent on real devices.",
   back="See Auto",
-  vf_cap="A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and change the focus distance",
+  vf_cap="A live viewfinder sample: a still life on a table in window light. Use the buttons below to switch the monitoring tools and move the focus from near to far",
   vf_label="Viewfinder sample: a peach, a cup, a lemon, a gingham cloth and a green vase on a table in window light. Tap to focus there",
-  clip="Clipped", pause="Pause animation", pills_label="Monitoring tools", focus="Focus distance",
+  clip="Clipped", pause="Pause animation", pills_label="Monitoring tools", focus="Focus", near="Near", far="Far", focus_label="Focus (near to far)",
   pills=[("peak", "Focus peaking"), ("zebra", "Zebras"), ("false", "False color"), ("hist", "Histogram"), ("wave", "Waveform")],
   legend_label="False color key",
-  legend=[("#7333a6", "Crushed 0–2"), ("#1f61e6", "Shadows 2–10"), ("#33b84d", "Middle gray 40–50"), ("#f280a6", "Skin +1 stop 60–70"), ("#f2d926", "Highlights 90–97"), ("#eb261f", "Clipped 97–100")],
+  legend=[("#7333a6", "Crushed 0–2.5"), ("#1f61e6", "Dark 2.5–10"), ("#33b84d", "18% gray 40–50"), ("#f280a6", "Skin 60–70"), ("#f2d926", "Bright 90–97"), ("#eb261f", "Clipped 97–100")],
   howto="Tap the picture to focus there. Red peaking edges mark what is in focus. Zebras show areas above 95% brightness. Every overlay is computed each frame from the pixels drawn on this page.",
   lut_p="The 20 built-in LUTs, applied to this picture with the same math as the app. Drag across the picture to compare with the original.",
  ),
@@ -279,7 +279,7 @@ def pro_page(lang):
     <figcaption id="vf-cap" class="sr">{c['vf_cap']}</figcaption>
     <div class="screen">
       <canvas class="view" role="img" aria-label="{c['vf_label']}"></canvas>
-      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF 0.95m</span><span>f/1.8</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="vf-clip opt">{c['clip']} 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
+      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF</span><span>f/1.78</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="opt">EV 0</span><span class="vf-clip opt">{c['clip']} 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
       <div class="af" aria-hidden="true"></div>
       <button class="pp" type="button" aria-pressed="false" aria-label="{c['pause']}" data-state="playing"></button>
       <p class="msg" role="status" hidden></p>
@@ -288,7 +288,7 @@ def pro_page(lang):
   </figure>
   <div class="tools">
     <div class="pills" role="group" aria-label="{c['pills_label']}">{pills}</div>
-    <label class="focusctl" for="focus"><span>{c['focus']}</span><input id="focus" type="range" min="0" max="1000" step="1"><output id="focus-v" for="focus">0.95 m</output></label>
+    <div class="focusctl"><span aria-hidden="true">{c['focus']}</span><span class="end" aria-hidden="true">{c['near']}</span><input id="focus" type="range" min="0" max="1000" step="1" aria-label="{c['focus_label']}"><span class="end" aria-hidden="true">{c['far']}</span></div>
   </div>
   <ul class="fc-legend mono" hidden aria-label="{c['legend_label']}">{legend}</ul>
   <p class="howto">{c['howto']}</p>

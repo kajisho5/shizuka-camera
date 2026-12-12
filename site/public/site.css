@@ -198,7 +198,7 @@ img { display: block; }
 .pill[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
 .focusctl { display: flex; align-items: center; gap: 12px; flex: 1 1 280px; min-height: 44px; font: 13px ui-monospace, "SF Mono", Menlo, monospace; color: #9a9a9a; }
 .focusctl input { flex: 1; min-width: 120px; accent-color: var(--accent); min-height: 44px; }
-.focusctl output { color: #ededed; min-width: 5.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.focusctl .end { color: #ededed; }
 .fc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 12px; color: #b0b0b0; }
 .fc-legend[hidden] { display: none; }
 .fc-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
