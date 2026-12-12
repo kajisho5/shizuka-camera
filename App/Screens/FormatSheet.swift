@@ -553,6 +553,15 @@ struct FormatSheet: View {
             }
             micSection
             destinationSection
+            proStorageSection
+        }
+    }
+
+    /// ProRes 用の領域（F60）：ProRes（Apple Log を含む）を本体に録るときだけ出す（ロック中の拡張では出さない）
+    @ViewBuilder
+    var proStorageSection: some View {
+        if model.cam.pro.codec == .prores && !model.recordsExternal && !model.host.locked && AVProVideoStorage.isSupported {
+            ProVideoStorageSection()
         }
     }
 
@@ -692,5 +701,49 @@ private struct MicList: View {
     private func reload() {
         MicRouter.prepare(mix: model.settings.mixAudio)
         choices = MicRouter.choices()
+    }
+}
+
+/// ProRes 用の領域（F60。AVProVideoStorage、iOS 27）：設定アプリで取っておいた大きさと残りを出し、設定アプリの画面を開ける。
+/// 領域があると、ProRes を本体に録るときにそこへ書く（CaptureEngine.applyProVideoStorage）
+/// https://developer.apple.com/documentation/avfoundation/avprovideostorage
+private struct ProVideoStorageSection: View {
+    @State private var initial = 0
+    @State private var remaining = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Section {
+            LabeledContent("残り", value: capacityText)
+            Button("設定アプリで大きさを決める") {
+                AVProVideoStorage.shared?.openSettings()
+            }
+        } header: {
+            Text("ProRes 用の領域")
+        } footer: {
+            Text("設定アプリで ProRes 用に空きを取っておくと、本体への ProRes の録画をそこに書きます。録り終えて写真アプリに入れたあとで、取っておいた大きさに戻します。")
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .onAppear(perform: read)
+        // 設定アプリで大きさを変えて戻ってきたときに読み直す
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { read() }
+        }
+    }
+
+    private var capacityText: String {
+        if initial < 0 || remaining < 0 { return "読めませんでした" }
+        if initial == 0 { return "取っていません" }
+        return "\(Self.gb(remaining)) / \(Self.gb(initial))"
+    }
+
+    private func read() {
+        guard let storage = AVProVideoStorage.shared else { return }
+        initial = storage.initialCapacity
+        remaining = storage.remainingCapacity
+    }
+
+    private static func gb(_ bytes: Int) -> String {
+        String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
     }
 }

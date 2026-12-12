@@ -1631,3 +1631,25 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P110 ノイズ低減：暗い部屋で 4K 30 のビデオをオン・オフで録り比べ、ノイズの違いが分かるか。オンで録ったときに落ちない・熱くなりすぎないか。設定の行が出る機種を記録する。
 - P111 フレームレートの自動：オンにして暗い部屋で 4K 30・1080p 60 を録り、写真アプリの情報（または書き出したファイル）でフレームレートが下がっているか、明るい所では元の値か。オンのまま 24fps・120fps・プロ・前後同時に切り替えても落ちないか（例外にならないか）。
 - P112 切り替え：フレームレートの自動をオンにしたまま、写真・夜・長時間露光・プロのシャッター速度を手動にして撮っても落ちないか。
+
+## F60 ProRes を本体に（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- CaptureEngine.applyProVideoStorage（startRecording の MovieFileOutput の道で、録り始める直前。セッションのキュー）：記録の形式が ProRes（state.pro.codec == .prores。Apple Log も ProRes）で外部ストレージでないとき、
+  AVCaptureMovieFileOutput.isProVideoStorageSupported が true なら usesProVideoStorage = true（iOS 27。対応しないときに true にすると例外）。それ以外は false。変わるときだけ begin/commitConfiguration で当てる。
+  https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/usesprovideostorage
+  https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/isprovideostoragesupported
+- AVProVideoStorage.shared（対応しなければ nil）の busyReasons が空でないあいだは録り始めが失敗する（Apple の説明）ので、録らずに理由を出す。
+  https://developer.apple.com/documentation/avfoundation/avprovideostorage/busyreasons
+- 録り終えて写真アプリに入れたあと（CameraModel.recordingFinished の終わり）、この録画で領域を使っていたら replenishCapacity(completionHandler:) で設定アプリで決めた大きさに戻す（できる範囲。失敗したら知らせる）。
+  https://developer.apple.com/documentation/avfoundation/avprovideostorage/replenishcapacity(completionhandler:)
+- 記録形式のシート（ふつうのビデオ・プロのビデオ）に ProVideoStorageSection：initialCapacity（0 は取っていない、−1 は読めない）と remainingCapacity、openSettings()。アプリに戻ったら読み直す。
+- 分からないこと：Apple の説明には、usesProVideoStorage のときに startRecording(to:) に渡す一時ファイルの URL がどう扱われるか（領域の中に置かれるのか）が書かれていない。今までどおり一時フォルダの URL を渡している。
+- 4K 60 の ProRes の制限（docs/03 §2.2.8 の T7g1）は変えない。
+
+確かめること（iPhone で。17 Pro など対応する機種）：
+
+- P113 領域なし：設定アプリで領域を取っていない状態で ProRes（4K 30）を録り、今までどおり録れて写真アプリに入るか。シートの「残り」が「取っていません」か。
+- P114 領域あり：設定アプリ（ボタンから開く）で領域を取ってから ProRes と Apple Log を 1 分ずつ録る。写真アプリに入るか、録画中の「残り」の減り方と、録り終えたあとに戻るか（シートを開き直して見る）。録り終えてすぐに次を録ると「準備しています」が出るか、少し待つと録れるか。
+- P115 4K 60：この領域があるとき、プロの ProRes で 4K 60 を選べないまま（出ない）か。将来広げるかどうかの材料として、写真アプリの標準のカメラで 4K 60 ProRes を本体に録れる機種かを記録する。

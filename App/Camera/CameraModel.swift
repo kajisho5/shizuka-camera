@@ -1787,6 +1787,8 @@ final class CameraModel {
         case .failure(let text):
             show(notice: text)
         }
+        // ProRes 用の領域（F60）を使った録画なら、写真アプリに入れ終えたので領域を戻す（使っていなければ何もしない）
+        engine.replenishProVideoStorageIfUsed()
     }
 
     // MARK: - 撮影場所

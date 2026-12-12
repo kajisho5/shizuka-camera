@@ -2342,6 +2342,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             _ = self.applyAudioSettings()
             self.movieOutput.metadata = self.nextMetadata.isEmpty ? nil : self.nextMetadata
             self.nextMetadata = []
+            // ProRes を本体に録るとき（F60）：ProRes 用に取っておいた領域（設定アプリで決める）に書く。外部ストレージ（F29）へは使わない
+            // （ProRes かは reconfigure が記録の設定に当てた形式。Apple Log も ProRes で録る）
+            if let reason = self.applyProVideoStorage(proRes: self.state.pro.codec == .prores, external: self.externalURL != nil) {
+                self.externalURL = nil
+                Task { @MainActor in finished(.failure(reason)) }
+                return
+            }
             // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
             let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
             self.externalURL = nil
@@ -2424,6 +2431,44 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+        }
+    }
+
+    /// ProRes を本体に録る録画で、ProRes 用の領域（AVProVideoStorage、iOS 27）を使うかを決める（キューの上で、録り始める直前に）。
+    /// 使える構成（isProVideoStorageSupported）のときだけ usesProVideoStorage を true にする（対応しないときに true にすると例外。Apple の説明）。
+    /// 領域を作り直している最中（busyReasons が空でない）は録り始めが失敗するので、録らずに理由を返す
+    /// https://developer.apple.com/documentation/avfoundation/avcapturemoviefileoutput/usesprovideostorage
+    /// https://developer.apple.com/documentation/avfoundation/avprovideostorage/busyreasons
+    private func applyProVideoStorage(proRes: Bool, external: Bool) -> String? {
+        let use = proRes && !external && movieOutput.isProVideoStorageSupported
+        if movieOutput.usesProVideoStorage != use {
+            session.beginConfiguration()
+            movieOutput.usesProVideoStorage = use
+            session.commitConfiguration()
+        }
+        proVideoStorageUsed = movieOutput.usesProVideoStorage
+        if proVideoStorageUsed, let storage = AVProVideoStorage.shared, !storage.busyReasons.isEmpty {
+            return "ProRes 用の領域を準備しています。少し待ってから録ってください"
+        }
+        return nil
+    }
+
+    /// 直近の録画で ProRes 用の領域を使ったか（F60）
+    private var proVideoStorageUsed = false
+
+    /// ProRes 用の領域を使った録画を写真アプリに入れ終えたら呼ぶ（F60）。録った分だけ減った領域を、設定アプリで決めた大きさに戻す（できる範囲で）
+    /// https://developer.apple.com/documentation/avfoundation/avprovideostorage/replenishcapacity(completionhandler:)
+    func replenishProVideoStorageIfUsed() {
+        queue.async {
+            guard self.proVideoStorageUsed, let storage = AVProVideoStorage.shared else { return }
+            self.proVideoStorageUsed = false
+            storage.replenishCapacity { _, error in
+                guard let error else { return }
+                self.queue.async {
+                    self.announce("ProRes 用の領域を戻せませんでした（\(error.localizedDescription)）")
+                    self.publish()
+                }
+            }
         }
     }
 

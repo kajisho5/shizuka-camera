@@ -25,6 +25,7 @@ extension FormatSheet {
                 }
             }
             destinationSection
+            proStorageSection
         }
         .toolbar {
             // プリセット（F36。S-03-preset）
