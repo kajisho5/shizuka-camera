@@ -102,6 +102,8 @@ final class AppSettings {
         static let distortionCorrection = "settings.distortionCorrection"
         static let smudgeNotice = "settings.smudgeNotice"
         static let proTracking = "pro.tracking"
+        static let longExposure = "camera.longExposure"
+        static let longExposureSeconds = "camera.longExposureSeconds"
 
         /// 「設定を最初に戻す」でも消さない値（利用者が作ったもの・続きの番号・初回案内を見たこと）
         static let kept: Set<String> = [onboarded, presets, presetSelected, slate, timecodeRun]
@@ -119,6 +121,7 @@ final class AppSettings {
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
             lockWBOnRecord, autoStill, dropAction, mirrorFront, distortionCorrection, smudgeNotice, proTracking,
+            longExposure, longExposureSeconds,
         ]
     }
 
@@ -184,6 +187,11 @@ final class AppSettings {
     var burst: Bool { didSet { defaults.set(burst, forKey: Key.burst) } }
     /// 夜（重ね撮り。F41）：シャッターで、コマを何枚か重ねて 1 枚にする。既定はオフ
     var night: Bool { didSet { defaults.set(night, forKey: Key.night) } }
+    /// 長時間露光（F43）：シャッターで、決めた秒数のコマを平均して 1 枚にする。写真の撮り方の 1 つ。既定はオフ
+    var longExposure: Bool { didSet { defaults.set(longExposure, forKey: Key.longExposure) } }
+    /// 長時間露光の秒数。既定は 2 秒
+    var longExposureSeconds: Int { didSet { defaults.set(longExposureSeconds, forKey: Key.longExposureSeconds) } }
+    static let longExposureChoices = [1, 2, 4]
     /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
     var video: VideoSpec {
         didSet {
@@ -380,6 +388,7 @@ final class AppSettings {
             Key.desqueeze: 0.0,
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
             Key.distortionCorrection: true, Key.smudgeNotice: true,
+            Key.longExposure: false, Key.longExposureSeconds: 2,
             Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
@@ -401,6 +410,9 @@ final class AppSettings {
         raw = defaults.bool(forKey: Key.raw)
         burst = defaults.bool(forKey: Key.burst)
         night = defaults.bool(forKey: Key.night)
+        longExposure = defaults.bool(forKey: Key.longExposure)
+        let les = defaults.integer(forKey: Key.longExposureSeconds)
+        longExposureSeconds = Self.longExposureChoices.contains(les) ? les : 2
         guideLine = GuideLine(rawValue: defaults.string(forKey: Key.guideLine) ?? "") ?? .thirds
         triangleTurn = defaults.integer(forKey: Key.triangleTurn) & 1
         spiralTurn = defaults.integer(forKey: Key.spiralTurn) & 3
@@ -504,6 +516,7 @@ final class AppSettings {
         level = d.level; numbers = d.numbers; location = d.location; haptic = d.haptic; dim = d.dim
         timer = d.timer; torch = d.torch; front = d.front; zoom = d.zoom; mode = d.mode
         photoResolution = d.photoResolution; docAuto = d.docAuto; aspect = d.aspect; raw = d.raw; burst = d.burst; night = d.night
+        longExposure = d.longExposure; longExposureSeconds = d.longExposureSeconds
         video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
         stabilization = d.stabilization; flicker = d.flicker
         timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength

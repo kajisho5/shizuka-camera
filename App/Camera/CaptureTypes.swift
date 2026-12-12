@@ -249,6 +249,8 @@ struct CaptureConfig: Equatable {
     var tracking = false
     /// 夜（重ね撮り。F41）：写真で、プレビューと同じ流れのコマを受け取る出力をつなぐ
     var night = false
+    /// 長時間露光（F43）：夜と同じ出力と重ねる仕組みで、コマを全部平均する
+    var longExposure = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

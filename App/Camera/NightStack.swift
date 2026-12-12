@@ -32,6 +32,75 @@ final class NightKernels: @unchecked Sendable {
     }
 }
 
+/// 重ね撮りの種類。夜（F41）と星空（F46）は動いた所を重ねずにざらつきを減らし、長時間露光（F43）は全部を平均して動きを流す
+enum StackPlan: Equatable, Sendable {
+    /// 夜（F41）：最大 12 枚・3 秒
+    case night
+    /// 星空（F46）：夜を三脚の上で長く集める。seconds 秒まで
+    case astro(seconds: Double)
+    /// 長時間露光（F43）：seconds 秒のコマを全部平均する。align は位置を合わせるか（手持ち）。止まっていれば合わせない
+    case longExposure(seconds: Double, align: Bool)
+
+    /// 重ねる最大の枚数（基準を含む）。重みの単位（1 ÷ この数）にも使う
+    var target: Int {
+        switch self {
+        case .night: return 12
+        // 星空：15 秒・30fps で 450 コマ届くが、1 コマの計算が間に合う分だけ使う（間に合わないコマは捨てられる）
+        case .astro: return 300
+        // 長時間露光：4 秒・60fps まで
+        case .longExposure: return 240
+        }
+    }
+
+    /// 集める時間の上限（秒）
+    var timeLimit: Double {
+        switch self {
+        case .night: return 3
+        case .astro(let s): return s
+        // 向きを変えた直後のコマを捨てる分（約 0.1 秒）だけ足す
+        case .longExposure(let s, _): return s + 0.1
+        }
+    }
+
+    /// 位置を合わせるか
+    var aligns: Bool {
+        if case .longExposure(_, let align) = self { return align }
+        return true
+    }
+
+    /// 基準と違う所（動いた物）を重ねないか。長時間露光は動いた物を流したいので全部重ねる
+    var rejectsMotion: Bool {
+        if case .longExposure = self { return false }
+        return true
+    }
+
+    /// 暗い所を持ち上げる上限（倍）。長時間露光は明るさを変えない
+    var maxGain: Float {
+        switch self {
+        case .night: return 4
+        // 星空は枚数が多くざらつきが大きく減るので、3 段まで
+        case .astro: return 8
+        case .longExposure: return 1
+        }
+    }
+
+    /// 知らせに使う名前
+    var name: String {
+        switch self {
+        case .night: return "夜（重ね撮り）"
+        case .astro: return "星空"
+        case .longExposure: return "長時間露光"
+        }
+    }
+
+    /// 位置を合わせたあとの違いの平均がこれ以上なら、そのコマは使わない。
+    /// 長時間露光は流れる水・光など動く所が広いので、夜より広く受け入れる
+    var maxScore: Float {
+        if case .longExposure = self { return 0.2 }
+        return 0.12
+    }
+}
+
 /// 夜（重ね撮り）の結果
 enum NightResult {
     /// 保存用の HEIF。frames は重ねた枚数、skipped は位置が合わずに使わなかったコマの数
@@ -52,12 +121,10 @@ enum NightResult {
 ///
 /// 露出はカメラの自動のまま（集めるあいだだけ固定する）。1 コマの露出は長くならないので、明るくなるのではなく、ざらつきが減る（docs/02 F41）
 final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    /// 重ねる枚数（基準を含む）
-    static let targetFrames = 12
+    /// 夜で重ねる枚数（基準を含む）
+    static let targetFrames = StackPlan.night.target
     /// これより少なければ保存しない（重ねた意味がほとんど無いので、1 枚の写真と偽らない）
     static let minFrames = 4
-    /// 集める時間の上限（秒）
-    static let timeLimit = 3.0
     /// 作業の長い辺の上限（これより大きいコマは縮める。重ねるバッファ 2 枚で約 200MB に収める）
     static let maxLongSide = 4032
     /// 位置合わせ・重みに使う小さい画の長い辺
@@ -89,6 +156,7 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     private final class Job {
         let id: Int
+        let plan: StackPlan
         let target: Int
         /// 縦長のコマを待つか（nil は問わない）。向きを変えた直後の、前の向きのコマを使わない
         let portrait: Bool?
@@ -120,9 +188,13 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         /// 位置合わせの結果の読み方（はっきり合ったものに固定する）
         var convention: Convention?
 
-        init(id: Int, target: Int, portrait: Bool?, progress: @escaping (Int, Int) -> Void, finished: @escaping (NightResult) -> Void) {
+        /// 重みの単位（1 ÷ 重ねる最大の枚数）。重ねた値を 1 以下に収める
+        var unit: Double { 1 / Double(target) }
+
+        init(id: Int, plan: StackPlan, portrait: Bool?, progress: @escaping (Int, Int) -> Void, finished: @escaping (NightResult) -> Void) {
             self.id = id
-            self.target = target
+            self.plan = plan
+            self.target = plan.target
             self.portrait = portrait
             self.progress = progress
             self.finished = finished
@@ -174,23 +246,24 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return (Int((CGFloat(w) * s).rounded(.down)), Int((CGFloat(h) * s).rounded(.down)))
     }
 
-    /// 集め始める。portrait は縦長のコマを待つか（記録の向き。nil は問わない）。
+    /// 集め始める。plan は重ね方、portrait は縦長のコマを待つか（記録の向き。nil は問わない）。
     /// progress は 1 枚重ねるごと（重ねた数・目標の数）、finished は終わったとき（どちらも queue の上で呼ぶ）
-    func start(portrait: Bool?, progress: @escaping (Int, Int) -> Void, finished: @escaping (NightResult) -> Void) {
+    func start(plan: StackPlan, portrait: Bool?, progress: @escaping (Int, Int) -> Void, finished: @escaping (NightResult) -> Void) {
         queue.async {
             guard self.job == nil else {
-                finished(.failure("夜（重ね撮り）はもう撮っています"))
+                finished(.failure("\(plan.name)はもう撮っています"))
                 return
             }
             guard NightKernels.shared != nil else {
-                finished(.failure("夜（重ね撮り）の計算を読み込めませんでした"))
+                finished(.failure("\(plan.name)の計算を読み込めませんでした"))
                 return
             }
             self.generation &+= 1
             let id = self.generation
-            self.job = Job(id: id, target: Self.targetFrames, portrait: portrait, progress: progress, finished: finished)
-            progress(0, Self.targetFrames)
-            self.queue.asyncAfter(deadline: .now() + Self.timeLimit) {
+            let job = Job(id: id, plan: plan, portrait: portrait, progress: progress, finished: finished)
+            self.job = job
+            progress(0, job.target)
+            self.queue.asyncAfter(deadline: .now() + plan.timeLimit) {
                 guard let job = self.job, job.id == id, !job.finishing else { return }
                 self.complete(job)
             }
@@ -281,7 +354,9 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // MARK: - 重ねる
 
     private func process(_ buffer: CVPixelBuffer, job: Job) {
-        guard let k = NightKernels.shared else { return fail(job, "夜（重ね撮り）の計算を読み込めませんでした") }
+        guard let k = NightKernels.shared else { return fail(job, "\(job.plan.name)の計算を読み込めませんでした") }
+        // 小さい画は、位置合わせと「動いた所を重ねない」重みに使う。どちらもしない長時間露光（止まっている）では作らない
+        let usesSmall = job.plan.aligns || job.plan.rejectsMotion
         var frame = CIImage(cvPixelBuffer: buffer)
         let raw = frame.extent.size
         if job.frames == 0 {
@@ -296,9 +371,11 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 return fail(job, "コマが小さすぎて重ねられません")
             }
             job.accPool = Self.makePool(job.fullSize, format: kCVPixelFormatType_64RGBAHalf, count: 2)
-            job.smallPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_64RGBAHalf, count: 3)
-            job.visionPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_32BGRA, count: 3)
-            guard job.accPool != nil, job.smallPool != nil, job.visionPool != nil else {
+            if usesSmall {
+                job.smallPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_64RGBAHalf, count: 3)
+                job.visionPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_32BGRA, count: 3)
+            }
+            guard job.accPool != nil, !usesSmall || (job.smallPool != nil && job.visionPool != nil) else {
                 return fail(job, "重ねる場所を用意できませんでした（メモリが足りない可能性があります）")
             }
         }
@@ -308,26 +385,38 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             frame = scaled
         }
         frame = frame.cropped(to: full)
-        guard let scaledSmall = LookRender.scaled(frame, by: Double(job.smallScale)),
-              let small = render(scaledSmall.cropped(to: CGRect(origin: .zero, size: job.smallSize)), pool: job.smallPool) else {
-            return fail(job, "コマを縮められませんでした")
+        var smallImage: CIImage?
+        if usesSmall {
+            guard let scaledSmall = LookRender.scaled(frame, by: Double(job.smallScale)),
+                  let small = render(scaledSmall.cropped(to: CGRect(origin: .zero, size: job.smallSize)), pool: job.smallPool) else {
+                return fail(job, "コマを縮められませんでした")
+            }
+            smallImage = small
         }
 
         if job.frames == 0 {
-            guard let acc = renderBuffer(k.start.apply(extent: full, arguments: [frame, Self.unit]), pool: job.accPool) else {
+            guard let acc = renderBuffer(k.start.apply(extent: full, arguments: [frame, job.unit]), pool: job.accPool) else {
                 return fail(job, "重ね始められませんでした")
             }
             job.acc = acc
-            job.reference = small
-            job.key = logAverage(small, k: k) ?? 0.18
-            job.visionGain = min(max(0.18 / max(job.key, 1e-4), 1), 16)
-            job.referenceVision = visionBuffer(small, job: job, k: k)
+            if let small = smallImage {
+                job.reference = small
+                job.key = logAverage(small, k: k) ?? 0.18
+                job.visionGain = min(max(0.18 / max(job.key, 1e-4), 1), 16)
+                job.referenceVision = visionBuffer(small, job: job, k: k)
+            }
             job.frames = 1
             job.progress(job.frames, job.target)
             return
         }
 
-        guard let reference = job.reference, let accBuffer = job.acc else { return fail(job, "重ねる基準がありません") }
+        guard let accBuffer = job.acc else { return fail(job, "重ねる基準がありません") }
+        // 止まっている長時間露光：位置を合わせず、重み 1 でそのまま足す
+        guard let small = smallImage, let reference = job.reference else {
+            if usesSmall { return fail(job, "重ねる基準がありません") }
+            merge(frame, matrix: nil, weight: nil, into: accBuffer, job: job, k: k)
+            return
+        }
         // 位置合わせ（小さい画の座標で「基準の点 → このコマの点」。nil は動かさない）
         var best: (m: simd_float3x3?, score: Float, coverage: Float) = (nil, .infinity, 0)
         if let base = score(nil, frame: small, reference: reference, k: k) {
@@ -349,8 +438,17 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             }
         }
         // 揺れが大きく、どう合わせても基準と大きく違うコマは使わない
-        guard best.score.isFinite, best.score < 0.12, best.coverage > 0.85 else {
+        guard best.score.isFinite, best.score < job.plan.maxScore, best.coverage > 0.85 else {
             job.skipped += 1
+            return
+        }
+        // 小さい画の変換を元の大きさに直す：M_full = D⁻¹ · M · D（D は元 → 小さいの縮小）
+        let sx = Float(job.smallSize.width / job.fullSize.width), sy = Float(job.smallSize.height / job.fullSize.height)
+        let d = simd_float3x3(diagonal: SIMD3<Float>(sx, sy, 1))
+        let mFull = best.m.map { d.inverse * $0 * d }
+        // 長時間露光：動いた物も流したいので、重みを付けずに全部足す
+        guard job.plan.rejectsMotion else {
+            merge(frame, matrix: mFull, weight: nil, into: accBuffer, job: job, k: k)
             return
         }
         // 重み：違いが揺らぎの範囲なら重ね、大きい所（動いた物）は重ねない。揺らぎの大きさはこのコマの違いの平均から決める
@@ -368,13 +466,16 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         let up = CGAffineTransform(scaleX: job.fullSize.width / job.smallSize.width, y: job.fullSize.height / job.smallSize.height)
         let weightFull = weightStage.samplingLinear().transformed(by: up).clampedToExtent().cropped(to: full)
-        // 小さい画の変換を元の大きさに直す：M_full = D⁻¹ · M · D（D は元 → 小さいの縮小）
-        let sx = Float(job.smallSize.width / job.fullSize.width), sy = Float(job.smallSize.height / job.fullSize.height)
-        let d = simd_float3x3(diagonal: SIMD3<Float>(sx, sy, 1))
-        let mFull = best.m.map { d.inverse * $0 * d }
-        let alignedFull = warp(frame, mFull, extent: full, k: k)
+        merge(frame, matrix: mFull, weight: weightFull, into: accBuffer, job: job, k: k)
+    }
+
+    /// 合わせたコマを重ねるバッファに足す（もう 1 枚のバッファに描いて入れ替える）。weight が nil なら全部を重み 1 で足す
+    private func merge(_ frame: CIImage, matrix: simd_float3x3?, weight: CIImage?, into accBuffer: CVPixelBuffer, job: Job, k: NightKernels) {
+        let full = CGRect(origin: .zero, size: job.fullSize)
+        let alignedFull = warp(frame, matrix, extent: full, k: k)
+        let w = weight ?? CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: full)
         let accImage = CIImage(cvPixelBuffer: accBuffer, options: [.colorSpace: NSNull()])
-        guard let merged = k.merge.apply(extent: full, arguments: [accImage, alignedFull, weightFull, Self.unit]),
+        guard let merged = k.merge.apply(extent: full, arguments: [accImage, alignedFull, w, job.unit]),
               let next = renderBuffer(merged, pool: job.accPool) else {
             return fail(job, "重ねられませんでした")
         }
@@ -383,9 +484,6 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         job.progress(job.frames, job.target)
         if job.frames >= job.target { complete(job) }
     }
-
-    /// 重みの単位（1 ÷ 重ねる最大の枚数）。重ねた値を 1 以下に収める
-    private static var unit: Double { 1 / Double(targetFrames) }
 
     // MARK: - 位置合わせ
 
@@ -547,8 +645,9 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             job.finished(.failure(message))
             return
         }
-        // 暗い場面では持ち上げる。持ち上げる量は重ねた枚数の平方根まで（ざらつきが 1 枚の写真より目立たない範囲）、最大 4 倍（2 段）
-        let gainLimit = min(4, Float(job.frames).squareRoot())
+        // 暗い場面では持ち上げる。持ち上げる量は重ねた枚数の平方根まで（ざらつきが 1 枚の写真より目立たない範囲）、
+        // 夜は最大 4 倍（2 段）・星空は 8 倍（3 段）。長時間露光は 1 倍（明るさを変えない）
+        let gainLimit = min(job.plan.maxGain, Float(job.frames).squareRoot())
         let gain = min(max(Self.targetKey / max(job.key, 1e-4), 1), gainLimit)
         let full = CGRect(origin: .zero, size: job.fullSize)
         let accImage = CIImage(cvPixelBuffer: acc, options: [.colorSpace: NSNull()])
@@ -571,8 +670,8 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     /// 仕上げの明るさの目安（線形の光の対数平均）。夜らしさを残すため、昼の標準（0.18）より暗め
     private static let targetKey: Float = 0.12
 
-    /// HEIF に書く。撮った日時を Exif に入れる（向きはコマの時点で上が上）
-    private static func heif(_ image: CGImage) -> Data? {
+    /// HEIF に書く。撮った日時を Exif に入れる（向きはコマの時点で上が上）。ベストショット（F44）・パノラマ（F45）も使う
+    static func heif(_ image: CGImage) -> Data? {
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil) else { return nil }
         let now = Date()

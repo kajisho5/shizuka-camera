@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 struct CameraScreen: View {
     @Bindable var model: CameraModel
     @Bindable var settings: AppSettings
-    @State private var level = LevelMonitor()
+    /// 水準器（止まっているかの判定もいっしょ。モデルが持つ）
+    private var level: LevelMonitor { model.level }
     @State private var showSettings = false
     @State private var showViewer = false
     @State private var showFormat = false
@@ -148,6 +149,7 @@ struct CameraScreen: View {
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
         .onChange(of: settings.night) { _, _ in model.applyConfig() }
+        .onChange(of: settings.longExposure) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
@@ -223,8 +225,10 @@ struct CameraScreen: View {
         // 数値の帯（DESIGN.md の案 B）。帯を出すあいだだけ値を読む
         .onChange(of: settings.numbers || model.proActive, initial: true) { _, on in model.setNumbers(on) }
         .onChange(of: settings.level, initial: true) { _, on in
-            if on { level.start() } else { level.stop() }
+            level.setLevel(on)
         }
+        // 長時間露光（F43）は、端末が止まっているかを見る（水準器を出していなくても）
+        .onChange(of: model.motionWanted, initial: true) { _, on in level.setMotion(on) }
         .onChange(of: level.isLevel) { _, now in
             if now && settings.haptic { UISelectionFeedbackGenerator().selectionChanged() }
         }
@@ -421,11 +425,12 @@ struct CameraScreen: View {
     /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
     private var formatText: String {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
-        // 夜（重ね撮り。F41）：受け取るコマの大きさで保存する
-        if !isVideo && model.nightOn {
+        // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する
+        if !isVideo && model.framePhotoOn {
+            let name = model.nightOn ? "夜" : "長時間露光"
             let w = model.cam.nightWidth, h = model.cam.nightHeight
-            guard w > 0, h > 0 else { return "夜" }
-            return "夜 \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"
+            guard w > 0, h > 0 else { return name }
+            return "\(name) \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"
         }
         // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
         let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
@@ -842,20 +847,27 @@ struct CameraScreen: View {
         }
     }
 
-    /// 夜（重ね撮り。F41）でコマを集めているあいだ、モードの列の代わりに出す。シャッターをもう一度押してもやめられる
-    private func nightRow(_ p: (done: Int, total: Int)) -> some View {
+    /// 夜（重ね撮り。F41）・長時間露光（F43）でコマを集めているあいだ、モードの列の代わりに出す。シャッターをもう一度押してもやめられる。
+    /// 時間で終わる撮り方は時間の進み、枚数で終わる夜は重ねた枚数を出す
+    private func nightRow(_ p: CameraModel.StackProgress) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("動かさないでください")
                     .font(.headline)
                     .foregroundStyle(Theme.ink)
-                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
-                    .tint(Theme.ink)
-                    .frame(width: 160)
+                Group {
+                    if let span = p.span {
+                        ProgressView(timerInterval: span, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                    } else {
+                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                    }
+                }
+                .tint(Theme.ink)
+                .frame(width: 160)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("夜（重ね撮り）。動かさないでください")
-            .accessibilityValue("\(p.done) / \(p.total) 枚")
+            .accessibilityLabel("\(p.plan.name)。動かさないでください")
+            .accessibilityValue(p.span == nil ? "\(p.done) / \(p.total) 枚" : "\(p.done) 枚")
             Button("やめる") { model.cancelNight() }
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.ink)
@@ -1044,7 +1056,7 @@ struct CameraScreen: View {
                 }
             } else {
                 ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
-                              burst: settings.burst && settings.timer == 0 && !model.portraitOn && !model.nightOn,
+                              burst: settings.burst && settings.timer == 0 && !model.portraitOn && !model.framePhotoOn,
                               burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() }) {
                     model.shutterPressed()
                 }

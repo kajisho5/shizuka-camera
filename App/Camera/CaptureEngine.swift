@@ -204,8 +204,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 夜（重ね撮り。F41）
     let night = NightStacker()
     /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
-    /// device は固定したカメラ（戻すときは、そのカメラに戻す）
-    private var nightLocks: (device: AVCaptureDevice, exposure: Bool, whiteBalance: Bool, focus: Bool)?
+    /// device は固定したカメラ（戻すときは、そのカメラに戻す）。custom は長時間露光（F43）でシャッター速度を長くした
+    private var nightLocks: (device: AVCaptureDevice, exposure: Bool, custom: Bool, whiteBalance: Bool, focus: Bool)?
     /// どれかの経路で録画中
     private var isRecording: Bool { movieOutput.isRecording || lutRecording || timelapseRecording }
     /// 撮る向きの固定（F33）。固定しているあいだの記録の角度。nil は持ち方に合わせる
@@ -928,7 +928,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             session.removeOutput(timelapse.output)
         }
         // 夜（重ね撮り。F41）：写真のあいだ、コマを受け取る出力をつなぐ（写真の出力は使わない）
-        let wantNight = c.night && c.mode == .photo && !portrait
+        // 長時間露光（F43）も同じ出力と重ねる仕組みを使う
+        let wantNight = (c.night || c.longExposure) && c.mode == .photo && !portrait
         if wantNight {
             if !session.outputs.contains(night.output), session.canAddOutput(night.output) {
                 session.addOutput(night.output)
@@ -2507,16 +2508,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - 夜（重ね撮り。F41）
 
-    /// コマを集めて重ねる。写真の出力は使わない（シャッターの音の経路を通らない）。
+    /// コマを集めて重ねる（夜・星空・長時間露光。plan で選ぶ）。写真の出力は使わない（シャッターの音の経路を通らない）。
     /// progress は 1 枚重ねるごと（重ねた数・目標の数）、done は終わったとき（どちらもメインスレッド）
-    func captureNight(progress: @escaping @MainActor (Int, Int) -> Void, done: @escaping @MainActor (NightResult) -> Void) {
+    func captureNight(plan: StackPlan, progress: @escaping @MainActor (Int, Int) -> Void, done: @escaping @MainActor (NightResult) -> Void) {
         queue.async {
             guard self.state.nightReady, self.session.isRunning, let conn = self.night.output.connection(with: .video) else {
-                Task { @MainActor in done(.failure("夜（重ね撮り）の準備ができていません")) }
+                Task { @MainActor in done(.failure("\(plan.name)の準備ができていません")) }
                 return
             }
             guard !self.state.hot else {
-                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてから夜（重ね撮り）を使ってください")) }
+                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてから\(plan.name)を使ってください")) }
                 return
             }
             // 記録の向き（写真と同じ）でコマを受け取る。回せないときは、受け取ったままの向き
@@ -2526,9 +2527,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 let a = Int(angle.rounded()) % 180
                 portrait = a == 90
             }
-            self.lockForNight()
+            // 長時間露光は 1 コマのシャッター速度をフレームの間隔まで長くする（コマの間の途切れを減らして、光の筋・水の流れをつなげる）
+            var longShutter = false
+            if case .longExposure = plan { longShutter = true }
+            self.lockForNight(longShutter: longShutter)
             conn.isEnabled = true
-            self.night.start(portrait: portrait, progress: { n, total in
+            self.night.start(plan: plan, portrait: portrait, progress: { n, total in
                 Task { @MainActor in progress(n, total) }
             }, finished: { result in
                 self.queue.async {
@@ -2546,8 +2550,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// 集めるあいだ、明るさ・色・ピントを今のまま固定する（コマごとに変わると、違う所として重ねられなくなる）。
-    /// 自動で動いているものだけを固定し、手動・ロック中のものには触らない
-    private func lockForNight() {
+    /// 自動で動いているものだけを固定し、手動・ロック中のものには触らない。
+    /// longShutter（長時間露光 F43）のときは、明るさを変えずにシャッター速度をフレームの間隔まで長くする
+    /// （ISO を同じ割合で下げる。ISO の下限に当たったら、そこまで）。setExposureModeCustom（iOS 8〜）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/setexposuremodecustom(duration:iso:completionhandler:)
+    private func lockForNight(longShutter: Bool = false) {
         nightLocks = nil
         guard let d = device else { return }
         do {
@@ -2556,8 +2563,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 固定できなくても重ねられる（明るさが変わったコマは、違う所として重ねない）ので、そのまま続ける
             return
         }
-        var locks = (device: d, exposure: false, whiteBalance: false, focus: false)
-        if !exposureHeld, d.exposureMode == .continuousAutoExposure, d.isExposureModeSupported(.locked) {
+        var locks = (device: d, exposure: false, custom: false, whiteBalance: false, focus: false)
+        if longShutter, !exposureHeld, d.exposureMode == .continuousAutoExposure, d.isExposureModeSupported(.custom),
+           let custom = Self.longShutter(d) {
+            d.setExposureModeCustom(duration: custom.duration, iso: custom.iso, completionHandler: nil)
+            locks.exposure = true
+            locks.custom = true
+        }
+        if !locks.exposure, !exposureHeld, d.exposureMode == .continuousAutoExposure, d.isExposureModeSupported(.locked) {
             d.exposureMode = .locked
             locks.exposure = true
         }
@@ -2573,6 +2586,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         nightLocks = locks
     }
 
+    /// 長時間露光のシャッター速度と ISO。いまの明るさ（露出時間 × ISO）を保ったまま、露出時間をフレームの間隔
+    /// （activeVideoMinFrameDuration。これより長くするとフレームの間隔が延びる）とフォーマットの上限まで延ばす。
+    /// ISO が下限に当たる明るい場面では、そこで止める。いまより 5% 以上長くできなければ nil（固定だけにする）
+    private static func longShutter(_ d: AVCaptureDevice) -> (duration: CMTime, iso: Float)? {
+        let current = d.exposureDuration.seconds, iso = Double(d.iso)
+        let interval = d.activeVideoMinFrameDuration.seconds
+        let frame = interval.isFinite && interval > 0 ? interval : 1.0 / 30
+        let limit = min(frame, d.activeFormat.maxExposureDuration.seconds)
+        let minISO = Double(d.activeFormat.minISO), maxISO = Double(d.activeFormat.maxISO)
+        guard current.isFinite, current > 0, iso > 0, limit.isFinite, limit > current * 1.05 else { return nil }
+        var duration = limit
+        var newISO = iso * current / duration
+        if newISO < minISO {
+            newISO = minISO
+            duration = current * iso / minISO
+        }
+        guard duration > current * 1.05 else { return nil }
+        return (CMTime(seconds: duration, preferredTimescale: 1_000_000), Float(min(max(newISO, minISO), maxISO)))
+    }
+
     /// 集め終わったら、固定したものを自動に戻す（そのあいだに手で変えられたものはそのまま）
     private func unlockAfterNight() {
         guard let locks = nightLocks else { return }
@@ -2585,7 +2618,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             publish()
             return
         }
-        if locks.exposure, d.exposureMode == .locked, d.isExposureModeSupported(.continuousAutoExposure) {
+        // 長くしたシャッター速度（custom）は、そのあいだに手動の明るさ（プロ）にされていなければ戻す
+        let exposureBack = d.exposureMode == .locked || (locks.custom && d.exposureMode == .custom && !exposureHeld)
+        if locks.exposure, exposureBack, d.isExposureModeSupported(.continuousAutoExposure) {
             d.exposureMode = .continuousAutoExposure
         }
         if locks.whiteBalance, d.whiteBalanceMode == .locked, d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {

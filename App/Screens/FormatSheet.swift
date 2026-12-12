@@ -42,9 +42,9 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if model.nightOn {
-                    // 夜（重ね撮り。F41）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
-                    row(title: "夜（重ね撮り）HEIF",
+                if model.framePhotoOn {
+                    // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
+                    row(title: model.nightOn ? "夜（重ね撮り）HEIF" : "長時間露光 HEIF",
                         detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中",
                         selected: true) {}
                 } else if let era = model.eraPhotoSize {
@@ -135,15 +135,26 @@ struct FormatSheet: View {
             }
             if !cam.portrait && !model.nightOn {
             Section {
+                // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
                 Picker("撮り方", selection: shootBinding) {
                     Text("1 枚").tag(ShootKind.single)
                     Text("連写").tag(ShootKind.burst)
+                    if model.nightChoice {
+                        Text("長時間露光").tag(ShootKind.longExposure)
+                    }
                     if bracketChoice {
                         Text("AE ブラケット").tag(ShootKind.bracket)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.inline)
                 .labelsHidden()
+                if model.longExposureOn {
+                    Picker("長さ", selection: $settings.longExposureSeconds) {
+                        ForEach(AppSettings.longExposureChoices, id: \.self) { Text("\($0) 秒").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("長時間露光の長さ")
+                }
             } header: {
                 Text("撮り方")
             } footer: {
@@ -157,7 +168,7 @@ struct FormatSheet: View {
     // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
 
     private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
-    private enum ShootKind: Hashable { case single, burst, bracket }
+    private enum ShootKind: Hashable { case single, burst, bracket, longExposure }
 
     /// RAW（合成なし）を出すか：プロのレンズ 1 本で、そのレンズに Bayer の形式があるとき
     private var bayerChoice: Bool { cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
@@ -183,18 +194,29 @@ struct FormatSheet: View {
         } set: { kind in
             settings.raw = kind == .proRAW
             settings.proBayer = kind == .bayer
-            // 夜（重ね撮り）は HEIF だけ
-            if kind != .heif { settings.night = false }
+            // 夜（重ね撮り）・長時間露光は HEIF だけ
+            if kind != .heif {
+                settings.night = false
+                settings.longExposure = false
+            }
         }
     }
 
     private var shootBinding: Binding<ShootKind> {
         Binding {
+            if model.longExposureOn { return .longExposure }
             if model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
             settings.burst = kind == .burst
             settings.bracket = kind == .bracket
+            settings.longExposure = kind == .longExposure
+            if kind == .longExposure {
+                // 長時間露光は HEIF だけで、夜とは同時に使わない
+                settings.raw = false
+                settings.proBayer = false
+                settings.night = false
+            }
         }
     }
 
@@ -210,6 +232,7 @@ struct FormatSheet: View {
                 settings.proBayer = false
                 settings.burst = false
                 settings.bracket = false
+                settings.longExposure = false
             }
             settings.night = on
         }
@@ -241,6 +264,13 @@ struct FormatSheet: View {
     }
 
     private var shootNote: String {
+        if model.longExposureOn {
+            return """
+            押すと \(settings.longExposureSeconds) 秒のあいだのコマを全部平均して 1 枚にします。動く光は筋に、流れる水はなめらかになります。もう一度押すとやめます。
+            三脚や置いた状態なら位置を合わせずに重ね、手持ちなら位置を合わせて重ねます。そのあいだはシャッター速度を長くします。
+            明るい場所ではシャッター速度を長くできず、動きが途切れて写ることがあります。大きさはプレビューのコマと同じで、写り・LUT は使えません。
+            """
+        }
         if model.proActive && settings.bracket {
             return bracketChoice && cam.pro.bracketMax >= CaptureEngine.bracketStops.count
                 ? "1 回押すと、明るさを −1・0・＋1 段変えて 3 枚撮ります。手動の明るさのあいだはシャッター速度で変えます。"
@@ -257,15 +287,16 @@ struct FormatSheet: View {
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {
             lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
-        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.nightOn {
+        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.framePhotoOn {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
     }
 
     private var photoNote: String {
-        if model.nightOn {
-            return "夜（重ね撮り）のあいだは、プレビューのコマの大きさで保存します。設定の解像度は変えずに覚えておき、夜をオフにすると元に戻ります。"
+        if model.framePhotoOn {
+            let name = model.nightOn ? "夜（重ね撮り）" : "長時間露光"
+            return "\(name)のあいだは、プレビューのコマの大きさで保存します。設定の解像度は変えずに覚えておき、\(name)をやめると元に戻ります。"
         }
         if let era = model.eraPhotoSize, let name = model.lookSelection.body?.name {
             return "\(name)のあいだは、\(era.width) × \(era.height) で保存します（縦に持てば縦長）。設定の解像度は変えずに覚えておき、ほかの写りにすると元に戻ります。"

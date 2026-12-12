@@ -19,6 +19,8 @@ final class CameraModel {
     /// 同時撮影で、前のカメラを大きい画面にしているか（オンにするたびに後ろが大きい画面で始まる）
     private(set) var dualSwapped = false
     let library = PhotoLibrary()
+    /// 水準器と、端末が止まっているか（F43 長時間露光・F46 星空）。CMMotionManager はアプリに 1 つにするので、ここで持つ
+    let level = LevelMonitor()
     /// 撮影場所（F11。設定でオンにして許可があるときだけ付ける）
     let location = LocationRecorder()
     /// 書類モード（F7）
@@ -136,8 +138,8 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard || eraSmallPhoto || nightOn,
-                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !nightOn,
+                             standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn,
+                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !framePhotoOn,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
                              bayer: bayerWanted, control: settings.controlAssignment,
                              codec: settings.videoCodec, proRes: settings.proResKind,
@@ -147,7 +149,7 @@ final class CameraModel {
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
-                             night: nightOn)
+                             night: nightOn, longExposure: longExposureOn)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -287,8 +289,8 @@ final class CameraModel {
         guard LookKernels.shared != nil else { return false }
         switch settings.mode {
         case .photo:
-            // 夜（重ね撮り。F41）のあいだは使わない（重ねた画に当てる作りにしていない）
-            return portraitOn || (!rawOn && !bayerOn && !nightOn)
+            // 夜（重ね撮り。F41）・長時間露光（F43）のあいだは使わない（重ねた画に当てる作りにしていない）
+            return portraitOn || (!rawOn && !bayerOn && !framePhotoOn)
         case .video:
             // シネマティックビデオは 30fps の SDR なので、写りを当てられる
             if cinematicOn { return true }
@@ -450,7 +452,7 @@ final class CameraModel {
         // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
         guard proActive else { return false }
         switch settings.mode {
-        case .photo: return !rawOn && !bayerOn && !nightOn
+        case .photo: return !rawOn && !bayerOn && !framePhotoOn
         case .video: return settings.videoKind == .normal || cinematicOn
         case .document: return false
         }
@@ -902,7 +904,7 @@ final class CameraModel {
             cancelCountdown()
             return
         }
-        // 夜（重ね撮り）でコマを集めているあいだにもう一度押したら、やめる
+        // 夜（重ね撮り）・長時間露光でコマを集めているあいだにもう一度押したら、やめる
         if nightProgress != nil {
             cancelNight()
             return
@@ -948,7 +950,7 @@ final class CameraModel {
     /// シャッターを押し続けたとき（連写がオンのとき）
     func burstBegin() {
         // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
-        guard settings.mode == .photo, !portraitOn, !nightOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        guard settings.mode == .photo, !portraitOn, !framePhotoOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1001,7 +1003,13 @@ final class CameraModel {
 
     private func takePhoto() {
         if nightOn {
-            takeNight()
+            takeStack(.night)
+            return
+        }
+        if longExposureOn {
+            // 止まっていれば（三脚・置いた状態）位置を合わせない。合わせる補間で柔らかくならず、計算も軽い
+            let still = level.stillSeconds >= Self.stillForLongExposure
+            takeStack(.longExposure(seconds: Double(settings.longExposureSeconds), align: !still))
             return
         }
         if bracketOn {
@@ -1054,21 +1062,51 @@ final class CameraModel {
     /// いま夜で撮るか
     var nightOn: Bool { nightAllowed && settings.night }
 
-    /// コマを集めているあいだの、重ねた数と目標の数（集めていなければ nil）
-    private(set) var nightProgress: (done: Int, total: Int)?
+    /// いま長時間露光（F43）で撮るか。夜と同じ条件（写真・ポートレート以外・ProRAW と RAW（合成なし）以外・ロック中の拡張以外）。
+    /// 夜と同時には選べない（選ぶときに片方を外す。両方が残っていたら夜を使う）
+    var longExposureOn: Bool { nightAllowed && settings.longExposure && !nightOn }
 
-    private func takeNight() {
+    /// プレビューと同じ流れのコマから写真を作る撮り方（夜・長時間露光）。写真の出力を使わず、写り・LUT・連写・48MP を使わない
+    var framePhotoOn: Bool { nightOn || longExposureOn }
+
+    /// 長時間露光で「止まっている」とみなす秒数（これだけ続けて止まっていたら位置を合わせない）
+    static let stillForLongExposure = 0.5
+
+    /// 端末が止まっているかを見るか（カメラが動いていて、使う撮り方を選んでいるあいだだけ）
+    var motionWanted: Bool { cam.running && longExposureOn }
+
+    /// コマを集めているあいだの様子（集めていなければ nil）
+    struct StackProgress: Equatable {
+        var plan: StackPlan
+        /// 重ねた数と目標の数
+        var done: Int
+        var total: Int
+        /// 時間で終わる撮り方（長時間露光）の始まりと終わり
+        var span: ClosedRange<Date>?
+    }
+
+    /// コマを集めているあいだの、重ねた数と目標の数（集めていなければ nil）
+    private(set) var nightProgress: StackProgress?
+
+    /// 夜・長時間露光で撮る（コマを集めて重ねる）
+    private func takeStack(_ plan: StackPlan) {
         guard nightProgress == nil else { return }
         guard cam.nightReady else {
-            show(notice: "夜（重ね撮り）の準備ができていません")
+            show(notice: "\(plan.name)の準備ができていません")
             return
         }
         inFlight += 1
-        nightProgress = (0, NightStacker.targetFrames)
+        var span: ClosedRange<Date>?
+        if case .longExposure(let seconds, _) = plan {
+            let now = Date()
+            span = now...now.addingTimeInterval(seconds)
+        }
+        nightProgress = StackProgress(plan: plan, done: 0, total: plan.target, span: span)
         let style = currentStyle()
-        engine.captureNight(progress: { [weak self] n, total in
+        engine.captureNight(plan: plan, progress: { [weak self] n, total in
             guard let self, self.nightProgress != nil else { return }
-            self.nightProgress = (n, total)
+            self.nightProgress?.done = n
+            self.nightProgress?.total = total
         }, done: { [weak self] result in
             guard let self else { return }
             self.nightProgress = nil
@@ -1083,12 +1121,12 @@ final class CameraModel {
                 self.show(notice: text)
             case .cancelled:
                 self.inFlight -= 1
-                self.show(notice: "夜（重ね撮り）をやめました")
+                self.show(notice: "\(plan.name)をやめました")
             }
         })
     }
 
-    /// 夜（重ね撮り）をやめる（保存しない）
+    /// 夜（重ね撮り）・長時間露光をやめる（保存しない）
     func cancelNight() {
         guard nightProgress != nil else { return }
         engine.cancelNight()
