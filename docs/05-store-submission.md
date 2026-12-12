@@ -82,6 +82,13 @@
   端末の中だけで扱うデータは「集める」に当たらず、申告しなくてよい（[App privacy details](https://developer.apple.com/app-store/app-privacy-details/)）。
   このアプリは通信をしない（F12）。撮影場所は写真アプリの写真に付くだけで、外へは送らない。
 - 未確認：App Store Connect の画面での選択肢の名前（公式ページには選択肢の名前が書いていなかった）。
+- プライバシーマニフェスト（2026-12-12 追加）：App/・Capture/・Widgets/ に PrivacyInfo.xcprivacy を置いた。追跡なし、集めるデータなし。
+  理由が要る API と理由のコード（[Apple の一覧](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)）：
+  - UserDefaults：CA92.1（アプリ・拡張それぞれの中だけ。App Group は使っていない）
+  - ファイルの情報（録画中のファイルの大きさ）：C617.1（アプリの入れ物の中）
+  - 空き容量：E174.1（録る前に足りるか）と 85F4.1（残りの枚数・分数を表示）
+  - 起動からの時間（CACurrentMediaTime）：35F9.1（経過時間の計測）
+  - Widgets は該当なし。未確認：外部のライブラリは使っていないので追加の申告は無い見込み。Xcode のプライバシーレポート（Archive から作る）での確認は Mac が無いのでしていない。
 
 ## 4. プライバシーポリシーの案
 

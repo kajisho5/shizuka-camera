@@ -20,6 +20,10 @@ targets:
       - path: App
         excludes:
           - AppIcon.icon
+          - PrivacyInfo.xcprivacy
+      # プライバシーマニフェスト（App Store に出すときに必須）
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: App/AppIcon.icon
         type: file
         buildPhase: resources
@@ -71,6 +75,10 @@ targets:
     platform: iOS
     sources:
       - path: Capture
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: Capture/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Shared
       - path: App/Camera
       - path: App/Library
@@ -110,6 +118,10 @@ targets:
     platform: iOS
     sources:
       - path: Widgets
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: Widgets/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Shared
     info:
       path: Widgets/Info.plist
