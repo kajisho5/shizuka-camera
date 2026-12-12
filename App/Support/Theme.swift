@@ -15,6 +15,8 @@ enum Theme {
     static let faint = Color(red: 0x5A / 255, green: 0x5A / 255, blue: 0x5E / 255)
     static let rec = Color(red: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255)
     static let warn = Color(red: 0xFF / 255, green: 0xB3 / 255, blue: 0x40 / 255)
+    /// プロのアクセント（Pro の LP の --accent #FFB340。数値の帯の「● SILENT」）
+    static let proAccent = Color(red: 0xFF / 255, green: 0xB3 / 255, blue: 0x40 / 255)
     /// プレビューの上に置くカプセルの地（不透明。透明度を下げる設定でも同じ見た目）
     static let pill = Color(red: 0x0E / 255, green: 0x0C / 255, blue: 0x0B / 255)
 

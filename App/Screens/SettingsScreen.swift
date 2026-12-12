@@ -213,10 +213,6 @@ extension SettingsScreen {
                 ForEach(ProStops.zebraLevels, id: \.self) { Text("\($0)%").tag($0) }
             }
             .pickerStyle(.menu)
-            Picker("ビデオの明るさの表示", selection: $settings.videoMeter) {
-                ForEach(VideoMeter.allCases) { Text($0.name).tag($0) }
-            }
-            .pickerStyle(.menu)
             if controlsSupported {
                 Picker("カメラコントロール", selection: $settings.controlAssignment) {
                     ForEach(ControlAssignment.allCases) { Text($0.name).tag($0) }

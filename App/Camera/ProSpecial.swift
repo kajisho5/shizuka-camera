@@ -16,7 +16,9 @@ enum AssignAction: String, CaseIterable, Identifiable {
     case falseColor
     case zebra
     case peaking
+    /// ヒストグラム（以前の「明るさの分布」。保存した名前は meter のまま）
     case meter
+    case waveform
     case orientationLock
     case grid
 
@@ -29,6 +31,7 @@ enum AssignAction: String, CaseIterable, Identifiable {
         case .zebra: return "ゼブラ"
         case .peaking: return "フォーカスピーキング"
         case .meter: return "ヒストグラム"
+        case .waveform: return "ウェーブフォーム"
         case .orientationLock: return "向き固定"
         case .grid: return "構図の線"
         }

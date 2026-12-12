@@ -136,78 +136,180 @@ struct OrientationLockMark: View {
 
 // MARK: - F34 確認の道具
 
-/// 偽色の凡例（数値の帯の下。色見本と言葉）
+/// 偽色の凡例（数値の帯の下。色見本・言葉・明るさの範囲（%）。LP の凡例と同じ。3 つずつ 2 行）
 struct FalseColorLegend: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(FalseColorBand.allCases, id: \.self) { b in
-                HStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color(red: b.rgb.0, green: b.rgb.1, blue: b.rgb.2))
-                        .frame(width: 10, height: 10)
-                    Text(b.name)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
+        let bands = FalseColorBand.allCases
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach([Array(bands.prefix(3)), Array(bands.suffix(3))], id: \.self) { row in
+                HStack(spacing: 10) {
+                    ForEach(row, id: \.self) { b in
+                        HStack(spacing: 4) {
+                            Rectangle()
+                                .fill(Color(red: b.rgb.0, green: b.rgb.1, blue: b.rgb.2))
+                                .frame(width: 9, height: 9)
+                            Text("\(b.name) \(b.rangeText)")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                        }
+                    }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 26)
-        .camGlass(Capsule())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.62)))
+        .overlay(Rectangle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("フォルスカラー。" + FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)" }.joined(separator: "、"))
+        .accessibilityLabel("フォルスカラー。" + FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)、\($0.rangeText.replacingOccurrences(of: "–", with: "から")) パーセント" }.joined(separator: "。"))
     }
 }
 
-/// RGB の明るさの分布（150×80）。色ごとの山と、右上に色ごとの白とびの印（白とびした色だけ塗る）
-struct RGBHistogramView: View {
-    let frame: AssistFrame
-
-    private static let colors: [Color] = [
-        Color(red: 1, green: 0.27, blue: 0.23), Color(red: 0.19, green: 0.82, blue: 0.35), Color(red: 0.04, green: 0.52, blue: 1),
-    ]
-    private static let letters = ["R", "G", "B"]
+/// ヒストグラムとウェーブフォームの箱（LP と同じ：暗い半透明の地に細い縁）
+struct ScopePanel<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        content
+            .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.62)))
+            .overlay(Rectangle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+            .allowsHitTesting(false)
+    }
+}
+
+/// ヒストグラム（プレビューの左下）。赤・緑・青の山を足し合わせ（加算）、明るさを白い線で。縦に 4 等分の目盛り（LP の drawHist と同じ）
+struct HistogramScope: View {
+    let frame: AssistFrame
+
+    var body: some View {
+        ScopePanel {
             Canvas { ctx, size in
-                for (c, bins) in frame.rgb.enumerated() where bins.count > 1 {
+                let w = size.width, h = size.height
+                for k in 1..<4 {
+                    let x = (w * CGFloat(k) / 4).rounded() + 0.5
                     var p = Path()
-                    p.move(to: CGPoint(x: 0, y: size.height))
+                    p.move(to: CGPoint(x: x, y: 0))
+                    p.addLine(to: CGPoint(x: x, y: h))
+                    ctx.stroke(p, with: .color(.white.opacity(0.14)), lineWidth: 1)
+                }
+                let hist = frame.histogram
+                guard hist.count == 4 else { return }
+                let pad: CGFloat = 4, ih = h - pad * 2
+                func path(_ bins: [Float]) -> Path {
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: h - pad))
                     for (i, v) in bins.enumerated() {
-                        let x = size.width * CGFloat(i) / CGFloat(bins.count - 1)
-                        p.addLine(to: CGPoint(x: x, y: size.height * (1 - CGFloat(v))))
+                        let x = (CGFloat(i) + 0.5) / CGFloat(bins.count) * w
+                        p.addLine(to: CGPoint(x: x, y: h - pad - CGFloat(min(1, v)) * ih))
                     }
-                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    p.addLine(to: CGPoint(x: w, y: h - pad))
                     p.closeSubpath()
-                    ctx.fill(p, with: .color(Self.colors[c].opacity(0.45)))
-                    ctx.blendMode = .screen
+                    return p
                 }
-            }
-            HStack(spacing: 3) {
-                ForEach(0..<3, id: \.self) { c in
-                    let on = c < frame.clipped.count && frame.clipped[c]
-                    Text(Self.letters[c])
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(on ? Color.black : Self.colors[c])
-                        .frame(width: 13, height: 13)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(on ? Self.colors[c] : Color.clear))
-                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Self.colors[c], lineWidth: 1))
-                }
+                var layer = ctx
+                layer.blendMode = .plusLighter
+                layer.fill(path(hist[0]), with: .color(Color(red: 1, green: 70 / 255, blue: 60 / 255).opacity(0.55)))
+                layer.fill(path(hist[1]), with: .color(Color(red: 60 / 255, green: 220 / 255, blue: 90 / 255).opacity(0.5)))
+                layer.fill(path(hist[2]), with: .color(Color(red: 70 / 255, green: 120 / 255, blue: 1).opacity(0.6)))
+                ctx.stroke(path(hist[3]), with: .color(.white.opacity(0.85)), lineWidth: 1)
             }
         }
-        .padding(6)
-        .frame(width: 150, height: 80)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("RGB のヒストグラム")
+        .accessibilityLabel("ヒストグラム")
         .accessibilityValue(spoken)
     }
 
+    /// 読み上げ：暗い側・明るい側の端に寄っているか、白とびした色
     private var spoken: String {
+        guard frame.histogram.count == 4 else { return "" }
+        let bins = frame.histogram[3]
+        let total = bins.reduce(0, +)
+        guard total > 0 else { return "" }
+        var parts: [String] = []
+        if bins.suffix(4).reduce(0, +) / total > 0.05 { parts.append("白くとんだ所があります") }
+        if bins.prefix(4).reduce(0, +) / total > 0.05 { parts.append("黒くつぶれた所があります") }
         let names = ["赤", "緑", "青"]
         let hit = frame.clipped.enumerated().filter { $0.element }.map { names[$0.offset] }
-        return hit.isEmpty ? "白とびなし" : hit.joined(separator: "・") + "が白とびしています"
+        if !hit.isEmpty { parts.append(hit.joined(separator: "・") + "が白とびしています") }
+        return parts.isEmpty ? "端に寄っていません" : parts.joined(separator: "、")
+    }
+}
+
+/// ウェーブフォーム（プレビューの右下）。緑の点の濃さが数。100・50・0 の線と数字（LP の drawWave と同じ）
+struct WaveformScope: View {
+    let image: CGImage
+    let clipPercent: Double?
+
+    var body: some View {
+        ScopePanel {
+            Canvas { ctx, size in
+                let w = size.width, h = size.height, pad: CGFloat = 4
+                for (f, label) in [(1.0, "100"), (0.5, "50"), (0.0, "0")] {
+                    let y = (pad + (1 - CGFloat(f)) * (h - 2 * pad)).rounded() + 0.5
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: y))
+                    p.addLine(to: CGPoint(x: w, y: y))
+                    ctx.stroke(p, with: .color(.white.opacity(0.16)), lineWidth: 1)
+                    ctx.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.5)),
+                             at: CGPoint(x: 3, y: f == 1 ? y + 2 : y - 2), anchor: f == 1 ? .topLeading : .bottomLeading)
+                }
+                var layer = ctx
+                layer.blendMode = .plusLighter
+                layer.draw(Image(decorative: image, scale: 1).resizable(), in: CGRect(x: 0, y: pad, width: w, height: h - 2 * pad))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("ウェーブフォーム")
+        .accessibilityValue(clipPercent.map { String(format: "白とび %.1f パーセント", $0) } ?? "")
+    }
+}
+
+/// 白とびの縞（LP と同じ：斜めの白黒の縞がゆっくり流れる。動きを減らす設定では止まった縞）。
+/// 縞を出す所は解析の画（白とびの所だけ不透明）で切り抜く。プレビューと同じ切り取りで重ねる
+struct ZebraLayer: View {
+    let mask: CGImage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { tl in
+            let t = reduceMotion ? 0 : tl.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                // 横に 9pt ごとの白と黒。1 秒に 0.6 周期ずつ流れる
+                let period: CGFloat = 9
+                let phase = CGFloat((t * 0.6).truncatingRemainder(dividingBy: 1)) * period
+                var white = Path(), black = Path()
+                var c = -size.height - 2 * period + phase
+                var odd = false
+                while c < size.width + period {
+                    let half = period / 2
+                    var band = Path()
+                    band.move(to: CGPoint(x: c, y: 0))
+                    band.addLine(to: CGPoint(x: c + half, y: 0))
+                    band.addLine(to: CGPoint(x: c + half + size.height, y: size.height))
+                    band.addLine(to: CGPoint(x: c + size.height, y: size.height))
+                    band.closeSubpath()
+                    if odd { black.addPath(band) } else { white.addPath(band) }
+                    odd.toggle()
+                    c += half
+                }
+                ctx.fill(white, with: .color(.white.opacity(0.8)))
+                ctx.fill(black, with: .color(.black.opacity(0.8)))
+            }
+        }
+        .mask {
+            Image(decorative: mask, scale: 1)
+                .resizable()
+                .interpolation(.none)
+                .aspectRatio(contentMode: .fill)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -287,10 +287,10 @@ final class CameraModel {
     private(set) var assistFrame: AssistFrame?
 
     var assistOptions: AssistOptions {
-        AssistOptions(peaking: settings.peaking, zebra: settings.zebra, meter: settings.brightnessMeter,
-                      waveform: settings.mode == .video && settings.videoMeter == .waveform,
+        AssistOptions(peaking: settings.peaking, zebra: settings.zebra,
+                      histogram: settings.histogram, waveform: settings.waveform,
                       color: settings.peakingColor, zebraLevel: Double(settings.zebraLevel) / 100,
-                      falseColor: settings.falseColor, rgb: settings.meterRGB)
+                      falseColor: settings.falseColor)
     }
 
     /// 選んだ確認の表示を解析に渡す。出力をつなぐか外すかが変わるときは組み直す（録画中は組み直さない）

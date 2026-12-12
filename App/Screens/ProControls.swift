@@ -23,9 +23,11 @@ struct ProToggle: View {
     }
 }
 
-/// プロの数値の帯の 1 つの値（見出し Caption 2、値は桁のそろう数字。design-spec §9）
+/// プロの数値の帯の 1 つの値（1 行の等幅の文字。「ISO 400」「f/1.78」。Pro の LP のファインダーの上の行と同じ）
 struct ProValueCell: View {
+    /// 読み上げの名前（「シャッター速度」など）
     let title: String
+    /// 画面の文字（見出しを含めた 1 行）
     let value: String
     /// 手動の値（白地に黒）
     let manual: Bool
@@ -36,24 +38,21 @@ struct ProValueCell: View {
     let action: (() -> Void)?
     /// 長押しのメニューで値を戻す（「自動に戻す」など）。nil なら出さない
     var reset: (title: String, run: () -> Void)?
+    /// 読み上げに「手動・自動」を付けるか（変えられない値は付けない）
+    var speaksMode = true
 
     var body: some View {
-        let label = VStack(spacing: 0) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(manual ? Color.black.opacity(0.7) : Theme.dim)
-            Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(manual ? Color.black : Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, minHeight: 40)
-        .background(RoundedRectangle(cornerRadius: 10).fill(manual ? Theme.ink : Color.clear))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink, lineWidth: open ? 2 : 0).padding(-2))
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        let label = Text(value)
+            .font(ProTopBand.font)
+            .foregroundStyle(manual ? Color.black : Theme.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5)
+            .frame(minHeight: 26)
+            .background(RoundedRectangle(cornerRadius: 4).fill(manual ? Theme.ink : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink, lineWidth: open ? 1.5 : 0).padding(-2))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         Group {
             if let action {
                 Button(action: action) { label }
@@ -71,7 +70,7 @@ struct ProValueCell: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(spoken + (manual ? "、手動" : "、自動"))
+        .accessibilityValue(spoken + (speaksMode ? (manual ? "、手動" : "、自動") : ""))
         .accessibilityAddTraits(open ? .isSelected : [])
         .accessibilityActions {
             if let reset {
@@ -87,7 +86,7 @@ enum ProPanel: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// プロの数値の帯（F21。プレビューの上端）。左端にプロの切り替え、ISO・SS・WB・EV・ピントの値、右端に「表示」
+/// プロの数値の帯（F21。プレビューの上端に接する暗い帯）。左端にプロの切り替え、AF/MF・絞り・ISO・SS・WB・EV・白とびの割合・SILENT、右端に「表示」
 struct ProTopBand: View {
     let reading: ExposureReading?
     let manual: ManualValues
@@ -109,63 +108,138 @@ struct ProTopBand: View {
     /// 値を長押しして戻す（ISO・SS・絞り・WB・フォーカスは自動へ、EV は 0 へ。露出計のときは SS と ISO を自動へ）。nil なら出さない
     var reset: ((ProPanel) -> Void)?
 
+    /// 白とびの割合（%。確認の表示を 1 つでも出しているときだけ測る。nil は出さない）
+    var clipPercent: Double?
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// 帯の文字（等幅。LP の上の行と同じ）
+    static let font = Font.system(.caption, design: .monospaced).weight(.semibold)
+
+    /// Pro の LP のファインダーの上の行と同じ形：「AF  f/1.78  ISO 400  1/50  5600K  白とび 0.0%　● SILENT」。
+    /// 入りきらない幅では、白とび・SILENT（ビデオではシャッター角度も）を 2 行目に回す
     var body: some View {
-        HStack(spacing: 2) {
-            if showsToggle {
-                ProToggle(on: true, toggle: toggle)
-                    .padding(.trailing, 2)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                controls(angleInline: true)
+                clipItem
+                    .padding(.leading, 5)
+                Spacer(minLength: 8)
+                silentItem
+                viewButton
             }
-            ProValueCell(title: "ISO", value: isoText, manual: manual.iso != nil, open: open == .iso,
-                         spoken: isoText, action: exposureEditable ? select.map { s in { s(.iso) } } : nil,
-                         reset: exposureEditable ? resetItem(.iso, manual.iso != nil) : nil)
-            // ビデオでは SS を角度で出す（F28）
-            ProValueCell(title: fps == nil ? "SS" : "角度", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
-                         spoken: shutterSpoken, action: exposureEditable ? select.map { s in { s(.shutter) } } : nil,
-                         reset: exposureEditable ? resetItem(.shutter, manual.duration != nil) : nil)
-            if apertureAvailable {
-                ProValueCell(title: "絞り", value: apertureText, manual: manual.aperture != nil, open: open == .aperture,
-                             spoken: apertureText, action: select.map { s in { s(.aperture) } },
-                             reset: resetItem(.aperture, manual.aperture != nil))
-            }
-            ProValueCell(title: "WB", value: kelvinText, manual: manual.kelvin != nil, open: open == .wb,
-                         spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } },
-                         reset: resetItem(.wb, manual.kelvin != nil))
-            // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
-            ProValueCell(title: meter ? "露出計" : "EV", value: evText, manual: false, open: open == .ev,
-                         spoken: evSpoken, action: select.map { s in { s(.ev) } },
-                         reset: meter ? resetItem(.ev, true, title: "SS と ISO を自動に戻す")
-                                      : resetItem(.ev, abs(reading?.bias ?? 0) >= 0.05, title: "0 に戻す"))
-            ProValueCell(title: "フォーカス", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
-                         spoken: focusText, action: select.map { s in { s(.focus) } },
-                         reset: resetItem(.focus, manual.lensPosition != nil, title: "AF に戻す"))
-            if showsView, let select {
-                Button {
-                    select(.view)
-                } label: {
-                    Group {
-                        if compact {
-                            Image(systemName: "square.grid.3x3")
-                        } else {
-                            Text("表示")
-                        }
-                    }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(open == .view ? Color.black : Theme.ink)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
-                        .background(Capsule().fill(open == .view ? Theme.ink : Theme.surf))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    controls(angleInline: false)
+                    Spacer(minLength: 0)
+                    viewButton
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("表示")
-                .accessibilityHint("確認の表示と構図の線を選ぶ帯を開きます")
-                .accessibilityAddTraits(open == .view ? .isSelected : [])
+                HStack(spacing: 10) {
+                    if let a = angleText {
+                        Text(a)
+                            .font(ProTopBand.font)
+                            .foregroundStyle(Theme.dim)
+                            .accessibilityHidden(true)
+                    }
+                    clipItem
+                    Spacer(minLength: 8)
+                    silentItem
+                }
+                .padding(.horizontal, 5)
+                .padding(.bottom, 6)
             }
         }
         .padding(.horizontal, 6)
-        .camGlass(Capsule())
-        .padding(.horizontal, 12)
+        .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.62)))
+    }
+
+    @ViewBuilder private func controls(angleInline: Bool) -> some View {
+        if showsToggle {
+            ProToggle(on: true, toggle: toggle)
+                .padding(.trailing, 4)
+        }
+        ProValueCell(title: "フォーカス", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
+                     spoken: focusSpoken, action: select.map { s in { s(.focus) } },
+                     reset: resetItem(.focus, manual.lensPosition != nil, title: "AF に戻す"))
+        if let a = apertureText {
+            // 絞り（F36）：iPhone の本当の値（lensAperture）。変えられる機種だけ押せる
+            ProValueCell(title: "絞り", value: a, manual: manual.aperture != nil, open: open == .aperture,
+                         spoken: a.replacingOccurrences(of: "f/", with: "F "),
+                         action: apertureAvailable ? select.map { s in { s(.aperture) } } : nil,
+                         reset: apertureAvailable ? resetItem(.aperture, manual.aperture != nil) : nil,
+                         speaksMode: apertureAvailable)
+        }
+        ProValueCell(title: "ISO", value: "ISO " + isoText, manual: manual.iso != nil, open: open == .iso,
+                     spoken: isoText, action: exposureEditable ? select.map { s in { s(.iso) } } : nil,
+                     reset: exposureEditable ? resetItem(.iso, manual.iso != nil) : nil)
+        // ビデオではシャッター角度も出す（F28）。幅が足りないときは 2 行目
+        ProValueCell(title: "シャッター速度", value: shutterText + (angleInline ? angleText.map { " " + $0 } ?? "" : ""),
+                     manual: manual.duration != nil, open: open == .shutter,
+                     spoken: shutterSpoken, action: exposureEditable ? select.map { s in { s(.shutter) } } : nil,
+                     reset: exposureEditable ? resetItem(.shutter, manual.duration != nil) : nil)
+        ProValueCell(title: "ホワイトバランス", value: kelvinText, manual: manual.kelvin != nil, open: open == .wb,
+                     spoken: kelvinText.replacingOccurrences(of: "K", with: " ケルビン"), action: select.map { s in { s(.wb) } },
+                     reset: resetItem(.wb, manual.kelvin != nil))
+        // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
+        ProValueCell(title: meter ? "露出計" : "露出補正", value: (meter ? "M " : "EV ") + evBandText, manual: false, open: open == .ev,
+                     spoken: evText, action: select.map { s in { s(.ev) } },
+                     reset: meter ? resetItem(.ev, true, title: "SS と ISO を自動に戻す")
+                                  : resetItem(.ev, abs(reading?.bias ?? 0) >= 0.05, title: "0 に戻す"),
+                     speaksMode: false)
+    }
+
+    /// 白とびの割合（0 より大きいときは黄。LP の「白とび 2.6%」と同じ）
+    @ViewBuilder private var clipItem: some View {
+        if let c = clipPercent {
+            let text = String(format: "%.1f", c)
+            let hit = text != "0.0"
+            Text("白とび \(text)%")
+                .font(ProTopBand.font)
+                .foregroundStyle(hit ? Color(red: 1, green: 0xD6 / 255, blue: 0x0A / 255) : Theme.dim)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("白とび")
+                .accessibilityValue("\(text) パーセント")
+        }
+    }
+
+    /// 無音で撮っている印（LP と同じアクセントの色）
+    private var silentItem: some View {
+        Text("● SILENT")
+            .font(ProTopBand.font)
+            .foregroundStyle(Theme.proAccent)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.trailing, 4)
+            .accessibilityLabel("シャッター音なし")
+    }
+
+    @ViewBuilder private var viewButton: some View {
+        if showsView, let select {
+            Button {
+                select(.view)
+            } label: {
+                Group {
+                    if compact {
+                        Image(systemName: "square.grid.3x3")
+                    } else {
+                        Text("表示")
+                    }
+                }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(open == .view ? Color.black : Theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 30)
+                    .background(Capsule().fill(open == .view ? Theme.ink : Theme.surf))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("表示")
+            .accessibilityHint("確認の表示と構図の線を選ぶ帯を開きます")
+            .accessibilityAddTraits(open == .view ? .isSelected : [])
+        }
     }
 
     private var isoText: String {
@@ -177,8 +251,13 @@ struct ProTopBand: View {
 
     private var shutterText: String {
         guard let d = duration else { return "—" }
-        if let a = ProTopBand.shutterAngle(duration: d, fps: fps) { return "\(a)°" }
         return ProStops.shutterText(d)
+    }
+
+    /// ビデオのシャッター角度（「180°」）。写真は nil
+    private var angleText: String? {
+        guard let d = duration, let a = ProTopBand.shutterAngle(duration: d, fps: fps) else { return nil }
+        return "\(a)°"
     }
 
     private var shutterSpoken: String {
@@ -195,10 +274,18 @@ struct ProTopBand: View {
         return Int((360 * Double(fps) * duration).rounded())
     }
 
-    /// 「F1.8」
-    private var apertureText: String {
-        guard let a = manual.aperture ?? reading?.aperture, a.isFinite, a > 0 else { return "—" }
-        return String(format: "F%.1f", a)
+    /// 「f/1.78」（iPhone の本当の値。小数 2 桁で、末尾の 0 は省く）。分からないときは nil（出さない）
+    private var apertureText: String? {
+        guard let a = manual.aperture ?? reading?.aperture, a.isFinite, a > 0 else { return nil }
+        return "f/" + ProTopBand.apertureNumber(a)
+    }
+
+    /// 「1.78」「2.2」「2」
+    static func apertureNumber(_ a: Float) -> String {
+        var t = String(format: "%.2f", a)
+        while t.hasSuffix("0") { t.removeLast() }
+        if t.hasSuffix(".") { t.removeLast() }
+        return t
     }
 
     private var kelvinText: String {
@@ -212,12 +299,19 @@ struct ProTopBand: View {
         return ProStrip.evText(meter ? r.offset : r.bias)
     }
 
-    private var evSpoken: String {
-        (meter ? "露出計の値 " : "露出補正 ") + evText
-    }
 
-    /// フォーカス（AF・MF。docs/02「プロの用語」。帯を開いたときの見出しと同じ）
+    /// フォーカス（AF・MF。docs/02「プロの用語」。帯を開いたときの見出しと同じ）。
+    /// iPhone はレンズの位置（0〜1）しか教えないので、距離（m）は出さない
     private var focusText: String { manual.lensPosition == nil ? "AF" : "MF" }
+    private var focusSpoken: String { manual.lensPosition == nil ? "オートフォーカス" : "マニュアルフォーカス" }
+
+    /// 帯の EV（等幅で崩れないよう半角の符号。「0」「+0.3」「-1.0」）
+    private var evBandText: String {
+        guard let r = reading else { return "—" }
+        let x = (Double(meter ? r.offset : r.bias) * 10).rounded() / 10
+        if x == 0 { return "0" }
+        return (x < 0 ? "-" : "+") + String(format: "%.1f", abs(x))
+    }
 
     /// 長押しのメニューの項目。戻すものが無い（自動のまま）ときは出さない
     private func resetItem(_ panel: ProPanel, _ changed: Bool, title: String = "自動に戻す") -> (title: String, run: () -> Void)? {
@@ -793,13 +887,13 @@ struct ProViewStrip: View {
             HStack(spacing: 8) {
                 toggleChip("フォーカスピーキング", on: settings.peaking) { settings.peaking.toggle() }
                 toggleChip("ゼブラ", on: settings.zebra) { settings.zebra.toggle() }
-                toggleChip(video && settings.videoMeter == .waveform ? "ウェーブフォーム" : "ヒストグラム", on: settings.brightnessMeter) {
-                    settings.brightnessMeter.toggle()
-                }
-            }
-            HStack(spacing: 8) {
                 // 偽色（F34）
                 toggleChip("フォルスカラー", on: settings.falseColor) { settings.falseColor.toggle() }
+            }
+            HStack(spacing: 8) {
+                // ヒストグラム（左下）とウェーブフォーム（右下）は別々に。両方出せる（写真・ビデオとも）
+                toggleChip("ヒストグラム", on: settings.histogram) { settings.histogram.toggle() }
+                toggleChip("ウェーブフォーム", on: settings.waveform) { settings.waveform.toggle() }
                 if let locked = orientationLocked {
                     // 撮る向きの固定（F33）。iPhone を傾けても、いまの向きのまま記録する
                     toggleChip("向きを固定", on: locked) { setOrientationLock(!locked) }
@@ -846,7 +940,8 @@ struct ProViewStrip: View {
         }
         .onChange(of: settings.peaking) { _, _ in changed() }
         .onChange(of: settings.zebra) { _, _ in changed() }
-        .onChange(of: settings.brightnessMeter) { _, _ in changed() }
+        .onChange(of: settings.histogram) { _, _ in changed() }
+        .onChange(of: settings.waveform) { _, _ in changed() }
         .onChange(of: settings.falseColor) { _, _ in changed() }
     }
 
@@ -903,68 +998,6 @@ struct AssistOverlay: View {
             .aspectRatio(contentMode: .fill)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-/// 明るさの分布（96×48）か波形（124×72）。プレビューの左上、数値の帯の下（design-spec §9）
-struct BrightnessMeterView: View {
-    let frame: AssistFrame
-    let waveform: Bool
-
-    var body: some View {
-        Group {
-            if waveform, let w = frame.waveform {
-                ZStack(alignment: .top) {
-                    Image(decorative: w, scale: 1)
-                        .resizable()
-                        .blendMode(.screen)
-                    // いちばん上の点線が白とび
-                    Path { p in
-                        p.move(to: CGPoint(x: 0, y: 0.5))
-                        p.addLine(to: CGPoint(x: 116, y: 0.5))
-                    }
-                    .stroke(Theme.ink.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-                .padding(4)
-                .frame(width: 124, height: 72)
-                .accessibilityLabel("ウェーブフォーム")
-            } else if !frame.rgb.isEmpty {
-                RGBHistogramView(frame: frame)
-            } else {
-                Canvas { ctx, size in
-                    let bins = frame.histogram
-                    guard !bins.isEmpty else { return }
-                    var p = Path()
-                    p.move(to: CGPoint(x: 0, y: size.height))
-                    for (i, v) in bins.enumerated() {
-                        let x = size.width * CGFloat(i) / CGFloat(bins.count - 1)
-                        p.addLine(to: CGPoint(x: x, y: size.height * (1 - CGFloat(v))))
-                    }
-                    p.addLine(to: CGPoint(x: size.width, y: size.height))
-                    p.closeSubpath()
-                    ctx.fill(p, with: .color(Theme.ink.opacity(0.75)))
-                }
-                .padding(6)
-                .frame(width: 96, height: 48)
-                .accessibilityLabel("ヒストグラム")
-                .accessibilityValue(Self.spoken(frame.histogram))
-            }
-        }
-        .camGlass(RoundedRectangle(cornerRadius: 12))
-        .allowsHitTesting(false)
-    }
-
-    /// 読み上げ：暗い側・明るい側の端に寄っているか
-    static func spoken(_ bins: [Float]) -> String {
-        guard bins.count >= 64 else { return "" }
-        let total = bins.reduce(0, +)
-        guard total > 0 else { return "" }
-        let dark = bins.prefix(4).reduce(0, +) / total
-        let bright = bins.suffix(4).reduce(0, +) / total
-        var parts: [String] = []
-        if bright > 0.05 { parts.append("白くとんだ所があります") }
-        if dark > 0.05 { parts.append("黒くつぶれた所があります") }
-        return parts.isEmpty ? "端に寄っていません" : parts.joined(separator: "、")
     }
 }
 

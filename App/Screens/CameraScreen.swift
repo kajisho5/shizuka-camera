@@ -54,8 +54,16 @@ struct CameraScreen: View {
                                 .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                                 .scaleEffect(magnify ? 3 : 1)
                         }
+                        if model.proActive, let mask = model.assistFrame?.zebraMask {
+                            // 白とびの縞（F25）。斜めの縞がゆっくり流れる（LP と同じ）。記録には写らない
+                            ZebraLayer(mask: mask)
+                                .frame(width: width, height: previewHeight)
+                                .clipped()
+                                .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
+                                .scaleEffect(magnify ? 3 : 1)
+                        }
                         if model.proActive, let img = model.assistFrame?.overlay {
-                            // ピントの縁取りと白とびの縞（F25）。プレビューと同じ切り取り・同じ拡大で重ねる。記録には写らない
+                            // ピントの縁取り（F25）。プレビューと同じ切り取り・同じ拡大で重ねる。記録には写らない
                             AssistOverlay(image: img)
                                 .frame(width: width, height: previewHeight)
                                 .clipped()
@@ -321,7 +329,6 @@ struct CameraScreen: View {
             .onChange(of: model.proActive) { _, on in if !on { proPanel = nil; magnify = false } }
             .onChange(of: settings.peakingColor) { _, _ in model.pushAssist() }
             .onChange(of: settings.zebraLevel) { _, _ in model.pushAssist() }
-            .onChange(of: settings.videoMeter) { _, _ in model.pushAssist() }
             .onChange(of: settings.lutLogMode) { _, _ in model.applyConfig() }
             // F33 撮影の基本
             .onChange(of: settings.videoCodec) { _, _ in model.applyConfig() }
@@ -737,16 +744,10 @@ struct CameraScreen: View {
                                        magnify = false
                                        proPanel = proPanel == p ? nil : p
                                    },
-                                   reset: { resetPro($0) })
-                        if settings.brightnessMeter, let f = model.assistFrame,
-                           isVideo && settings.videoMeter == .waveform ? f.waveform != nil : !(f.histogram.isEmpty && f.rgb.isEmpty) {
-                            // 明るさの分布・波形（F25）：プレビューの左上、数値の帯の下
-                            HStack {
-                                BrightnessMeterView(frame: f, waveform: isVideo && settings.videoMeter == .waveform)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 12)
-                        }
+                                   reset: { resetPro($0) },
+                                   clipPercent: model.assistFrame?.clipPercent)
+                            // プレビューの上端に接する（LP のファインダーの上の行と同じ）
+                            .padding(.top, -12)
                     } else {
                         if model.showsProToggle {
                             // おまかせ：プレビューの左上に「プロ」
@@ -872,6 +873,22 @@ struct CameraScreen: View {
                     }
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
+                    }
+                    if showsScopes, let f = model.assistFrame {
+                        // ヒストグラム（左下）とウェーブフォーム（右下）。LP と同じ置き方。下の操作（倍率・シャッター・モード）の上に出す
+                        let w = min((size.width - 32) / 2, 168)
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if settings.histogram && f.histogram.count == 4 {
+                                HistogramScope(frame: f)
+                                    .frame(width: w, height: w / 2)
+                            }
+                            Spacer(minLength: 0)
+                            if settings.waveform, let img = f.waveform {
+                                WaveformScope(image: img, clipPercent: f.clipPercent)
+                                    .frame(width: w, height: w / 2)
+                            }
+                        }
+                        .padding(.horizontal, 12)
                     }
                     if proPanel == .view, model.proActive, model.cam.running {
                         ProViewStrip(settings: settings, video: isVideo, assistNote: assistNote,
@@ -1075,6 +1092,12 @@ struct CameraScreen: View {
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
     /// プロのあいだは常に出す（設定の「数値を表示」はおまかせのときだけ効く。docs/06 §7.3）
     private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
+
+    /// ヒストグラム・ウェーブフォームを出すか。LUT・写りの帯を開いているあいだは、右端の割り当てたボタンと重なるので隠す
+    private var showsScopes: Bool {
+        model.proActive && model.cam.running && (settings.histogram || settings.waveform)
+            && !lutOpen && !lookOpen && !magnify && !isDocument
+    }
 
     /// 確認の表示を出せないときの理由（表示の帯の注意の行）
     private var assistNote: String? {

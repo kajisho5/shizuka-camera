@@ -160,7 +160,7 @@ enum ControlAssignment: String, CaseIterable, Identifiable {
     }
 }
 
-/// ピントの縁取りの色（F25。設定で選ぶ。白・黄・赤・青、既定は黄。design-spec §9）
+/// ピントの縁取りの色（F25。設定で選ぶ。白・黄・赤・青、既定は赤。Pro の LP のファインダーと同じ赤）
 enum PeakingColor: String, CaseIterable, Identifiable {
     case white, yellow, red, blue
 
@@ -175,12 +175,12 @@ enum PeakingColor: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 見本の黄は #FFD60A
+    /// 見本の黄は #FFD60A。赤は LP（site/src/lp.js の VIEW_FS）と同じ (1.0, 0.18, 0.12)
     var rgb: (Double, Double, Double) {
         switch self {
         case .white: return (1, 1, 1)
         case .yellow: return (1, 0xD6 / 255.0, 0x0A / 255.0)
-        case .red: return (1, 0x45 / 255.0, 0x3A / 255.0)
+        case .red: return (1, 0.18, 0.12)
         case .blue: return (0x0A / 255.0, 0x84 / 255.0, 1)
         }
     }
@@ -209,35 +209,20 @@ enum LUTLogMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// ビデオの明るさの表示（F25。設定で選ぶ。既定は波形）
-enum VideoMeter: String, CaseIterable, Identifiable {
-    case waveform, histogram
-
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .waveform: return "ウェーブフォーム"
-        case .histogram: return "ヒストグラム"
-        }
-    }
-}
-
 /// 確認の表示の選び方（F25。CaptureEngine の解析に渡す）
 struct AssistOptions: Equatable, Sendable {
     var peaking = false
     var zebra = false
-    /// 明るさの分布か波形（どちらか）
-    var meter = false
+    /// ヒストグラム（RGB と明るさ）とウェーブフォーム。別々に切り替え、両方出せる（写真・ビデオとも）
+    var histogram = false
     var waveform = false
-    var color: PeakingColor = .yellow
+    var color: PeakingColor = .red
     /// 白とびの縞を出す明るさ（0〜1）
     var zebraLevel: Double = 0.95
-    /// 偽色（F34）と、明るさの分布を RGB で出す（F34）
+    /// 偽色（F34）
     var falseColor = false
-    var rgb = false
 
-    var any: Bool { peaking || zebra || meter || falseColor }
+    var any: Bool { peaking || zebra || histogram || waveform || falseColor }
 }
 
 /// 手動の値の目盛り（1/3 段ずつ。数字は 1 段ごと。design-spec §9）

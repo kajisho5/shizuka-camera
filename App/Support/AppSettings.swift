@@ -59,10 +59,14 @@ final class AppSettings {
         static let proPhoto48 = "camera.proPhoto48"
         static let peaking = "pro.peaking"
         static let zebra = "pro.zebra"
-        static let brightnessMeter = "pro.meter"
+        /// ヒストグラムとウェーブフォーム（別々に切り替える）
+        static let histogram = "pro.histogram"
+        static let waveform = "pro.waveform"
+        /// 以前の「明るさの分布」1 つと「ビデオの明るさの表示」の選択。読み替えてから消す（migrateMeters）
+        static let legacyMeter = "pro.meter"
+        static let legacyVideoMeter = "pro.videoMeter"
         static let peakingColor = "pro.peakingColor"
         static let zebraLevel = "pro.zebraLevel"
-        static let videoMeter = "pro.videoMeter"
         static let lutLogMode = "pro.lutLogMode"
         static let proBayer = "pro.bayer"
         static let bracket = "pro.bracket"
@@ -78,7 +82,8 @@ final class AppSettings {
         static let timelapseLength = "camera.timelapseLength"
         static let falseColor = "pro.falseColor"
         static let falseColorLegend = "pro.falseColorLegend"
-        static let meterRGB = "pro.meterRGB"
+        /// 以前の「ヒストグラムを RGB で出す」。いまは常に RGB と明るさ（LP と同じ）なので読まない
+        static let legacyMeterRGB = "pro.meterRGB"
         static let guideColor = "settings.guideColor"
         static let guideOpacity = "settings.guideOpacity"
         static let safeArea = "settings.safeArea"
@@ -132,10 +137,10 @@ final class AppSettings {
             videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
             docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner, dualPhoto, dualQuad, dualLenses,
             lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
-            numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
-            peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
+            numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, histogram, waveform,
+            legacyMeter, legacyVideoMeter, peakingColor, zebraLevel, lutLogMode, proBayer, bracket, recordExternal,
             controlAssignment, videoNTSC, videoCodec, proResKind, bitrate, stabilization, flicker,
-            timelapseInterval, timelapseLength, falseColor, falseColorLegend, meterRGB, guideColor,
+            timelapseInterval, timelapseLength, falseColor, falseColorLegend, legacyMeterRGB, guideColor,
             guideOpacity, safeArea, rackPositions, rackDuration, audioFormat, audioChannels, audioRate,
             audioMeter, audioReference, timecode, timecodeRun, fileNaming, videoDestination, proxy,
             slateInFile, slate, desqueeze, assignButtons, presets, presetSelected,
@@ -278,8 +283,6 @@ final class AppSettings {
     /// 偽色（確認の表示の 1 つ）と、その凡例を出すか（既定は出す）
     var falseColor: Bool { didSet { defaults.set(falseColor, forKey: Key.falseColor) } }
     var falseColorLegend: Bool { didSet { defaults.set(falseColorLegend, forKey: Key.falseColorLegend) } }
-    /// 明るさの分布を RGB で出す（既定は明るさだけ）
-    var meterRGB: Bool { didSet { defaults.set(meterRGB, forKey: Key.meterRGB) } }
     /// 構図の線の色と濃さ（%）
     var guideColor: GuideColor { didSet { defaults.set(guideColor.rawValue, forKey: Key.guideColor) } }
     var guideOpacity: Int { didSet { defaults.set(guideOpacity, forKey: Key.guideOpacity) } }
@@ -384,12 +387,12 @@ final class AppSettings {
     /// 被写体の追従（F40。プロ）。オンのあいだ、プレビューをタップした所の物をピントで追う。既定はオフ
     var proTracking: Bool { didSet { defaults.set(proTracking, forKey: Key.proTracking) } }
     var zebra: Bool { didSet { defaults.set(zebra, forKey: Key.zebra) } }
-    /// 明るさの分布（ビデオでは「ビデオの明るさの表示」で選んだもの）
-    var brightnessMeter: Bool { didSet { defaults.set(brightnessMeter, forKey: Key.brightnessMeter) } }
-    /// プロの表示（S-07）：ピントの縁取りの色・白とびの縞を出す明るさ（%）・ビデオの明るさの表示
+    /// ヒストグラム（RGB と明るさ。プレビューの左下）とウェーブフォーム（右下）。写真・ビデオとも、両方出せる
+    var histogram: Bool { didSet { defaults.set(histogram, forKey: Key.histogram) } }
+    var waveform: Bool { didSet { defaults.set(waveform, forKey: Key.waveform) } }
+    /// プロの表示（S-07）：ピントの縁取りの色・白とびの縞を出す明るさ（%）
     var peakingColor: PeakingColor { didSet { defaults.set(peakingColor.rawValue, forKey: Key.peakingColor) } }
     var zebraLevel: Int { didSet { defaults.set(zebraLevel, forKey: Key.zebraLevel) } }
-    var videoMeter: VideoMeter { didSet { defaults.set(videoMeter.rawValue, forKey: Key.videoMeter) } }
     /// Log で録るときの LUT の当て方（F28）
     var lutLogMode: LUTLogMode { didSet { defaults.set(lutLogMode.rawValue, forKey: Key.lutLogMode) } }
     /// RAW（合成なし。F26）を選んでいる（プロの写真だけで効く）
@@ -462,14 +465,16 @@ final class AppSettings {
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false, Key.night: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id, Key.mixAudio: false, Key.windNoise: true,
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
-            Key.peaking: false, Key.proTracking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
-            Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
+            Key.peaking: false, Key.proTracking: false, Key.zebra: false, Key.histogram: false, Key.waveform: false,
+            // 既定は赤（LP と同じ）。選び直していない人（値を書いていない人）は、登録した既定が変わるのでそのまま赤になる
+            Key.peakingColor: PeakingColor.red.rawValue,
+            Key.zebraLevel: 95, Key.lutLogMode: LUTLogMode.monitor.rawValue,
             Key.proBayer: false, Key.bracket: false, Key.recordExternal: false,
             Key.controlAssignment: ControlAssignment.bias.rawValue,
             Key.videoNTSC: false, Key.videoCodec: VideoCodecChoice.hevc.rawValue, Key.proResKind: ProResKind.hq.rawValue,
             Key.bitrate: BitrateLevel.high.rawValue, Key.stabilization: StabilizationChoice.standard.rawValue,
             Key.flicker: FlickerChoice.off.rawValue, Key.timelapseInterval: 2.0, Key.timelapseLength: 0.0,
-            Key.falseColor: false, Key.falseColorLegend: true, Key.meterRGB: false,
+            Key.falseColor: false, Key.falseColorLegend: true,
             Key.guideColor: GuideColor.white.rawValue, Key.guideOpacity: 40, Key.safeArea: 90, Key.rackDuration: 1.0,
             Key.audioFormat: AudioFormatChoice.aac.rawValue, Key.audioChannels: AudioChannelsChoice.stereo.rawValue,
             Key.audioRate: 48000.0, Key.audioMeter: AudioMeterKind.vu.rawValue, Key.audioReference: -18,
@@ -525,7 +530,6 @@ final class AppSettings {
         timelapseLength = Timelapse.lengths.contains(tl) ? tl : 0
         falseColor = defaults.bool(forKey: Key.falseColor)
         falseColorLegend = defaults.bool(forKey: Key.falseColorLegend)
-        meterRGB = defaults.bool(forKey: Key.meterRGB)
         guideColor = GuideColor(rawValue: defaults.string(forKey: Key.guideColor) ?? "") ?? .white
         let go = defaults.integer(forKey: Key.guideOpacity)
         guideOpacity = GuideColor.opacities.contains(go) ? go : 40
@@ -580,11 +584,12 @@ final class AppSettings {
         peaking = defaults.bool(forKey: Key.peaking)
         proTracking = defaults.bool(forKey: Key.proTracking)
         zebra = defaults.bool(forKey: Key.zebra)
-        brightnessMeter = defaults.bool(forKey: Key.brightnessMeter)
-        peakingColor = PeakingColor(rawValue: defaults.string(forKey: Key.peakingColor) ?? "") ?? .yellow
+        Self.migrateMeters(defaults)
+        histogram = defaults.bool(forKey: Key.histogram)
+        waveform = defaults.bool(forKey: Key.waveform)
+        peakingColor = PeakingColor(rawValue: defaults.string(forKey: Key.peakingColor) ?? "") ?? .red
         let z = defaults.integer(forKey: Key.zebraLevel)
         zebraLevel = ProStops.zebraLevels.contains(z) ? z : 95
-        videoMeter = VideoMeter(rawValue: defaults.string(forKey: Key.videoMeter) ?? "") ?? .waveform
         lutLogMode = LUTLogMode(rawValue: defaults.string(forKey: Key.lutLogMode) ?? "") ?? .monitor
         proBayer = defaults.bool(forKey: Key.proBayer)
         bracket = defaults.bool(forKey: Key.bracket)
@@ -612,6 +617,20 @@ final class AppSettings {
     /// 設定を最初に戻す（S-07 の「設定を最初に戻す」）。Key.kept の値（プリセット・スレート・通しのタイムコード・初回案内）は残す。
     /// LUT のファイルとロック中に撮った分は UserDefaults の外（ファイルと PhotoLibrary の控え）なので触らない。
     /// カメラに当て直すのは呼ぶ側（CameraModel.resetSettings）
+    /// 以前の「明るさの分布」（1 つのスイッチ。写真はヒストグラム、ビデオは選んだ方）を、2 つのスイッチに読み替える。
+    /// オンにしていた人は、写真で見ていたヒストグラムをオン、ビデオでウェーブフォームを選んでいたらウェーブフォームもオン。1 回だけ
+    static func migrateMeters(_ defaults: UserDefaults) {
+        guard defaults.object(forKey: Key.legacyMeter) != nil || defaults.object(forKey: Key.legacyVideoMeter) != nil else { return }
+        if defaults.object(forKey: Key.histogram) == nil && defaults.object(forKey: Key.waveform) == nil
+            && defaults.bool(forKey: Key.legacyMeter) {
+            defaults.set(true, forKey: Key.histogram)
+            defaults.set((defaults.string(forKey: Key.legacyVideoMeter) ?? "waveform") == "waveform", forKey: Key.waveform)
+        }
+        defaults.removeObject(forKey: Key.legacyMeter)
+        defaults.removeObject(forKey: Key.legacyVideoMeter)
+        defaults.removeObject(forKey: Key.legacyMeterRGB)
+    }
+
     func resetToDefaults() {
         // まだ書いていない倍率・強さは捨てる（消したあとに古い値を書き戻さない）
         pendingWrites = [:]
@@ -632,7 +651,7 @@ final class AppSettings {
         video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
         stabilization = d.stabilization; flicker = d.flicker
         timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength
-        falseColor = d.falseColor; falseColorLegend = d.falseColorLegend; meterRGB = d.meterRGB
+        falseColor = d.falseColor; falseColorLegend = d.falseColorLegend
         guideColor = d.guideColor; guideOpacity = d.guideOpacity; safeArea = d.safeArea
         rackPositions = d.rackPositions; rackDuration = d.rackDuration
         audioFormat = d.audioFormat; audioChannels = d.audioChannels; audioRate = d.audioRate
@@ -643,8 +662,8 @@ final class AppSettings {
         lookBody = d.lookBody; lookLens = d.lookLens; lookStrengths = d.lookStrengths; lookLensSide = d.lookLensSide
         eraDate = d.eraDate; portrait = d.portrait; portrait48 = d.portrait48; cinematic4K = d.cinematic4K
         proLens = d.proLens; proPhoto48 = d.proPhoto48; peaking = d.peaking; zebra = d.zebra; proTracking = d.proTracking
-        brightnessMeter = d.brightnessMeter; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
-        videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
+        histogram = d.histogram; waveform = d.waveform; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
+        lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
         dual = d.dual; dualCorner = d.dualCorner; dualPhoto = d.dualPhoto; dualQuad = d.dualQuad; dualLenses = d.dualLenses
         lockWBOnRecord = d.lockWBOnRecord; autoStill = d.autoStill; dropAction = d.dropAction; mirrorFront = d.mirrorFront

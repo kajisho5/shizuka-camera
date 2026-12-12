@@ -90,22 +90,17 @@ private struct GuideLookSection: View {
     }
 }
 
-/// 確認の表示（F34）：明るさの分布の出し方と、偽色の凡例
+/// 確認の表示（F34）：偽色の凡例
 private struct AssistSettingsSection: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
         Section {
-            Picker("ヒストグラム", selection: $settings.meterRGB) {
-                Text("明るさだけ").tag(false)
-                Text("RGB").tag(true)
-            }
-            .pickerStyle(.menu)
             Toggle("フォルスカラーの凡例", isOn: $settings.falseColorLegend)
         } header: {
             Text("確認の表示")
         } footer: {
-            Text("RGB は赤・緑・青ごとの山と、白くとんだ色の印を出します。ビデオでウェーブフォームを選んでいるときはウェーブフォームを出します。フォルスカラーは、明るさを段ごとの色で見せます（プロの表示の帯で切り替え）。")
+            Text("ヒストグラム（赤・緑・青と明るさ）は左下、ウェーブフォームは右下に出します。両方出せます。フォルスカラーは、明るさを段ごとの色で見せます。どれもプロの表示の帯で切り替えます。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }

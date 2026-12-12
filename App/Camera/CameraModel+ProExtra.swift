@@ -166,7 +166,8 @@ extension CameraModel {
         case .falseColor: return settings.falseColor
         case .zebra: return settings.zebra
         case .peaking: return settings.peaking
-        case .meter: return settings.brightnessMeter
+        case .meter: return settings.histogram
+        case .waveform: return settings.waveform
         case .orientationLock: return cam.pro.orientationLocked
         case .grid: return settings.grid
         }
@@ -179,7 +180,8 @@ extension CameraModel {
         case .falseColor: settings.falseColor.toggle()
         case .zebra: settings.zebra.toggle()
         case .peaking: settings.peaking.toggle()
-        case .meter: settings.brightnessMeter.toggle()
+        case .meter: settings.histogram.toggle()
+        case .waveform: settings.waveform.toggle()
         case .orientationLock:
             setOrientationLock(!cam.pro.orientationLocked)
             return
