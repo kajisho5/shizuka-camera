@@ -6,7 +6,7 @@ import UIKit
 /// 写真アプリへの保存と、ビューア用の一覧・削除（docs/01 §5 の Library、F11）。
 /// 写真・動画のアプリ内の複製は持たず、写真ライブラリを正とする。
 final class PhotoLibrary: @unchecked Sendable {
-    static let albumTitle = "しずかカメラ"
+    static let albumTitle = "Sotto"
     private let defaults = UserDefaults.standard
     private let albumKey = "library.albumID"
     /// 追加のみの許可のあいだに保存した写真（読み書きの許可が出たらアルバムへ入れる）
@@ -77,7 +77,7 @@ final class PhotoLibrary: @unchecked Sendable {
 
     // MARK: - 保存
 
-    /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「しずかカメラ」に入れる。
+    /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「Sotto」に入れる。
     /// 後から仕上げる方式（24MP）の仮の画像は photoProxy として渡し、写真アプリに仕上げてもらう。
     /// location は撮影場所（設定でオンにして許可があるときだけ。ロック中は付けない）。
     func savePhoto(_ photo: CapturedPhoto, location: CLLocation? = nil) async throws {
@@ -101,7 +101,7 @@ final class PhotoLibrary: @unchecked Sendable {
         await putInAlbum(id)
     }
 
-    /// 録ったビデオのファイルを写真アプリに移し、アルバム「しずかカメラ」に入れる。
+    /// 録ったビデオのファイルを写真アプリに移し、アルバム「Sotto」に入れる。
     /// 保存できたらファイルは写真アプリに移る（残らない）。
     /// 失敗したとき、rescue が true ならファイルアプリの「保存できなかったビデオ」へ移して残す（録ったものを消さない）。
     /// false なら渡したファイルをそのまま残す（ロック中に撮った分の取り込みで、次に開いたときにやり直すため）。
@@ -123,7 +123,7 @@ final class PhotoLibrary: @unchecked Sendable {
             } catch {
                 throw SaveError.failed(reason + "。ビデオをファイルアプリにも残せませんでした")
             }
-            throw SaveError.failed(reason + "。ビデオはファイルアプリの「しずかカメラ」→「保存できなかったビデオ」に残しました")
+            throw SaveError.failed(reason + "。ビデオはファイルアプリの「Sotto」→「保存できなかったビデオ」に残しました")
         }
     }
 
@@ -276,7 +276,7 @@ final class PhotoLibrary: @unchecked Sendable {
         }
     }
 
-    /// アルバム「しずかカメラ」。名前を変えられても見つけられるよう、作ったときの識別子を覚える。
+    /// アルバム「Sotto」。名前を変えられても見つけられるよう、作ったときの識別子を覚える。
     /// 保存が重なっても 1 つだけ作るように、作っている途中なら、その結果を待つ
     func albumCollection() async throws -> PHAssetCollection {
         if let found = existingAlbum() { return found }

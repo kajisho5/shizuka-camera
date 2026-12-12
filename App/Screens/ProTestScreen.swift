@@ -318,7 +318,7 @@ struct ProTestScreen: View {
     }
 
     private func report() -> String {
-        var t: [String] = ["しずかカメラ プロの試験（P1〜P5）"]
+        var t: [String] = ["Sotto プロの試験（P1〜P5）"]
         t.append("機種：\(Self.modelIdentifier())、iOS \(UIDevice.current.systemVersion)、アプリ \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")（ビルド \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")）")
         t.append("日時：\(Date().formatted(date: .numeric, time: .standard))")
         t.append("")

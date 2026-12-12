@@ -1,6 +1,8 @@
-# しずかカメラ — Claude Code への引き継ぎ
+# Sotto（旧称：しずかカメラ）— Claude Code への引き継ぎ
 
 最初に読む順：`README.md` → `docs/01〜04` → `DESIGN.md` → `docs/03-technical-design.md` の 2.2（Phase 0 の結果）。
+
+- 2026-12-12：アプリ名を「Sotto」に変えた（利用者の決定）。画面・ホーム画面・サイトの表示を直した。リポジトリ名・Bundle ID・ドメインは shizuka-camera のまま。詳細は docs/05 §2。
 
 ## 今どこか（2026-12-10）
 

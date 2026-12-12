@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
 
-/// S-06 ビューア。アルバム「しずかカメラ」の写真とビデオを見返す・共有する・消す（F11）。
+/// S-06 ビューア。アルバム「Sotto」の写真とビデオを見返す・共有する・消す（F11）。
 /// 初めて開くときに写真の読み書きの許可を求める（design-spec §2）。
 struct ViewerScreen: View {
     let library: PhotoLibrary
@@ -78,14 +78,14 @@ struct ViewerScreen: View {
             }
         } else if !(status == .authorized || status == .limited) {
             emptyState(title: "写真を表示する許可がありません",
-                       body: "設定アプリで、しずかカメラに写真へのアクセスを許可してください。",
+                       body: "設定アプリで、Sotto に写真へのアクセスを許可してください。",
                        button: "設定アプリを開く") {
                 host.openSystemSettings()
             }
         } else if assets.isEmpty {
             emptyState(title: host.locked ? "今回撮った写真はまだありません" : "まだ写真はありません",
                        body: host.locked ? "ロック中は、今回撮った写真とビデオだけがここに出ます。"
-                                         : "撮った写真とビデオはここと、写真アプリの「しずかカメラ」に入ります。",
+                                         : "撮った写真とビデオはここと、写真アプリの「Sotto」に入ります。",
                        button: "カメラに戻る") { dismiss() }
         } else {
             VStack(spacing: 0) {

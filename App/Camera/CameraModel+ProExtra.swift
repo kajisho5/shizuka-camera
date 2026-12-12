@@ -125,7 +125,7 @@ extension CameraModel {
                 assetID = try await library.saveVideo(url, location: shotLocation, filename: name)
             case .files:
                 savedName = try VideoFiles.move(url, name: name).lastPathComponent
-                show(notice: "ファイルアプリの「しずかカメラ」に保存しました（\(savedName)）", seconds: 5)
+                show(notice: "ファイルアプリの「Sotto」に保存しました（\(savedName)）", seconds: 5)
             }
         } catch {
             show(notice: error.localizedDescription)

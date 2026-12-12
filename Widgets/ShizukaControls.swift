@@ -15,10 +15,10 @@ struct ShizukaCameraControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "com.seventhwell.ShizukaCamera.camera") {
             ControlWidgetButton(action: ShizukaCaptureIntent()) {
-                Label("しずかカメラ", systemImage: "camera.fill")
+                Label("Sotto", systemImage: "camera.fill")
             }
         }
-        .displayName("しずかカメラ")
+        .displayName("Sotto")
         .description("ロックを外さずに、音の出ないカメラを開きます。")
     }
 }

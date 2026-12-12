@@ -9,7 +9,7 @@ struct OnboardingScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     VStack(spacing: 8) {
-                        Text("しずかカメラ")
+                        Text("Sotto")
                             .font(.largeTitle.weight(.bold))
                         Text("音を鳴らさずに撮るカメラです")
                             .font(.body)
@@ -49,7 +49,7 @@ struct NoticeItems: View {
             item("speaker.slash", "シャッター音が鳴りません",
                  "写真もビデオも、撮れたことは振動と画面を一瞬暗くしてお知らせします。")
             item("iphone", "写真は端末の中だけ",
-                 "アカウント登録も通信もありません。写真アプリの「しずかカメラ」に入ります。")
+                 "アカウント登録も通信もありません。写真アプリの「Sotto」に入ります。")
             item("hand.raised", "人の迷惑になる撮影はしない",
                  "人を無断で撮ること、撮影が禁止された場所で使うことはやめてください。")
         }

@@ -583,7 +583,7 @@ struct CameraScreen: View {
             Text("カメラを使えません")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Theme.ink)
-            Text("設定アプリで、しずかカメラに\nカメラの使用を許可してください。")
+            Text("設定アプリで、Sotto に\nカメラの使用を許可してください。")
                 .font(.subheadline)
                 .foregroundStyle(Theme.dim)
                 .multilineTextAlignment(.center)

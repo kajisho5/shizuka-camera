@@ -42,7 +42,7 @@ targets:
         CFBundleDevelopmentRegion: ja
         CFBundleLocalizations: [ja]
         LSRequiresIPhoneOS: true
-        CFBundleDisplayName: しずかカメラ
+        CFBundleDisplayName: Sotto
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # 起動画面はカメラ画面と同じ黒地だけ（design-spec の起動画面。文字・ロゴなし）
@@ -53,7 +53,7 @@ targets:
         NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
         NSLocationWhenInUseUsageDescription: 写真に撮影場所を記録するために位置情報を使います。
         NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
-        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「しずかカメラ」アルバムに保存します。
+        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「Sotto」アルバムに保存します。
         NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
         # ビデオの保存先「ファイルアプリ」とプロキシ（F35）：書類のフォルダをファイルアプリに出す
         UIFileSharingEnabled: true
@@ -93,14 +93,14 @@ targets:
         CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
         CFBundleInfoDictionaryVersion: "6.0"
         CFBundleDevelopmentRegion: ja
-        CFBundleDisplayName: しずかカメラ
+        CFBundleDisplayName: Sotto
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         EXAppExtensionAttributes:
           EXExtensionPointIdentifier: com.apple.securecapture
         NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
         NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
-        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「しずかカメラ」アルバムに保存します。
+        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「Sotto」アルバムに保存します。
         NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
     settings:
       base:
@@ -132,7 +132,7 @@ targets:
         CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
         CFBundleInfoDictionaryVersion: "6.0"
         CFBundleDevelopmentRegion: ja
-        CFBundleDisplayName: しずかカメラ
+        CFBundleDisplayName: Sotto
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:

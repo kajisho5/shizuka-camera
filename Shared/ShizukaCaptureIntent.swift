@@ -1,12 +1,12 @@
 import AppIntents
 
-/// ロック画面・コントロールセンター・カメラコントロールから、しずかカメラを開く（F10）。
+/// ロック画面・コントロールセンター・カメラコントロールから、Sotto を開く（F10）。
 /// Apple の決まりで、アプリ・コントロール（ウィジェットの拡張）・ロック中の拡張の 3 つすべてに入れる。
 /// https://developer.apple.com/documentation/appintents/cameracaptureintent
 struct ShizukaCaptureIntent: CameraCaptureIntent {
     typealias AppContext = CaptureContext
 
-    static let title: LocalizedStringResource = "しずかカメラで撮る"
+    static let title: LocalizedStringResource = "Sotto で撮る"
     static let description = IntentDescription("ロックを外さずに、音の出ないカメラを開きます。")
 
     @MainActor
