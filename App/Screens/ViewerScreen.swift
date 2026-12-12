@@ -272,14 +272,17 @@ private struct AssetImage: View {
     let asset: PHAsset
     var highlight = false
     @State private var image: UIImage?
+    /// 拡大したので細かい画像を読んだか（2 回読まないため）
+    @State private var detailed = false
 
     var body: some View {
         ZStack {
             if let image {
-                if ImageAnalyzer.isSupported {
-                    LiveTextImage(image: image, highlight: highlight)
-                } else {
-                    Image(uiImage: image).resizable().scaledToFit()
+                // 2 本指で広げる・2 回たたくで拡大できる（2026-12-12、利用者の依頼「プレビューで画面拡大」）
+                ZoomableImage(image: image, highlight: highlight, liveText: ImageAnalyzer.isSupported) { zoomed in
+                    guard zoomed, !detailed else { return }
+                    detailed = true
+                    Task { await loadDetail() }
                 }
             } else {
                 Rectangle().fill(Color(.secondarySystemBackground))
@@ -287,10 +290,21 @@ private struct AssetImage: View {
         }
         .accessibilityElement()
         .accessibilityLabel("写真")
+        .accessibilityHint("2 本指で広げると拡大します")
         .task(id: asset.localIdentifier) {
+            detailed = false
             // 画面いっぱいに出すのに足りる大きさ（3 倍の画面の 440×956pt）
             image = await library.displayImage(for: asset, size: CGSize(width: 1320, height: 2868))
         }
+    }
+
+    /// 拡大したときだけ、細かい画像を読み直す。長い辺は 6000 まで（48MP をそのまま開くとメモリを使いすぎるため）
+    private func loadDetail() async {
+        let w = Double(asset.pixelWidth), h = Double(asset.pixelHeight)
+        guard w > 0, h > 0 else { return }
+        let scale = min(1, 6000 / max(w, h))
+        guard let big = await library.displayImage(for: asset, size: CGSize(width: w * scale, height: h * scale)) else { return }
+        image = big
     }
 }
 
@@ -348,29 +362,62 @@ private struct AssetVideo: View {
     }
 }
 
-/// 写真の中の文字を長押しで選んでコピーできる画像（F9、VisionKit の Live Text）。解析は端末の中だけで行う
-private struct LiveTextImage: UIViewRepresentable {
+/// 大きさが決まったとき（回転を含む）に知らせるスクロールビュー
+private final class LayoutScrollView: UIScrollView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
+/// 拡大できる写真。2 本指で広げる（1〜8 倍）、2 回たたくとその場所を 3 倍に（もう一度で戻す）。
+/// 写真の中の文字は長押しで選んでコピーできる（F9、VisionKit の Live Text。解析は端末の中だけ）。
+/// 等倍のあいだは横のスクロールを止めて、ビューアの左右のめくりに任せる
+private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
     let highlight: Bool
+    let liveText: Bool
+    /// 拡大した（true）・等倍に戻った（false）
+    let onZoom: (Bool) -> Void
 
-    func makeUIView(context: Context) -> UIImageView {
+    func makeUIView(context: Context) -> LayoutScrollView {
+        let sv = LayoutScrollView()
+        sv.onLayout = { [weak c = context.coordinator] in c?.layout() }
+        sv.minimumZoomScale = 1
+        sv.maximumZoomScale = 8
+        sv.showsHorizontalScrollIndicator = false
+        sv.showsVerticalScrollIndicator = false
+        sv.contentInsetAdjustmentBehavior = .never
+        sv.isScrollEnabled = false
+        sv.delegate = context.coordinator
         let v = UIImageView()
         v.contentMode = .scaleAspectFit
         v.isUserInteractionEnabled = true
-        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        let interaction = ImageAnalysisInteraction()
-        interaction.preferredInteractionTypes = .automatic
-        v.addInteraction(interaction)
-        context.coordinator.interaction = interaction
-        return v
+        sv.addSubview(v)
+        context.coordinator.imageView = v
+        context.coordinator.scrollView = sv
+        if liveText {
+            let interaction = ImageAnalysisInteraction()
+            interaction.preferredInteractionTypes = .automatic
+            v.addInteraction(interaction)
+            context.coordinator.interaction = interaction
+        }
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        sv.addGestureRecognizer(doubleTap)
+        return sv
     }
 
-    func updateUIView(_ v: UIImageView, context: Context) {
+    func updateUIView(_ sv: LayoutScrollView, context: Context) {
         let c = context.coordinator
+        c.onZoom = onZoom
+        c.layout()
         c.interaction?.selectableItemsHighlighted = highlight
-        guard v.image !== image else { return }
+        guard let v = c.imageView, v.image !== image else { return }
+        // 細かい画像に替えるときは、いまの拡大のまま差し替える（見え方は同じ縦横比）
         v.image = image
+        guard liveText else { return }
         c.interaction?.analysis = nil
         c.task?.cancel()
         c.task = Task { @MainActor in
@@ -385,10 +432,46 @@ private struct LiveTextImage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     @MainActor
-    final class Coordinator {
+    final class Coordinator: NSObject, UIScrollViewDelegate {
         let analyzer = ImageAnalyzer()
         var interaction: ImageAnalysisInteraction?
         var task: Task<Void, Never>?
+        weak var imageView: UIImageView?
+        weak var scrollView: UIScrollView?
+        var onZoom: (Bool) -> Void = { _ in }
+        private var lastBounds: CGSize = .zero
+
+        /// 等倍のとき、画像の枠を画面いっぱいにそろえる（向きや大きさが変わったときも）
+        func layout() {
+            guard let sv = scrollView, let v = imageView else { return }
+            let size = sv.bounds.size
+            guard size != lastBounds, size.width > 0 else { return }
+            lastBounds = size
+            sv.setZoomScale(1, animated: false)
+            v.frame = CGRect(origin: .zero, size: size)
+            sv.contentSize = size
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            let zoomed = scrollView.zoomScale > 1.01
+            if scrollView.isScrollEnabled != zoomed {
+                scrollView.isScrollEnabled = zoomed
+                onZoom(zoomed)
+            }
+        }
+
+        @objc func doubleTapped(_ g: UITapGestureRecognizer) {
+            guard let sv = scrollView, let v = imageView else { return }
+            if sv.zoomScale > 1.01 {
+                sv.setZoomScale(1, animated: true)
+            } else {
+                let p = g.location(in: v)
+                let w = sv.bounds.width / 3, h = sv.bounds.height / 3
+                sv.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
+            }
+        }
     }
 }
 
