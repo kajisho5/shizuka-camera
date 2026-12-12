@@ -93,7 +93,11 @@ else:
     # 審査へのメモ（連絡先は入れない）
     st, rd = call("GET", f"/v1/appStoreVersions/{ver['id']}/appStoreReviewDetail")
     attrs = {"notes": meta["reviewNotes"], "demoAccountRequired": False}
-    if st == 200 and rd.get("data"):
+    if st == 200 and rd.get("data") and rd["data"]["attributes"].get("notes") == meta["reviewNotes"]:
+        st, res = 200, {}
+        print("審査へのメモ：もう同じものが入っている（連絡先が空のあいだは書き直せないので、そのままにする）")
+        filled = all(rd["data"]["attributes"].get(k) for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail"))
+    elif st == 200 and rd.get("data"):
         st, res = call("PATCH", f"/v1/appStoreReviewDetails/{rd['data']['id']}", {"data": {
             "type": "appStoreReviewDetails", "id": rd["data"]["id"], "attributes": attrs}})
         filled = all(rd["data"]["attributes"].get(k) for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail"))
