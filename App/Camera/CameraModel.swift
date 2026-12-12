@@ -66,6 +66,9 @@ final class CameraModel {
     // ビデオ（F2）
     /// 録り始めた時刻（経過時間の表示に使う）。録画中でなければ nil
     private(set) var recordStart: Date?
+    /// 録画を一時停止した時刻（F58。止めていなければ nil）。再開したら、止めていた長さだけ recordStart を後ろへずらす
+    /// （経過時間・通しのタイムコード・録った長さが止めていたあいだを数えないように）
+    private(set) var recordPausedAt: Date?
     /// 録画の開始・終了の処理中（二度押しを防ぐ）
     private(set) var recordBusy = false
     /// 空き容量が少ないときの、録れる残りの分数の見積もり（少なくなければ nil）
@@ -793,6 +796,15 @@ final class CameraModel {
                 show(notice: "処理が重いので、背景のボケを画面に出すのをやめました。撮った写真には付きます")
             } else if s.bokehPreview == .failed {
                 show(notice: "背景のボケを画面に出せませんでした。撮った写真には付きます")
+            }
+        }
+        // 録画の一時停止（F58）：本当に止まった・戻ったとき（録画の delegate）に時刻を合わせる
+        if s.recordingPaused != cam.recordingPaused {
+            if s.recordingPaused {
+                recordPausedAt = Date()
+            } else if let at = recordPausedAt {
+                recordStart = recordStart.map { $0.addingTimeInterval(Date().timeIntervalSince(at)) }
+                recordPausedAt = nil
             }
         }
         cam = s
@@ -1705,6 +1717,13 @@ final class CameraModel {
         })
     }
 
+    /// 録画の一時停止・再開（F58）。止められる録画（MovieFileOutput のふつうのビデオ）のときだけ
+    func toggleRecordPause() {
+        guard cam.recording, cam.recordPausable, !dualRunning else { return }
+        engine.setRecordingPaused(!cam.recordingPaused)
+        if settings.haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
+
     /// 録画中に写真を自動で撮る（F42）。録画中の白い丸のボタンと同じ道を通るので、音は鳴らない
     private func startAutoStill() {
         autoStillTask?.cancel()
@@ -1716,6 +1735,8 @@ final class CameraModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard !Task.isCancelled, let self, self.cam.recording else { return }
+                // 録画を一時停止しているあいだは撮らない（F58）
+                if self.cam.recordingPaused { continue }
                 // 前の写真の仕上げが詰まっているときは、その回は飛ばす（stillDuringRecording も同じ上限で止める）
                 if self.inFlight < Self.maxInFlight { self.stillDuringRecording() }
             }
@@ -1727,8 +1748,10 @@ final class CameraModel {
         autoStillTask = nil
         spaceTask?.cancel()
         spaceTask = nil
-        let takeSeconds = recordStart.map { Date().timeIntervalSince($0) } ?? 0
+        // 一時停止のまま止めたときは、止めていたあいだを数えない（F58）
+        let takeSeconds = recordStart.map { (recordPausedAt ?? Date()).timeIntervalSince($0) } ?? 0
         recordStart = nil
+        recordPausedAt = nil
         recordBusy = false
         screenDimmed = false
         if settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }

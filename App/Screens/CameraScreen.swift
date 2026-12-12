@@ -356,7 +356,7 @@ struct CameraScreen: View {
                 topButtons
             }
             if let start = model.recordStart {
-                ElapsedTime(start: start)
+                ElapsedTime(start: start, pausedAt: model.recordPausedAt)
             }
             if isDocument && model.permission == .allowed {
                 Picker("撮り方", selection: $settings.docAuto) {
@@ -1139,6 +1139,13 @@ struct CameraScreen: View {
                 RecordButton(recording: model.cam.recording, enabled: model.recordEnabled || model.cam.recording) {
                     model.recordPressed()
                 }
+                .overlay(alignment: .trailing) {
+                    // 一時停止（F58）：止められる録画のときだけ、録画のボタンの右に出す（録画のボタンは真ん中のまま）
+                    if model.cam.recording && model.cam.recordPausable {
+                        PauseButton(paused: model.cam.recordingPaused) { model.toggleRecordPause() }
+                            .offset(x: 48 + 10)
+                    }
+                }
             } else {
                 ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
                               burst: settings.burst && settings.timer == 0 && !model.portraitOn && !model.framePhotoOn,
@@ -1436,19 +1443,47 @@ private struct PageStackButton: View {
 /// 録画中の経過時間（赤）。design-spec §2 の S-02（色だけでなく文字で伝える）
 private struct ElapsedTime: View {
     let start: Date
+    /// 一時停止した時刻（F58）。止めているあいだは数字を止め、赤の代わりに灰色の地にする
+    var pausedAt: Date?
 
     var body: some View {
         TimelineView(.periodic(from: start, by: 1)) { ctx in
-            let t = max(0, Int(ctx.date.timeIntervalSince(start)))
-            Text(String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60))
-                .font(.headline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 22)
-                .frame(minHeight: 34)
-                .background(Capsule().fill(Theme.rec))
-                .accessibilityLabel("録画中")
-                .accessibilityValue("\(t / 60) 分 \(t % 60) 秒")
+            let t = max(0, Int((pausedAt ?? ctx.date).timeIntervalSince(start)))
+            HStack(spacing: 6) {
+                if pausedAt != nil {
+                    Image(systemName: "pause.fill")
+                        .font(.subheadline.weight(.bold))
+                }
+                Text(String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60))
+                    .font(.headline.weight(.semibold).monospacedDigit())
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 22)
+            .frame(minHeight: 34)
+            .background(Capsule().fill(pausedAt == nil ? Theme.rec : Theme.surf))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(pausedAt == nil ? "録画中" : "一時停止中")
+            .accessibilityValue("\(t / 60) 分 \(t % 60) 秒")
         }
+    }
+}
+
+/// 録画の一時停止・再開のボタン（F58）。録画のボタンの右に出す
+private struct PauseButton: View {
+    let paused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: paused ? "record.circle" : "pause.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(paused ? Theme.rec : Theme.ink)
+                .rotatesWithDevice()
+                .frame(width: 48, height: 48)
+                .camGlass(Circle(), fallback: Theme.surf, interactive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(paused ? "録画を再開" : "録画を一時停止")
     }
 }
 

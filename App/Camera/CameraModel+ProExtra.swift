@@ -64,7 +64,8 @@ extension CameraModel {
         case .timeOfDay:
             return TimecodeMode.secondsOfDay(date)
         case .run:
-            return settings.timecodeRun + (recordStart.map { date.timeIntervalSince($0) } ?? 0)
+            // 一時停止のあいだ（F58）は進めない
+            return settings.timecodeRun + (recordStart.map { (recordPausedAt ?? date).timeIntervalSince($0) } ?? 0)
         }
     }
 

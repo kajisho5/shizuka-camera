@@ -148,6 +148,10 @@ struct CameraState: Equatable {
     var videoWidth: Int32 = 0
     var videoHeight: Int32 = 0
     var recording = false
+    /// いまの録画を一時停止できるか（F58。MovieFileOutput で録るふつうのビデオだけ）
+    var recordPausable = false
+    /// 録画を一時停止しているか（F58）
+    var recordingPaused = false
     /// 録画に音が入るか（マイクの許可があり、マイクをつないだか）
     var audio = false
 
@@ -2281,17 +2285,28 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
             let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
             self.externalURL = nil
+            // 一時停止（F58）はふつうのビデオだけ（スロー・空間ビデオは録り方が違うので出さない）
+            let pausable = self.state.video?.kind == .normal
             // 受け取りが終わったら控えを消す。エンジンはアプリの間ずっとあるので強く持ってよい
             let rec = MovieRecorder(started: {
                 self.queue.async {
                     self.state.recording = true
+                    self.state.recordPausable = pausable
+                    self.state.recordingPaused = false
                     self.publish()
                 }
                 Task { @MainActor in started() }
+            }, paused: { on in
+                self.queue.async {
+                    self.state.recordingPaused = on
+                    self.publish()
+                }
             }, finished: { result in
                 self.queue.async {
                     self.recorder = nil
                     self.state.recording = false
+                    self.state.recordPausable = false
+                    self.state.recordingPaused = false
                     self.publish()
                 }
                 Task { @MainActor in finished(result) }
@@ -2349,6 +2364,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+        }
+    }
+
+    /// 録画の一時停止・再開（F58）。MovieFileOutput で録っているふつうのビデオだけ。
+    /// 本当に止まった・戻ったかは録画の delegate（didPauseRecordingTo・didResumeRecordingTo）で state に出す
+    /// https://developer.apple.com/documentation/avfoundation/avcapturefileoutput/pauserecording()
+    /// https://developer.apple.com/documentation/avfoundation/avcapturefileoutput/resumerecording()
+    func setRecordingPaused(_ on: Bool) {
+        queue.async {
+            guard self.state.recordPausable, self.movieOutput.isRecording else { return }
+            if on, !self.movieOutput.isRecordingPaused {
+                self.movieOutput.pauseRecording()
+            } else if !on, self.movieOutput.isRecordingPaused {
+                self.movieOutput.resumeRecording()
+            }
         }
     }
 
@@ -3531,15 +3561,29 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
 /// 1 本ごとの録画の受け取り
 private final class MovieRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
     private let started: () -> Void
+    /// 一時停止した（true）・再開した（false）。F58
+    private let paused: (Bool) -> Void
     private let finished: (RecordingResult) -> Void
 
-    init(started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
+    init(started: @escaping () -> Void, paused: @escaping (Bool) -> Void, finished: @escaping (RecordingResult) -> Void) {
         self.started = started
+        self.paused = paused
         self.finished = finished
     }
 
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
         started()
+    }
+
+    // 止めた・戻したのが本当に効いたとき（iOS 18。どのスレッドで呼ばれるかは決まっていない）
+    // https://developer.apple.com/documentation/avfoundation/avcapturefileoutputrecordingdelegate/fileoutput(_:didpauserecordingto:from:)
+    func fileOutput(_ output: AVCaptureFileOutput, didPauseRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        paused(true)
+    }
+
+    // https://developer.apple.com/documentation/avfoundation/avcapturefileoutputrecordingdelegate/fileoutput(_:didresumerecordingto:from:)
+    func fileOutput(_ output: AVCaptureFileOutput, didResumeRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        paused(false)
     }
 
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {

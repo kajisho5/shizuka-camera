@@ -1587,3 +1587,24 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P104 無音（連写）：連写を選んで 3 秒・10 秒押し続けたとき、1 枚も音が鳴らないか（消音スイッチのオン・オフ、音量 0% と 50%）。連写をオフにした 1 枚も鳴らないか。
 - P105 速さ：F57 より前のビルドと比べて、10 秒の連写で撮れた枚数（終わりに出る「〇 枚撮りました」）が増えたか。押し続けている途中でシャッターが薄くなる／戻るのが分かるか。落ちないか。
 - P106 顔のゆがみ補正：0.5 倍で人の顔を画面の端に置いて、オン・オフで撮り比べる。オンのほうが顔の形が自然か、写る範囲が変わるか。オンのときに音が鳴らないか。設定の行が出る機種・出ない機種を記録する。
+
+## F58 録画の一時停止・再開（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- CaptureEngine.startRecording（MovieFileOutput の道）で、ふつうのビデオ（VideoKind.normal）だけ CameraState.recordPausable を true にする（録画が始まった通知のとき）。
+- setRecordingPaused(_:)：セッションのキューで AVCaptureFileOutput.pauseRecording()／resumeRecording()（iOS 18）。isRecordingPaused を見て二重に呼ばない。
+  https://developer.apple.com/documentation/avfoundation/avcapturefileoutput/pauserecording()
+  https://developer.apple.com/documentation/avfoundation/avcapturefileoutput/resumerecording()
+- 本当に止まった・戻ったかは MovieRecorder の fileOutput(_:didPauseRecordingTo:from:)／didResumeRecordingTo（iOS 18）で CameraState.recordingPaused に出す。録画が止まると呼ばれないことがある（Apple の説明）ので、終わりの通知で recordPausable・recordingPaused を false に戻す。
+  https://developer.apple.com/documentation/avfoundation/avcapturefileoutputrecordingdelegate/fileoutput(_:didpauserecordingto:from:)
+- CameraModel：recordingPaused が true になった時刻を recordPausedAt に持ち、false に戻ったら止めていた長さだけ recordStart を後ろへずらす。経過時間（ElapsedTime）・通しのタイムコード・録った長さ（takeSeconds。通しのタイムコードに足す）は止めていたあいだを数えない。録画中の自動の写真は止めているあいだ飛ばす。
+- 画面：録画のボタンに overlay で右に PauseButton（録画のボタンは真ん中のまま）。前後同時（DualCamera）・LUT／写り／シネマティックの録画（LUTMovieWriter）・タイムラプスでは recordPausable が false なので出ない。
+  AVAssetWriter の録画は、止めていたあいだの時刻をずらしてコマを書く作りが要るので今回は入れない。
+- 無音：MovieFileOutput の止める・戻すは録画の開始・終了と同じく音を鳴らさない作りのはずだが未確認。
+
+確かめること（iPhone で）：
+
+- P107 無音：録画中に一時停止・再開を 3 回くり返したとき、音が鳴らないか（消音スイッチのオン・オフ、音量 50%）。
+- P108 ファイル：止めて 5 秒待って再開、を 2 回して止めた 1 本が、写真アプリで止めていたあいだを飛ばした 1 本になっているか。音と絵がずれないか。経過時間の表示と、写真アプリの長さが合うか。4K 60・HDR・ProRes（プロ）・外部ストレージでも同じか。
+- P109 出し分け：スロー・空間ビデオ・シネマティック・タイムラプス・LUT・写り・前後同時の録画中に一時停止のボタンが出ないか。一時停止のまま録画を止めて保存できるか。止めているあいだに録画中の自動の写真が撮られないか。
