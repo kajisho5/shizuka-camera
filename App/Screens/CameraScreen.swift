@@ -799,6 +799,9 @@ struct CameraScreen: View {
                     // 録画中は写りを変えない（軽くしない）ので、待機中だけ出す
                     if model.cam.hot && model.lookActive && !model.cam.recording {
                         WarnBand(text: "端末が熱くなっています。写りを一時的に軽くしています")
+                    } else if model.cam.hot && model.cam.recording {
+                        // 録画中に熱くなったら、止まる前に知らせる（止まったときはそこまでを保存して「録画を止めました」を出す）
+                        WarnBand(text: "端末が熱くなっています。録画が止まることがあります")
                     }
                     if model.cam.locked {
                         chip(Label("AE/AF ロック", systemImage: "lock.fill"))
@@ -1673,7 +1676,7 @@ private struct RecordButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(recording ? "録画を止める" : "録画")
+        .accessibilityLabel(recording ? "録画を止める" : "録画を始める")
     }
 }
 
