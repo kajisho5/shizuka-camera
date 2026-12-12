@@ -41,6 +41,14 @@ enum MicRouter {
         choices().first { $0.id == id }
     }
 
+    /// 内蔵マイクで録るか（内蔵（自動）・内蔵の画面側・カメラ側）。風の音を減らす（F52）は内蔵マイクだけに当てる
+    static func isBuiltIn(_ c: MicChoice) -> Bool {
+        switch c {
+        case .auto, .builtIn: return true
+        case .port, .silent: return false
+        }
+    }
+
     /// アプリが音声の設定を受け持つか（内蔵（自動）・音声なし以外）
     static func needsManualSession(_ c: MicChoice) -> Bool {
         switch c {

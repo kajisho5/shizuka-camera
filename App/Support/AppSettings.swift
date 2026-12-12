@@ -34,6 +34,7 @@ final class AppSettings {
         static let videoKind = "camera.videoKind"
         static let mic = "camera.mic"
         static let mixAudio = "camera.mixAudio"
+        static let windNoise = "camera.windNoise"
         static let lut = "camera.lut"
         static let lutStrengths = "camera.lutStrengths"
         static let dual = "camera.dual"
@@ -115,7 +116,7 @@ final class AppSettings {
         static let all: [String] = [
             onboarded, grid, level, haptic, dim, timer, torch, front, zoom, mode, photoResolution,
             videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
-            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, lut, lutStrengths, dual, dualCorner,
+            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner,
             lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
             numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
             peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
@@ -286,6 +287,8 @@ final class AppSettings {
     var mic: String { didSet { defaults.set(mic, forKey: Key.mic) } }
     /// 音楽を止めずに録画（F50）。オンのとき、録画中もほかのアプリの音（音楽など）を止めない。既定はオフ（いままでどおり止める）
     var mixAudio: Bool { didSet { defaults.set(mixAudio, forKey: Key.mixAudio) } }
+    /// 風の音を減らす（F52）。内蔵マイクで、対応する機種だけ効く。既定はオン（風の音はほとんどの場面で要らないため。音だけに効き、オフにもできる）
+    var windNoise: Bool { didSet { defaults.set(windNoise, forKey: Key.windNoise) } }
     /// 当てている LUT（F15。LUTInfo.id）。nil は「なし」
     var lut: String? { didSet { defaults.set(lut, forKey: Key.lut) } }
     /// LUT ごとの強さ（0〜1）。初めて選んだ LUT は 1（2026-12-10 決定）
@@ -382,7 +385,7 @@ final class AppSettings {
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
             Key.guideLine: GuideLine.thirds.rawValue, Key.triangleTurn: 0, Key.spiralTurn: 0, Key.docAuto: true, Key.numbers: false, Key.location: false,
             Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false, Key.night: false,
-            Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id, Key.mixAudio: false,
+            Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id, Key.mixAudio: false, Key.windNoise: true,
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
             Key.peaking: false, Key.proTracking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
             Key.zebraLevel: 95, Key.videoMeter: VideoMeter.waveform.rawValue, Key.lutLogMode: LUTLogMode.monitor.rawValue,
@@ -479,6 +482,7 @@ final class AppSettings {
         videoKind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal
         mic = defaults.string(forKey: Key.mic) ?? MicChoice.auto.id
         mixAudio = defaults.bool(forKey: Key.mixAudio)
+        windNoise = defaults.bool(forKey: Key.windNoise)
         lut = defaults.string(forKey: Key.lut)
         lutStrengths = (defaults.dictionary(forKey: Key.lutStrengths) as? [String: Double]) ?? [:]
         dual = defaults.bool(forKey: Key.dual)
@@ -544,7 +548,7 @@ final class AppSettings {
         audioMeter = d.audioMeter; audioReference = d.audioReference; timecode = d.timecode
         fileNaming = d.fileNaming; videoDestination = d.videoDestination; proxy = d.proxy; slateInFile = d.slateInFile
         desqueeze = d.desqueeze; assignButtons = d.assignButtons
-        videoKind = d.videoKind; mic = d.mic; mixAudio = d.mixAudio; lut = d.lut; lutStrengths = d.lutStrengths
+        videoKind = d.videoKind; mic = d.mic; mixAudio = d.mixAudio; windNoise = d.windNoise; lut = d.lut; lutStrengths = d.lutStrengths
         lookBody = d.lookBody; lookLens = d.lookLens; lookStrengths = d.lookStrengths; lookLensSide = d.lookLensSide
         eraDate = d.eraDate; portrait = d.portrait; portrait48 = d.portrait48; cinematic4K = d.cinematic4K
         proLens = d.proLens; proPhoto48 = d.proPhoto48; peaking = d.peaking; zebra = d.zebra; proTracking = d.proTracking
@@ -591,7 +595,7 @@ final class AppSettings {
                        videoResolution: video.resolution.rawValue, videoFps: video.fps, videoHDR: video.hdr,
                        safeZone: safeZone.rawValue, docAuto: docAuto,
                        aspect: aspect.rawValue, raw: raw, burst: burst,
-                       videoLog: video.log, videoKind: videoKind.rawValue, mic: mic, mixAudio: mixAudio,
+                       videoLog: video.log, videoKind: videoKind.rawValue, mic: mic, mixAudio: mixAudio, windNoise: windNoise,
                        lut: lut, lutStrength: lut.map(lutStrength), dual: dual, dualCorner: dualCorner.rawValue,
                        lookBody: lookBody?.rawValue, lookLens: lookLens?.rawValue,
                        lookBodyStrength: lookBody.map(lookStrength), lookLensStrength: lookLens.map(lookStrength),
@@ -628,6 +632,8 @@ final class AppSettings {
         mic = c.mic ?? MicChoice.auto.id
         // 音楽を止めずに録画（F50）。F50 より前のアプリが渡した設定には無いので、そのときは既定（止める）
         mixAudio = c.mixAudio ?? false
+        // 風の音を減らす（F52）。F52 より前のアプリが渡した設定には無いので、そのときは既定（オン）
+        windNoise = c.windNoise ?? true
         lut = c.lut
         if let id = c.lut, let st = c.lutStrength { lutStrengths[id] = st }
         lookBody = c.lookBody.flatMap(BodyLook.init(rawValue:))

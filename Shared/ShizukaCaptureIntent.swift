@@ -44,6 +44,8 @@ struct CaptureContext: Codable, Sendable, Equatable {
     var mic: String?
     /// 音楽を止めずに録画（F50）
     var mixAudio: Bool?
+    /// 風の音を減らす（F52）
+    var windNoise: Bool?
     /// LUT（F15）。ロック中は内蔵の LUT だけ読める（読み込んだ LUT はアプリの中にあるため）
     var lut: String?
     var lutStrength: Double?

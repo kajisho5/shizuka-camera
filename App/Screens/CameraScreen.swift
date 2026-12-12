@@ -160,6 +160,7 @@ struct CameraScreen: View {
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
         .onChange(of: settings.mixAudio) { _, _ in model.mixAudioChanged() }
+        .onChange(of: settings.windNoise) { _, _ in model.windNoiseChanged() }
         .onChange(of: settings.distortionCorrection) { _, _ in model.applyConfig() }
         // レンズの汚れの検出（F38）
         .onChange(of: settings.smudgeNotice) { _, _ in model.applyConfig() }

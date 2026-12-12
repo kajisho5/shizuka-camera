@@ -135,6 +135,7 @@ final class CameraModel {
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
                              raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: settings.mixAudio,
+                             windNoise: settings.windNoise && MicRouter.isBuiltIn(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
@@ -531,7 +532,8 @@ final class CameraModel {
             // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             engine.stop { [weak self] in
                 guard let self, self.dualRunning else { return }
-                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: self.settings.mixAudio) { [weak self] why in
+                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: self.settings.mixAudio,
+                                windNoise: self.settings.windNoise && MicRouter.isBuiltIn(mic)) { [weak self] why in
                     guard let self else { return }
                     self.show(notice: why)
                     self.settings.dual = false

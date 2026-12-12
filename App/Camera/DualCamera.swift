@@ -60,6 +60,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private let audioOut = AVCaptureAudioDataOutput()
     private var configured = false
     private var micInput: AVCaptureDeviceInput?
+    /// 風の音を減らす（F52）。内蔵マイクのときだけ true
+    private var windNoise = false
     private var state = CameraState()
 
     private let lock = NSLock()
@@ -222,7 +224,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     // MARK: - 開始・停止
 
     /// 動かす。失敗したら理由の文を返す（メインスレッド）
-    func start(withAudio: Bool, manualAudio: Bool, mixAudio: Bool, failed: @escaping @MainActor (String) -> Void) {
+    func start(withAudio: Bool, manualAudio: Bool, mixAudio: Bool, windNoise: Bool, failed: @escaping @MainActor (String) -> Void) {
         sessionQueue.async {
             if !self.configured {
                 if let why = self.configure() {
@@ -234,7 +236,9 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
             // 音楽を止めずに録画（F50）。ふつうのカメラと同じ（CaptureEngine）
             self.session.configuresApplicationAudioSessionToMixWithOthers = mixAudio
+            self.windNoise = windNoise
             self.setAudio(withAudio)
+            self.applyWindNoise()
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
             self.state.audio = self.micInput != nil
@@ -378,9 +382,25 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         sessionQueue.async {
             guard self.configured else { return }
             self.setAudio(withAudio)
+            self.applyWindNoise()
             self.state.audio = self.micInput != nil
             self.publish()
         }
+    }
+
+    /// 風の音を減らす（F52）を切り替える。動いたまま、つないでいるマイクに当てる
+    func setWindNoise(_ on: Bool) {
+        sessionQueue.async {
+            self.windNoise = on
+            self.applyWindNoise()
+        }
+    }
+
+    /// つないでいるマイクに風の音を減らす設定を当てる（sessionQueue の上で）。対応しない入力では何もしない
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iswindnoiseremovalenabled （iOS 18）
+    private func applyWindNoise() {
+        guard let micInput, micInput.isWindNoiseRemovalSupported else { return }
+        if micInput.isWindNoiseRemovalEnabled != windNoise { micInput.isWindNoiseRemovalEnabled = windNoise }
     }
 
     /// マイクをつなぐ・外す（sessionQueue の上で）

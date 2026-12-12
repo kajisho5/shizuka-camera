@@ -272,7 +272,7 @@ enum SiteLinks {
     static let privacy = URL(string: "https://shizuka-camera.seventh-well.com/privacy")!
 }
 
-/// 録音（F50）：音楽を止めずに録画
+/// 録音（F50・F52）：音楽を止めずに録画・風の音を減らす
 private struct SoundSection: View {
     @Bindable var settings: AppSettings
     let recording: Bool
@@ -281,10 +281,12 @@ private struct SoundSection: View {
         Section {
             Toggle("音楽を止めずに録画", isOn: $settings.mixAudio)
                 .disabled(recording)
+            Toggle("風の音を減らす", isOn: $settings.windNoise)
+                .disabled(recording)
         } header: {
             Text("録音")
         } footer: {
-            Text("オンにすると、ほかのアプリの音楽などを止めずに録画します。その音もマイクに入ります。録画中は切り替えられません。")
+            Text("「音楽を止めずに録画」をオンにすると、ほかのアプリの音楽などを止めずに録画します。その音もマイクに入ります。「風の音を減らす」は内蔵マイクで録るときに効きます（対応する機種だけ）。録画中は切り替えられません。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }

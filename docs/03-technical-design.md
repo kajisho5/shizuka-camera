@@ -1392,6 +1392,24 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P84 無音：AirPods を選んだまま写真・録画の開始と終了で、端末からも AirPods からも音が鳴らないか。
 - P85 外す：録画していないときに AirPods を外すと内蔵に戻って知らせが出るか。前のビルドで AirPods を選んでいた人が、このビルドで内蔵に戻ったら知らせが出るか。
 
+## F52 風の音を減らす（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.windNoise（"camera.windNoise"、既定オン。最初に戻す・CaptureContext.windNoise も）。
+- AVCaptureDeviceInput.isWindNoiseRemovalSupported を見て、対応するときだけ isWindNoiseRemovalEnabled を設定する（iOS 18）。
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iswindnoiseremovalenabled
+  資料には説明文が無く、どの録り方で対応するか（1ch の録音で対応するか）は書かれていない。対応しなければ何もしない。
+- 内蔵マイクだけ：CaptureConfig.windNoise を「設定がオン かつ 内蔵マイク（MicRouter.isBuiltIn：内蔵（自動）・画面側・カメラ側）」にする。
+- CaptureEngine：マイクをつないだ直後（組み直しのときと、許可が出たあとの refreshAudio）に当てる。
+  DualCamera：start とマイクのつなぎ直しで当て、設定を変えたときは動いたまま当てる（setWindNoise）。
+
+確かめること（iPhone で）：
+
+- P86 効くか：外で風のあるときに、オンとオフで録り比べる。オンでボコボコという音が減るか、声が不自然になっていないか。前後同時・LUT を当てた録画でも。
+- P87 対応：この機種で効いているかはアプリの画面に出ない。オンとオフで音が変わらなければ、対応していない（または 1ch の録音では効かない）と見て、docs/03 に書く。
+- P88 無音：オン・オフどちらでも、録画の開始と終了で音が鳴らないか。
+
 ## F45 パノラマ（2026-12-12。実装した。実機での確認待ち）
 
 作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：

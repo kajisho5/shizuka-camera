@@ -1085,6 +1085,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 detachAudio()
             } else {
                 attachAudioIfAllowed()
+                setWindNoise(c.windNoise)
             }
         } else {
             detachAudio()
@@ -2136,6 +2137,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.audio = false
     }
 
+    /// 風の音を減らす（F52。iOS 18）。対応する入力（内蔵マイク）だけ。beginConfiguration の中で呼ぶ
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/iswindnoiseremovalsupported
+    private func setWindNoise(_ on: Bool) {
+        guard let audioInput, audioInput.isWindNoiseRemovalSupported else { return }
+        if audioInput.isWindNoiseRemovalEnabled != on { audioInput.isWindNoiseRemovalEnabled = on }
+    }
+
     private func attachAudioIfAllowed() {
         defer { state.audio = audioInput != nil }
         guard audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
@@ -2151,6 +2159,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard self.state.mode == .video, !self.isRecording, self.config?.noAudio != true else { return }
             self.session.beginConfiguration()
             self.attachAudioIfAllowed()
+            if let c = self.config { self.setWindNoise(c.windNoise) }
             self.session.commitConfiguration()
             self.publish()
         }

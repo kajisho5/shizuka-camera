@@ -202,6 +202,8 @@ struct CaptureConfig: Equatable {
     var manualAudio = false
     /// 録画中もほかのアプリの音を止めない（F50）
     var mixAudio = false
+    /// 風の音を減らす（F52）。内蔵マイクで録るときだけ true にする
+    var windNoise = false
     /// LUT を当てる（F15）。中身と強さは CaptureEngine.setLUT で渡す（強さを変えても組み直さない）
     var lut = false
     /// ポートレート（F19）。奥行きを一緒に取れるカメラ（背面は 2 つのカメラ、前面は TrueDepth）で撮る
