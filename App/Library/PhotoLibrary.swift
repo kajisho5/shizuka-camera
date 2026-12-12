@@ -216,6 +216,8 @@ final class PhotoLibrary: @unchecked Sendable {
                 // 置き場に移す（下）
             }
         }
+        // はじめから置き場に書いた録画（L6）は、そのまま残す
+        if store.contains(url) { return }
         do {
             try store.move(video: url)
         } catch {

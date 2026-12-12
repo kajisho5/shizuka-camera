@@ -54,11 +54,23 @@ struct ShizukaCameraApp: App {
 
     private func importLocked() {
         Task {
-            if await LockedImport.run(model.library) > 0 {
+            let out = await LockedImport.run(model.library)
+            if out.moved > 0 {
                 await model.loadLatestThumbnail()
+            }
+            if out.unreadable > 0 {
+                model.show(notice: "ロック中に撮ったビデオ \(out.unreadable) 本は読めなかったので、ファイルアプリの「Sotto」→「保存できなかったビデオ」に移しました", seconds: 8)
+            }
+            // 許可が無いことは、アプリを開いているあいだ 1 回だけ知らせる（開くたびに出さない。L7）
+            if out.denied, !Self.deniedNoticeShown {
+                Self.deniedNoticeShown = true
+                model.show(notice: "ロック中に撮った分を写真アプリに入れられません。設定アプリで写真への保存を許可してください", seconds: 8)
             }
         }
     }
+
+    /// ロック中に撮った分を入れられない（許可が無い）ことを知らせたか（L7）
+    @MainActor private static var deniedNoticeShown = false
 
     private func handleLocked(_ activity: NSUserActivity) {
         if let s = activity.userInfo?[LockedRequest.urlKey] as? String, let url = URL(string: s) {

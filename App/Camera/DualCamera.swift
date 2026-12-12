@@ -158,8 +158,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             guard let self else { return }
             let reset = (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
             self.sessionQueue.async {
-                if reset, self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                // 止まったら録画を閉じてそこまでを保存し、止まる前のコマを捨てる（L1）
+                if !self.session.isRunning { self.closeRecording(note: CaptureEngine.stoppedNote) }
+                // アプリが同時撮影を使っているときは 1 回だけ動かし直す（L4）
+                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
                 self.state.running = self.session.isRunning
+                if !reset, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
                 self.publish()
             }
         })
@@ -170,6 +174,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
             let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(CaptureEngine.interruptionText)
             self.sessionQueue.async {
+                // コマが来なくなるだけで録画は閉じないので、ここで閉じてそこまでを保存する（L1。CaptureEngine と同じ）
+                self.closeRecording(note: CaptureEngine.interruptedNote)
                 self.state.running = false
                 self.state.interruption = why
                 self.publish()
@@ -254,8 +260,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// 録画を始めるときに、自動の色をいまの色で固定する（sessionQueue の上で）。
     /// 倍率の値は渡さず、いまの値のまま固定する方式（locked）なので、倍率が範囲の外で例外になることはない
     private func lockWhiteBalanceForRecording() {
-        wbLockedByRecording = []
-        guard lockWBOnRecord else { return }
+        // 録っている途中に重ねて呼ばれたとき（L10）、固定した控えを消さない（消すと、録画のあとで色を自動に戻せない）
+        guard wbLockedByRecording.isEmpty, lockWBOnRecord else { return }
         for d in devices where d.whiteBalanceMode == .continuousAutoWhiteBalance && d.isWhiteBalanceModeSupported(.locked) {
             do {
                 try d.lockForConfiguration()
@@ -387,6 +393,14 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
     }
 
+    /// カメラが止まったとき：録画中ならそこまでを保存し、止まる前のコマを捨てる（sessionQueue の上で呼ぶ。L1）
+    private func closeRecording(note: String) {
+        queue.async {
+            if self.recording { self.writer?.finish(note: note) }
+        }
+        forgetFrames(before: CMClockGetTime(session.synchronizationClock ?? CMClockGetHostTimeClock()))
+    }
+
     /// 持っているコマを捨て、time より前のコマを使わないようにする（C2）
     private func forgetFrames(before time: CMTime) {
         queue.async {
@@ -481,7 +495,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     /// 端末の熱の状態を見る（F19）。上がったら写りを軽くして、画面に注意を出す。
-    /// 写りを当てた録画は途中で軽くせず、続けられないほど熱くなったら、そこまでを保存して止める
+    /// 録画は途中で軽くせず、続けられないほど熱くなったら、そこまでを保存して止める
     private func observePressure(_ device: AVCaptureDevice) {
         pressureObservation = device.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
             let level = d.systemPressureState.level
@@ -490,9 +504,9 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             guard let self else { return }
             self.lock.lock()
             self.light = hot
-            let hasLook = self.body != nil
             self.lock.unlock()
-            if stop, hasLook {
+            // 同時撮影の録画はどれも 2 つのカメラを動かし合成するので、写りの有無にかかわらず止めて保存する（L1）
+            if stop {
                 self.queue.async {
                     if self.recording { self.writer?.finish(note: CaptureEngine.heatStopNote) }
                 }
@@ -931,7 +945,11 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             // 録画を始めたら色を固定する（F37。自動のときだけ）
             self.lockWhiteBalanceForRecording()
             self.queue.async {
-                guard !self.recording else { return }
+                guard !self.recording else {
+                    // もう録っている：黙って返すと画面の「準備中」が戻らないので、断ったことを返す（L10）
+                    Task { @MainActor in finished(.failure("録画の準備ができていません")) }
+                    return
+                }
                 self.recording = true
                 let audio = withAudio ? self.audioOut.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
                 self.lock.lock()
@@ -948,6 +966,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 // 縦向きのコマをそのまま記録する（回さない）
                 self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, dropAction: dropAction, onDrop: {
                     self.notice(CaptureEngine.dropNote)
+                }, onAudioChanged: {
+                    self.notice(audioChangedNote)
                 }, started: {
                     self.sessionQueue.async {
                         self.state.recording = true

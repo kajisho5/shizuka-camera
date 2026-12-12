@@ -2538,11 +2538,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     self.bestShot.cancel(because: "カメラが止まった")
                     self.panorama.cancel(because: "カメラが止まった")
                 }
-                // メディアの仕組みが作り直されたときは動かし直す（アプリがカメラを使っているときだけ）
-                if err?.code == .mediaServicesWereReset, self.wantsRunning, !self.session.isRunning {
+                // LUT・写りの録画とタイムラプス（AVAssetWriter）は、カメラが止まるとコマが来なくなるだけで閉じない。
+                // 中断と同じく、ここで閉じてそこまでを保存する（L4）
+                if !self.session.isRunning {
+                    if self.lutRecording { self.lut.stopRecording(note: Self.stoppedNote) }
+                    if self.timelapseRecording { self.timelapse.stop(note: Self.stoppedNote) }
+                }
+                // アプリがカメラを使っているときは 1 回だけ動かし直す（メディアの仕組みの作り直し、それ以外のエラーとも）
+                if self.wantsRunning, !self.session.isRunning {
                     self.session.startRunning()
                 }
                 self.state.running = self.session.isRunning
+                // 作り直し以外のエラーで動かし直せなかったときは、理由を画面に出す（L4）
+                if err?.code != .mediaServicesWereReset, !self.session.isRunning {
+                    self.state.interruption = Self.runtimeStopText
+                }
                 self.publish()
             }
         }
@@ -2586,6 +2596,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// カメラが中断されて、自前で書いている録画を閉じたときの知らせ（A2）
     static let interruptedNote = "カメラが中断されたので、そこまでを保存しました。"
+    /// カメラがエラーで止まって、自前で書いている録画を閉じたときの知らせ（L4）
+    static let stoppedNote = "カメラが止まったので、そこまでを保存しました。"
+    /// カメラがエラーで止まり、動かし直せなかったときの画面の 1 行（L4）
+    static let runtimeStopText = "カメラが止まりました。もう一度開いてください"
 
     /// 中断の理由を画面の 1 行にする。アプリが裏へ回ったとき（画面に見えない）と分からない理由は nil
     /// 前後同時撮影（DualCamera）でも使う
@@ -2755,8 +2769,20 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 Task { @MainActor in finished(.failure(reason)) }
                 return
             }
-            // 外部ストレージ（F29）を選んでいれば、そこへ直接録る
-            let url = self.externalURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+            // 外部ストレージ（F29）を選んでいれば、そこへ直接録る。ロック中の拡張では置き場へ直接録る（L6）
+            let url: URL
+            if let ext = self.externalURL {
+                url = ext
+            } else if let make = self.recordingURL {
+                do {
+                    url = try make()
+                } catch {
+                    Task { @MainActor in finished(.failure("録画の置き場を作れませんでした（\(error.localizedDescription)）")) }
+                    return
+                }
+            } else {
+                url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
+            }
             self.externalURL = nil
             // 一時停止（F58）はふつうのビデオだけ（スロー・空間ビデオは録り方が違うので出さない）
             // 写り・LUT を当てないシネマティック（MovieFileOutput で録る。D1）も止められる。あとからピント直し（F61）は確かめていないので出さない
@@ -2815,6 +2841,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lut.startRecording(to: url, captureAngle: angle, withAudio: withAudio, dropAction: dropAction, onDrop: {
             self.queue.async {
                 self.announce(Self.dropNote)
+                self.publish()
+            }
+        }, onAudioChanged: {
+            self.queue.async {
+                self.announce(audioChangedNote)
                 self.publish()
             }
         }, started: {
@@ -3138,6 +3169,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 録画中の静止画（F19）：写りを当てて記録しているコマを、画面のまま HEIF にする。メインスレッドで受け取る
     func snapshotRecording(_ done: @escaping @MainActor (Data?) -> Void) {
         lut.snapshot { data in Task { @MainActor in done(data) } }
+    }
+
+    /// ロック中の拡張の録画の書き先を作るもの（L6。キューの上で触る）。nil なら一時フォルダに書く
+    private var recordingURL: (@Sendable () throws -> URL)?
+
+    /// 録画の書き先を拡張の置き場にする（L6。ロック中の拡張だけ。ロック中は LUT・写りの録画とタイムラプスを出さないので、ふつうの録画だけ）
+    func setRecordingDirectory(_ make: (@Sendable () throws -> URL)?) {
+        queue.async { self.recordingURL = make }
     }
 
     /// 次の録画の保存先を外部ストレージにする（F29）。startRecording の直前に呼ぶ。LUT・写りを当てる録画（AVAssetWriter）には使わない

@@ -43,7 +43,15 @@ final class CameraModel {
     /// ロック中の拡張から開いたアプリで、ビューアを出してほしいとき true
     var wantsViewer = false
 
-    private(set) var cam = CameraState()
+    private(set) var cam = CameraState() {
+        didSet {
+            // カメラが止まったら（中断・裏へ回った・エラー）タイマーをやめる。止まったカメラでは撮れない（L11）
+            if oldValue.running, !cam.running, countdown != nil {
+                cancelCountdown()
+                show(notice: "カメラが止まったので、タイマーをやめました")
+            }
+        }
+    }
     /// 記録の向き（写真・ビデオを録る向きと同じ値。90 が縦持ち、0・180 が横持ち）。構図の線と枠（F32）を回すのに使う
     private(set) var captureAngle: Double = 90
     /// いまの記録が横向きか。前後同時撮影（F16）はいつも縦で録るので縦
@@ -55,8 +63,19 @@ final class CameraModel {
     private(set) var permission: Permission = .unknown
     /// 直近の写真のサムネイル（無ければ空の枠）
     private(set) var thumbnail: UIImage?
-    /// 仕上げ中（撮ってから保存が終わるまで）の枚数
-    private(set) var inFlight = 0
+    /// 仕上げ中（撮ってから保存が終わるまで）の枚数。0 から 1 になったら裏で動き続ける仕事を始め、0 に戻ったら終える
+    /// （仕上げの途中でアプリが裏へ回っても、保存まで終える。L8）
+    private(set) var inFlight = 0 {
+        didSet {
+            if oldValue == 0, inFlight > 0, photoBackgroundEnd == nil {
+                photoBackgroundEnd = host.beginBackgroundWork("写真の保存")
+            } else if inFlight == 0, let end = photoBackgroundEnd {
+                photoBackgroundEnd = nil
+                end()
+            }
+        }
+    }
+    @ObservationIgnored private var photoBackgroundEnd: (@MainActor () -> Void)?
     /// 撮れたときの合図（画面を一瞬暗くする）を出す回数。変わるたびに画面が反応する
     private(set) var flashCount = 0
     /// ピントの枠（画面の座標）と、出した時刻
@@ -374,7 +393,7 @@ final class CameraModel {
     }
 
     /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
-    /// シネマティックビデオ・前後同時撮影。ロック中の拡張でも出す（ポートレートとシネマティックは拡張に無い）。
+    /// シネマティックビデオ・前後同時撮影。ロック中の拡張では写真だけ出す（ポートレートとシネマティックは拡張に無い。ビデオは L13）。
     /// スロー・空間ビデオ・書類・計算のもと（カーネル）を読めない機種では出さない（docs/02 F19 の表）
     var lookAllowed: Bool {
         guard LookKernels.shared != nil else { return false }
@@ -383,6 +402,8 @@ final class CameraModel {
             // 夜（重ね撮り。F41）・長時間露光（F43）のあいだは使わない（重ねた画に当てる作りにしていない）
             return portraitOn || (!rawOn && !bayerOn && !framePhotoOn)
         case .video:
+            // ロック中の拡張では写りの録画（AVAssetWriter）を出さない（拡張のメモリで重い。夜・パノラマと同じ扱い。L13）
+            if host.locked { return false }
             // シネマティックビデオは 30fps の SDR なので、写りを当てられる（あとからピント直しの形（F61）では当てない）
             if cinematicOn { return !cinematicRefocusOn }
             guard settings.videoKind == .normal else { return false }
@@ -568,7 +589,8 @@ final class CameraModel {
         guard proActive else { return false }
         switch settings.mode {
         case .photo: return !rawOn && !bayerOn && !framePhotoOn
-        case .video: return settings.videoKind == .normal || (cinematicOn && !cinematicRefocusOn)
+        // ロック中の拡張では LUT の録画（AVAssetWriter）を出さない（L13）
+        case .video: return !host.locked && (settings.videoKind == .normal || (cinematicOn && !cinematicRefocusOn))
         case .document: return false
         }
     }
@@ -607,7 +629,8 @@ final class CameraModel {
     var dualAvailable: Bool {
         guard DualCamera.isSupported else { return false }
         switch settings.mode {
-        case .video: return settings.videoKind == .normal
+        // ロック中の拡張では同時撮影を出さない（2 つのカメラと合成は拡張のメモリで重い。L13）
+        case .video: return settings.videoKind == .normal && !host.locked
         case .photo: return !portraitOn && !panoramaOn && !host.locked
         case .document: return false
         }
@@ -896,6 +919,18 @@ final class CameraModel {
         self.settings = settings
         self.host = host
         library.lockedStore = lockedStore
+        // 前に落ちたときなどに一時フォルダに残った録画を、ファイルアプリへ移す（L12）。起動したばかりで録画はしていない
+        if !host.locked {
+            Task.detached(priority: .utility) { [weak self] in
+                let n = CameraModel.rescueStaleRecordings()
+                guard n > 0 else { return }
+                await self?.show(notice: "前に保存できなかったビデオ \(n) 本を、ファイルアプリの「Sotto」→「保存できなかったビデオ」に移しました", seconds: 8)
+            }
+        }
+        // ロック中の拡張は、録画を置き場へ直接書く（拡張が途中で終わらされても、書いた所まで残る。L6）
+        if let lockedStore {
+            engine.setRecordingDirectory { try lockedStore.newVideoURL() }
+        }
         engine.onState = { [weak self] s in
             guard let self, !self.dualRunning else { return }
             self.apply(s)
@@ -1277,12 +1312,20 @@ final class CameraModel {
             cancelNight()
             return
         }
-        guard shutterEnabled else { return }
+        guard shutterEnabled, !photoStoreBlocked() else { return }
         if settings.timer > 0 {
             startCountdown(settings.timer)
         } else {
             takePhoto()
         }
+    }
+
+    /// 写真アプリへの保存を断られていれば、撮らずに知らせる（撮っても残らないため。ビデオの canStore と同じ。L9）
+    private func photoStoreBlocked() -> Bool {
+        refreshSaveStatus()
+        guard photoSaveDenied else { return false }
+        show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
+        return true
     }
 
     private func startCountdown(_ seconds: Int) {
@@ -1297,6 +1340,11 @@ final class CameraModel {
             }
             guard let self, !Task.isCancelled else { return }
             self.countdown = nil
+            // 数えているあいだに撮れない状態（カメラが止まった・仕上げが詰まった）になっていたら撮らない（L11）
+            guard self.shutterEnabled else {
+                self.show(notice: "いまは撮れないので、タイマーをやめました")
+                return
+            }
             self.takePhoto()
         }
     }
@@ -1319,6 +1367,7 @@ final class CameraModel {
     func burstBegin() {
         // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
         guard settings.mode == .photo, !portraitOn, !framePhotoOn, !dualRunning, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        guard !photoStoreBlocked() else { return }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1862,7 +1911,7 @@ final class CameraModel {
     /// 開いた手のひらを 0.5 秒見せたとき：タイマー（設定の秒数、0 なら 3 秒）を始める。撮っている途中・タイマー中は何もしない
     private func handSignaled() {
         guard handTimerWanted, cam.handSignal, countdown == nil, burstCount == nil, nightProgress == nil,
-              !bestShotBusy, shutterEnabled else { return }
+              !bestShotBusy, shutterEnabled, !photoStoreBlocked() else { return }
         let seconds = settings.timer > 0 ? settings.timer : 3
         if settings.haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         show(notice: "手のひらを見つけました。\(seconds) 秒後に撮ります", seconds: 2)
@@ -2095,7 +2144,14 @@ final class CameraModel {
         }
     }
 
-    private func recordingFinished(_ result: RecordingResult) async {
+    private func recordingFinished(_ original: RecordingResult) async {
+        var result = original
+        if lowSpaceStopped {
+            lowSpaceStopped = false
+            if case .recorded(let url, let note) = original {
+                result = .recorded(url, note: [note, Self.lowSpaceStopNote].compactMap { $0 }.joined(separator: "\n"))
+            }
+        }
         // 保存（写真アプリ・外部ストレージ）が終わったら、裏で動き続ける仕事を終える（A3）
         let backgroundEnd = recordBackgroundEnd
         recordBackgroundEnd = nil
@@ -2274,7 +2330,18 @@ final class CameraModel {
         guard let rate = bytesPerSecond, rate > 0, let free = freeSpace() else { return }
         let minutes = Double(free) / rate / 60
         lowSpaceMinutes = minutes < Self.lowSpaceThresholdMinutes ? Int(minutes) : nil
+        // 本体に録っていて空きが残りわずかになったら、書けなくなる前に止めて保存する（外部ストレージへの録画は本体の空きと関係ない。L3）
+        if cam.recording, externalRecording == nil, free < Self.stopRecordingFreeBytes, !recordBusy {
+            lowSpaceStopped = true
+            recordPressed()
+        }
     }
+
+    /// 録画を止める本体の空き（L3）
+    static let stopRecordingFreeBytes: Int64 = 300 * 1024 * 1024
+    /// 空きが少ないので録画を止めた（保存したあとで知らせる。L3）
+    @ObservationIgnored private var lowSpaceStopped = false
+    static let lowSpaceStopNote = "空きが少ないので録画を止めて保存しました"
 
     /// 空き容量。問い合わせはメインスレッドを止めないように別のスレッドで、10 秒に 1 回まで（C5）。
     /// 返すのは直近に読めた値（まだ読めていなければ nil）。古ければ読み直しを始める
@@ -2298,6 +2365,23 @@ final class CameraModel {
 
     /// 空き容量を読み直す間隔（秒）
     static let freeSpaceInterval = 10.0
+
+    /// 一時フォルダに残った録画（shizuka-*.mov）を「保存できなかったビデオ」へ移す。中身が空のものは消す。移した数を返す（L12）
+    nonisolated private static func rescueStaleRecordings() -> Int {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let files = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        var moved = 0
+        for url in files where url.lastPathComponent.hasPrefix("shizuka-") && url.pathExtension == "mov" {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if size == 0 {
+                try? fm.removeItem(at: url)
+                continue
+            }
+            if (try? VideoFiles.moveTo(url, folder: "保存できなかったビデオ", name: url.lastPathComponent)) != nil { moved += 1 }
+        }
+        return moved
+    }
 
     nonisolated private static func freeBytes() -> Int64? {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())

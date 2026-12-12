@@ -22,6 +22,17 @@ struct LockedStore: Sendable {
         try FileManager.default.moveItem(at: url, to: directory.appendingPathComponent(Self.newName(Self.videoExtension)))
     }
 
+    /// 録画をはじめから書く先（L6）。拡張が途中で終わらされても、書いた所までのファイルが置き場に残り、アプリが取り込める
+    func newVideoURL() throws -> URL {
+        try ensureDirectory()
+        return directory.appendingPathComponent(Self.newName(Self.videoExtension))
+    }
+
+    /// url がこの置き場の中のファイルか
+    func contains(_ url: URL) -> Bool {
+        url.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path
+    }
+
     /// 写真アプリに入れたものの識別子を 1 行ずつ足す
     func append(assetID: String) throws {
         try ensureDirectory()

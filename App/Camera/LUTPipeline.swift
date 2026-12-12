@@ -366,6 +366,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
     /// 録画を始める。angle は録る向き（RotationCoordinator の水平の角度）。結果は finished で返す（キューの上）
     func startRecording(to url: URL, captureAngle: CGFloat, withAudio: Bool, dropAction: DropAction, onDrop: @escaping () -> Void,
+                        onAudioChanged: @escaping () -> Void,
                         started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         queue.async {
             let audio = withAudio ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov) : nil
@@ -381,7 +382,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             self.recordingDate = look.date ? EraDate.text(for: Date()) : nil
             let effect = look.isEmpty ? "LUT" : cube == nil ? "写り" : "写りと LUT"
             self.writer = LUTMovieWriter(url: url, rotation: captureAngle - 90, audioSettings: audio, effect: effect,
-                                         dropAction: dropAction, onDrop: onDrop,
+                                         dropAction: dropAction, onDrop: onDrop, onAudioChanged: onAudioChanged,
                                          started: started, finished: { result in
                 self.queue.async {
                     self.writer = nil
@@ -462,9 +463,14 @@ final class LUTMovieWriter {
     /// コマが落ちたときの動き（F37）と、録画中に知らせるとき 1 回だけ呼ぶもの（書き込みのキューの上で呼ぶ）
     private let dropAction: DropAction
     private let onDrop: (() -> Void)?
+    /// 録画の途中でマイクの音の形式（サンプルレート・チャンネル数）が変わったとき、1 回だけ呼ぶ（L5）
+    private let onAudioChanged: (() -> Void)?
+    /// 最初に届いた音の形式。違う形式の音を書くと書き手が失敗するので、変わったらそこからの音は書かない（L5）
+    private var audioFormat: (rate: Double, channels: UInt32)?
+    private var audioChanged = false
 
     init(url: URL, rotation: CGFloat, audioSettings: [String: Any]?, effect: String = "LUT",
-         dropAction: DropAction = .notify, onDrop: (() -> Void)? = nil,
+         dropAction: DropAction = .notify, onDrop: (() -> Void)? = nil, onAudioChanged: (() -> Void)? = nil,
          started: @escaping () -> Void, finished: @escaping (RecordingResult) -> Void) {
         self.url = url
         self.rotation = rotation
@@ -472,6 +478,7 @@ final class LUTMovieWriter {
         self.effect = effect
         self.dropAction = dropAction
         self.onDrop = onDrop
+        self.onAudioChanged = onAudioChanged
         self.started = started
         self.finished = finished
     }
@@ -520,6 +527,8 @@ final class LUTMovieWriter {
             pool = p
             // 書き手の準備（数十〜数百ミリ秒）のあいだにカメラが捨てたコマは、記録の始まりより前なので数えない。
             // そのため記録は、準備が終わったあとの次のコマから始める（appendVideo）
+            // 2 秒ごとに断片を書く。アプリや拡張が途中で終わっても、書いた所までは読めるファイルが残る（L2・L6）
+            w.movieFragmentInterval = PartialMovie.fragmentInterval
             try w.start()
             writer = w
         } catch {
@@ -587,7 +596,21 @@ final class LUTMovieWriter {
     }
 
     func appendAudio(_ sb: CMSampleBuffer) {
-        guard !finishing, !failed else { return }
+        guard !finishing, !failed, !audioChanged else { return }
+        // AirPods をつないだ・外したなどで音の形式が変わったら、書き手を失敗させずに、そこからの音を書かない（L5）
+        if let desc = CMSampleBufferGetFormatDescription(sb),
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
+            if let first = audioFormat {
+                if first.rate != asbd.mSampleRate || first.channels != asbd.mChannelsPerFrame {
+                    audioChanged = true
+                    pendingAudio = []
+                    onAudioChanged?()
+                    return
+                }
+            } else {
+                audioFormat = (asbd.mSampleRate, asbd.mChannelsPerFrame)
+            }
+        }
         guard let s = startTime else {
             // まだ記録が始まっていない：始まるまで持っておく（古い分から捨てて 1 秒分まで）
             let pts = CMSampleBufferGetPresentationTimeStamp(sb)
@@ -629,8 +652,8 @@ final class LUTMovieWriter {
                 if dropped > 0, dropAction != .ignore { notes.append("\(effect) を当てる処理が追いつかず、\(dropped) コマを落としました。") }
                 finished(.recorded(url, note: notes.isEmpty ? nil : notes.joined(separator: "\n")))
             } else {
-                try? FileManager.default.removeItem(at: url)
-                finished(.failure("録画を保存できませんでした（\(error?.localizedDescription ?? "")）"))
+                // 閉じられなくても、断片を書いた所までは読めることがある（L2）
+                PartialMovie.salvage(url, message: "録画を閉じられませんでした（\(error?.localizedDescription ?? "")）。", finished: finished)
             }
         }
     }
@@ -661,15 +684,41 @@ final class LUTMovieWriter {
                 if ok {
                     finished(.recorded(url, note: message + "そこまでを保存しました。"))
                 } else {
-                    try? FileManager.default.removeItem(at: url)
-                    finished(.failure(message))
+                    PartialMovie.salvage(url, message: message, finished: finished)
                 }
             }
+            return
+        }
+        if let w = writer, w.status == .failed {
+            // 書き手が失敗した：断片を書いた所までは読めることがあるので、確かめてから消す（L2）
+            PartialMovie.salvage(url, message: message, finished: finished)
             return
         }
         writer?.cancelWriting()
         try? FileManager.default.removeItem(at: url)
         finished(.failure(message))
+    }
+}
+
+/// マイクが変わって、そこからの音を書かなかったときの知らせ（L5）
+let audioChangedNote = "マイクが変わったため、ここからの音は入っていません"
+
+/// 途中で止まった録画のファイル（L2）。AVAssetWriter に断片を書かせておき、失敗したときは読める所まで残す
+enum PartialMovie {
+    /// 断片を書く間隔
+    static let fragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
+
+    /// 失敗した書き手のファイルに長さがあれば、message を添えて保存に回す。無ければ消して失敗を伝える
+    static func salvage(_ url: URL, message: String, finished: @escaping (RecordingResult) -> Void) {
+        Task.detached {
+            let seconds = (try? await AVURLAsset(url: url).load(.duration))?.seconds ?? 0
+            if seconds.isFinite, seconds > 0 {
+                finished(.recorded(url, note: message + "そこまでを保存しました。"))
+            } else {
+                try? FileManager.default.removeItem(at: url)
+                finished(.failure(message))
+            }
+        }
     }
 }
 

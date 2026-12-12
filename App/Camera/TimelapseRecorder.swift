@@ -115,6 +115,8 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
             guard w.canAdd(v) else { return fail("タイムラプスの準備ができませんでした") }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
+            // 2 秒ごとに断片を書く（途中で止まっても、書いた所までは読める。L2）
+            w.movieFragmentInterval = PartialMovie.fragmentInterval
             try w.start()
             w.startSession(atSourceTime: .zero)
             writer = w
@@ -136,6 +138,12 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         finishing = true
         let done = finished
         let n = frames
+        if let w = writer, w.status == .failed, n > 0, let url {
+            // 書き手が失敗した：断片を書いた所までは読めることがあるので、確かめてから消す（L2）
+            reset()
+            if let done { PartialMovie.salvage(url, message: emptyMessage, finished: done) }
+            return
+        }
         guard let w = writer, w.status == .writing, n > 0, let url else {
             writer?.cancelWriting()
             if let url { try? FileManager.default.removeItem(at: url) }
@@ -151,9 +159,10 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             self?.queue.async { self?.reset() }
             if ok {
                 done?(.recorded(url, note: note))
+            } else if let done {
+                PartialMovie.salvage(url, message: "タイムラプスを閉じられませんでした（\(error?.localizedDescription ?? "")）。", finished: done)
             } else {
                 try? FileManager.default.removeItem(at: url)
-                done?(.failure("タイムラプスを保存できませんでした（\(error?.localizedDescription ?? "")）"))
             }
         }
     }
