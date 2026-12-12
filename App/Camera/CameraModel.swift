@@ -1038,7 +1038,7 @@ final class CameraModel {
             guard let self else { return }
             // 届かなかった分を戻す
             self.inFlight -= max(0, n - got)
-            if let error { self.show(notice: got > 0 ? "ブラケットの一部を撮れませんでした（\(error)）" : error) }
+            if let error { self.show(notice: got > 0 ? "AE ブラケットの一部を撮れませんでした（\(error)）" : error) }
         })
     }
 

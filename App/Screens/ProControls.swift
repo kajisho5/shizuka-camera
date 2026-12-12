@@ -112,7 +112,7 @@ struct ProTopBand: View {
             // SS と ISO が両方手動のときだけ EV の場所が露出計（design-spec §9）
             ProValueCell(title: meter ? "露出計" : "EV", value: evText, manual: false, open: open == .ev,
                          spoken: evSpoken, action: select.map { s in { s(.ev) } })
-            ProValueCell(title: "ピント", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
+            ProValueCell(title: "フォーカス", value: focusText, manual: manual.lensPosition != nil, open: open == .focus,
                          spoken: focusText, action: select.map { s in { s(.focus) } })
             if showsView, let select {
                 Button {
@@ -189,7 +189,7 @@ struct ProTopBand: View {
     }
 
     private var evSpoken: String {
-        (meter ? "測った明るさとのずれ " : "明るさの補正 ") + evText
+        (meter ? "露出計の値 " : "露出補正 ") + evText
     }
 
     private var focusText: String { manual.lensPosition == nil ? "自動" : "手動" }
@@ -605,8 +605,8 @@ struct ProStrip: View {
                              spoken: "\(Int(kelvins[ki])) ケルビン",
                              change: { setWB(kelvins[$0], tint) })
                 }
-                rulerRow(title: "色かぶり（緑−＋赤紫）", value: tints[ti] == 0 ? "0" : String(format: "%+.0f", tints[ti])) {
-                    ProRuler(name: "色かぶり", count: tints.count, index: ti,
+                rulerRow(title: "ティント（緑−＋赤紫）", value: tints[ti] == 0 ? "0" : String(format: "%+.0f", tints[ti])) {
+                    ProRuler(name: "ティント", count: tints.count, index: ti,
                              label: { [-50, 0, 50].contains(tints[$0]) ? String(format: "%.0f", tints[$0]) : nil },
                              major: { Int(tints[$0]) % 25 == 0 },
                              spoken: tints[ti] == 0 ? "0" : (tints[ti] < 0 ? "緑 \(Int(-tints[ti]))" : "赤紫 \(Int(tints[ti]))"),
@@ -668,7 +668,7 @@ struct ProStrip: View {
         let positions = Array(stride(from: Float(0), through: 1, by: 0.02))
         let current = manual.lensPosition ?? reading?.lensPosition ?? 1
         let i = ProRuler.nearest(current, in: positions)
-        return ProStripCard(title: "ピント", value: manual.lensPosition == nil ? "自動" : "手動",
+        return ProStripCard(title: "フォーカス", value: manual.lensPosition == nil ? "AF" : "MF",
                             note: focusNote) {
             if let tracking {
                 ProStripButton(title: "追従", on: tracking && manual.lensPosition == nil) { setTracking(!tracking) }
@@ -677,10 +677,10 @@ struct ProStrip: View {
                     .accessibilityValue(tracking ? "オン" : "オフ")
             }
             ProStripButton(title: "自動", on: manual.lensPosition == nil) { setFocus(nil) }
-                .accessibilityLabel("ピントを自動にする")
+                .accessibilityLabel("AF（自動のフォーカス）にする")
         } content: {
             if ranges.focus {
-                ProRuler(name: "ピント", count: positions.count, index: i,
+                ProRuler(name: "フォーカス", count: positions.count, index: i,
                          label: { _ in nil },
                          major: { $0 % 10 == 0 },
                          spoken: "\(Int((positions[i] * 100).rounded()))、0 が近く、100 が遠く",
@@ -698,7 +698,7 @@ struct ProStrip: View {
         if manual.duration != nil && manual.iso != nil {
             let off = reading?.offset ?? 0
             ProStripCard(title: "露出計", value: Self.evText(off),
-                         note: "両方手動のあいだは、測った明るさとのずれを出します") {
+                         note: "両方手動のあいだは、露出計の値を出します") {
                 ProStripButton(title: "自動に戻す") { autoExposure() }
                     .accessibilityLabel("シャッター速度と ISO を自動に戻す")
             } content: {
@@ -709,13 +709,13 @@ struct ProStrip: View {
             let all = stride(from: -9, through: 9, by: 1).map { Float($0) / 3 }
             let steps = all.filter { $0 >= minBias - 0.01 && $0 <= maxBias + 0.01 }
             let i = ProRuler.nearest(bias, in: steps)
-            ProStripCard(title: "明るさの補正", value: Self.evText(bias),
+            ProStripCard(title: "露出補正", value: Self.evText(bias),
                          note: "シャッター速度と ISO を両方手動にすると露出計になります") {
                 ProStripButton(title: "0 に戻す", on: abs(bias) < 0.01) { setBias(0) }
-                    .accessibilityLabel("明るさの補正を 0 に戻す")
+                    .accessibilityLabel("露出補正を 0 に戻す")
             } content: {
                 if !steps.isEmpty {
-                    ProRuler(name: "明るさの補正", count: steps.count, index: i,
+                    ProRuler(name: "露出補正", count: steps.count, index: i,
                              label: { abs(steps[$0] - steps[$0].rounded()) < 0.01 ? Self.evText(steps[$0].rounded()) : nil },
                              major: { abs(steps[$0] - steps[$0].rounded()) < 0.01 },
                              spoken: Self.evText(steps[i]),
@@ -750,15 +750,15 @@ struct ProViewStrip: View {
             EmptyView()
         } content: {
             HStack(spacing: 8) {
-                toggleChip("ピントの縁取り", on: settings.peaking) { settings.peaking.toggle() }
-                toggleChip("白とびの縞", on: settings.zebra) { settings.zebra.toggle() }
-                toggleChip(video && settings.videoMeter == .waveform ? "波形" : "明るさの分布", on: settings.brightnessMeter) {
+                toggleChip("フォーカスピーキング", on: settings.peaking) { settings.peaking.toggle() }
+                toggleChip("ゼブラ", on: settings.zebra) { settings.zebra.toggle() }
+                toggleChip(video && settings.videoMeter == .waveform ? "ウェーブフォーム" : "ヒストグラム", on: settings.brightnessMeter) {
                     settings.brightnessMeter.toggle()
                 }
             }
             HStack(spacing: 8) {
                 // 偽色（F34）
-                toggleChip("偽色", on: settings.falseColor) { settings.falseColor.toggle() }
+                toggleChip("フォルスカラー", on: settings.falseColor) { settings.falseColor.toggle() }
                 if let locked = orientationLocked {
                     // 撮る向きの固定（F33）。iPhone を傾けても、いまの向きのまま記録する
                     toggleChip("向きを固定", on: locked) { setOrientationLock(!locked) }
@@ -886,7 +886,7 @@ struct BrightnessMeterView: View {
                 }
                 .padding(4)
                 .frame(width: 124, height: 72)
-                .accessibilityLabel("波形")
+                .accessibilityLabel("ウェーブフォーム")
             } else if !frame.rgb.isEmpty {
                 RGBHistogramView(frame: frame)
             } else {
@@ -905,7 +905,7 @@ struct BrightnessMeterView: View {
                 }
                 .padding(6)
                 .frame(width: 96, height: 48)
-                .accessibilityLabel("明るさの分布")
+                .accessibilityLabel("ヒストグラム")
                 .accessibilityValue(Self.spoken(frame.histogram))
             }
         }

@@ -25,10 +25,10 @@ enum AssignAction: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .none: return "なし"
-        case .falseColor: return "偽色"
+        case .falseColor: return "フォルスカラー"
         case .zebra: return "白とび"
-        case .peaking: return "ピントの縁取り"
-        case .meter: return "明るさの分布"
+        case .peaking: return "フォーカスピーキング"
+        case .meter: return "ヒストグラム"
         case .orientationLock: return "向き固定"
         case .grid: return "構図の線"
         }
@@ -78,7 +78,7 @@ struct ProPreset: Codable, Equatable, Identifiable {
         if let iso { parts.append("ISO \(Int(iso.rounded()))") }
         if let kelvin { parts.append("\(Int(kelvin.rounded()))K") }
         if let aperture { parts.append(String(format: "F%.1f", aperture)) }
-        if desqueeze > 0 { parts.append("伸ばし \(Desqueeze.name(desqueeze))") }
+        if desqueeze > 0 { parts.append("デスクイーズ \(Desqueeze.name(desqueeze))") }
         return parts.joined(separator: "・")
     }
 }

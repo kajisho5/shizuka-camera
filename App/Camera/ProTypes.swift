@@ -151,7 +151,7 @@ enum ControlAssignment: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .none: return "割り当てない"
-        case .bias: return "明るさの補正"
+        case .bias: return "露出補正"
         case .iso: return "ISO"
         case .shutter: return "シャッター速度"
         case .focus: return "ピント"
@@ -217,8 +217,8 @@ enum VideoMeter: String, CaseIterable, Identifiable {
 
     var name: String {
         switch self {
-        case .waveform: return "波形"
-        case .histogram: return "明るさの分布"
+        case .waveform: return "ウェーブフォーム"
+        case .histogram: return "ヒストグラム"
         }
     }
 }

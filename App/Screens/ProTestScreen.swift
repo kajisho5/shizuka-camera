@@ -325,7 +325,7 @@ struct ProTestScreen: View {
         t.append("【撮った結果】")
         t += records.reversed().map(\.text)
         t.append("")
-        t.append("【P3 RAW（合成なし）】")
+        t.append("【P3 Bayer RAW】")
         t += rawLines.isEmpty ? ["調べていません"] : rawLines
         t.append("")
         t.append("【P4 切り替えの時間】")
@@ -355,9 +355,9 @@ struct ProTestScreen: View {
             .disabled(state.busy || capturing || !state.running)
             ForEach(rawLines, id: \.self) { Text($0).font(.footnote) }
         } header: {
-            Text("RAW（合成なし）の有無（P3）")
+            Text("Bayer RAWの有無（P3）")
         } footer: {
-            Text("撮るときは、上の形式で「RAW（合成なし）」を選びます。")
+            Text("撮るときは、上の形式で「Bayer RAW」を選びます。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }

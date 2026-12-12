@@ -105,12 +105,12 @@ enum BuiltinLUT: String, CaseIterable {
 
     var name: String {
         switch self {
-        case .shizuka: return "しずか"
-        case .warm: return "あたたかい"
-        case .cool: return "すずしい"
-        case .film: return "フィルム"
-        case .crisp: return "くっきり"
-        case .mono: return "モノクロ"
+        case .shizuka: return "Shizuka"
+        case .warm: return "Warm"
+        case .cool: return "Cool"
+        case .film: return "Film"
+        case .crisp: return "Crisp"
+        case .mono: return "Mono"
         }
     }
 

@@ -156,7 +156,7 @@ struct FalseColorLegend: View {
         .frame(minHeight: 26)
         .camGlass(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("偽色。" + FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)" }.joined(separator: "、"))
+        .accessibilityLabel("フォルスカラー。" + FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)" }.joined(separator: "、"))
     }
 }
 
@@ -200,7 +200,7 @@ struct RGBHistogramView: View {
         .padding(6)
         .frame(width: 150, height: 80)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("RGB の明るさの分布")
+        .accessibilityLabel("RGB のヒストグラム")
         .accessibilityValue(spoken)
     }
 
@@ -366,7 +366,7 @@ struct DesqueezeChip: View {
     let factor: Double
 
     var body: some View {
-        Text("伸ばして表示 \(Desqueeze.name(factor))（記録は伸ばしません）")
+        Text("デスクイーズ \(Desqueeze.name(factor))（記録は伸ばしません）")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Theme.ink)
             .lineLimit(1)

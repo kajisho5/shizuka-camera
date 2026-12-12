@@ -77,7 +77,7 @@ private struct ProResolutionSection: View {
             Text("解像度")
         } footer: {
             if sheet.current.resolution == .openGate {
-                Text("全面 4:3 は、センサーの全体を 4:3 で記録します。あとから縦にも横にも切り出せます。SDR だけです。")
+                Text("オープンゲート は、センサーの全体を 4:3 で記録します。あとから縦にも横にも切り出せます。SDR だけです。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }
@@ -309,13 +309,13 @@ private struct ProFlickerSection: View {
 
     var body: some View {
         Section {
-            Picker("ちらつき防止", selection: $settings.flicker) {
+            Picker("フリッカー低減", selection: $settings.flicker) {
                 ForEach(FlickerChoice.allCases) { Text($0.name).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
         } header: {
-            Text("ちらつき防止")
+            Text("フリッカー低減")
         } footer: {
             Text(note)
                 .foregroundStyle(Theme.secondaryText)
@@ -360,13 +360,13 @@ private struct DesqueezeSection: View {
 
     var body: some View {
         Section {
-            Picker("レンズの伸ばし", selection: $settings.desqueeze) {
+            Picker("デスクイーズ", selection: $settings.desqueeze) {
                 ForEach(Desqueeze.factors, id: \.self) { Text(Desqueeze.name($0)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
         } header: {
-            Text("レンズの伸ばし")
+            Text("デスクイーズ")
         } footer: {
             Text("横に縮めて写すレンズ（アナモルフィック）を付けたとき、プレビューだけを横に伸ばして見せます。記録は伸ばしません（編集アプリで伸ばします）。")
                 .foregroundStyle(Theme.secondaryText)

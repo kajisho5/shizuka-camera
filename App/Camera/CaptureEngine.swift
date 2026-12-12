@@ -1301,7 +1301,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         state.pro.bayer = bayerType != nil
         if c.bayer && c.mode == .photo && proBase != nil && bayerType == nil && !photoOutput.isAppleProRAWEnabled {
-            if bayerNoteDevice != device.uniqueID { announce("このレンズでは RAW（合成なし）を撮れません。HEIF で撮ります") }
+            if bayerNoteDevice != device.uniqueID { announce("このレンズでは Bayer RAWを撮れません。HEIF で撮ります") }
             bayerNoteDevice = device.uniqueID
         } else {
             bayerNoteDevice = nil
@@ -2457,7 +2457,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             let count = Self.bracketStops.count
             guard self.photoOutput.maxBracketedCapturePhotoCount >= count else {
-                Task { @MainActor in done(0, "この記録形式ではブラケットを撮れません") }
+                Task { @MainActor in done(0, "この記録形式では AE ブラケットを撮れません") }
                 return
             }
             if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
@@ -2763,7 +2763,7 @@ extension CaptureEngine {
                     // シャッター速度だけを決める方式に対応しない：ちらつき防止は使わず自動のまま（理由は 1 回だけ）
                     flickerD = nil
                     let key = "\(flicker.rawValue)|priority"
-                    if flickerNoteKey != key { announce("このカメラでは、ちらつき防止（\(flicker.name)）のシャッター速度を ISO の自動と組み合わせられないので、自動のままにします") }
+                    if flickerNoteKey != key { announce("このカメラでは、フリッカー低減（\(flicker.name)）のシャッター速度を ISO の自動と組み合わせられないので、自動のままにします") }
                     flickerNoteKey = key
                 }
             }
@@ -2807,7 +2807,7 @@ extension CaptureEngine {
         let key = "\(flicker.rawValue)|\(frame)"
         guard frame.isFinite, frame > 0, let t = flicker.duration(frame: frame),
               t >= CMTimeGetSeconds(f.minExposureDuration), t <= CMTimeGetSeconds(f.maxExposureDuration) else {
-            if flickerNoteKey != key { announce("このフレームレートでは、ちらつき防止（\(flicker.name)）のシャッター速度にできません") }
+            if flickerNoteKey != key { announce("このフレームレートでは、フリッカー低減（\(flicker.name)）のシャッター速度にできません") }
             flickerNoteKey = key
             return nil
         }
@@ -2884,7 +2884,7 @@ extension CaptureEngine {
         if next.kelvin != nil, wbGains(d) == nil {
             manual.kelvin = before.kelvin
             manual.tint = before.tint
-            announce("この色温度と色かぶりの組み合わせは、このカメラでは使えません")
+            announce("この色温度とティントの組み合わせは、このカメラでは使えません")
         }
         applyManual(d, was: before)
         if !fromControl { syncControl(d) }

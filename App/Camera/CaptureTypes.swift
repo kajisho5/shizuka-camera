@@ -51,7 +51,7 @@ enum PhotoResolution: Int, CaseIterable, Identifiable {
 enum VideoResolution: String, CaseIterable, Identifiable {
     case uhd = "4K"
     case hd = "1080p"
-    case openGate = "全面 4:3"
+    case openGate = "オープンゲート"
 
     var id: String { rawValue }
 

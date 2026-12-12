@@ -107,7 +107,7 @@ struct FormatSheet: View {
                             Text("ProRAW").tag(PhotoFileKind.proRAW)
                         }
                         if bayerChoice {
-                            Text("RAW（合成なし）").tag(PhotoFileKind.bayer)
+                            Text("Bayer RAW").tag(PhotoFileKind.bayer)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -139,7 +139,7 @@ struct FormatSheet: View {
                     Text("1 枚").tag(ShootKind.single)
                     Text("連写").tag(ShootKind.burst)
                     if bracketChoice {
-                        Text("ブラケット").tag(ShootKind.bracket)
+                        Text("AE ブラケット").tag(ShootKind.bracket)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -172,7 +172,7 @@ struct FormatSheet: View {
         switch formatBinding.wrappedValue {
         case .heif: return "HEIF"
         case .proRAW: return "ProRAW"
-        case .bayer: return "RAW（合成なし）"
+        case .bayer: return "Bayer RAW"
         }
     }
 
@@ -232,11 +232,11 @@ struct FormatSheet: View {
         }
         if model.bayerWanted {
             return cam.pro.bayer
-                ? "RAW（合成なし）は、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
-                : "このレンズでは RAW（合成なし）を撮れません。HEIF で撮ります。"
+                ? "Bayer RAWは、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
+                : "このレンズでは Bayer RAWを撮れません。HEIF で撮ります。"
         }
         return bayerChoice
-            ? "ProRAW と RAW（合成なし）は、色を後で整えられる DNG で保存します。RAW（合成なし）は重ねる処理を通しません。"
+            ? "ProRAW と Bayer RAWは、色を後で整えられる DNG で保存します。Bayer RAWは重ねる処理を通しません。"
             : "ProRAW にすると、色を後で整えられる DNG で保存します。"
     }
 
@@ -244,7 +244,7 @@ struct FormatSheet: View {
         if model.proActive && settings.bracket {
             return bracketChoice && cam.pro.bracketMax >= CaptureEngine.bracketStops.count
                 ? "1 回押すと、明るさを −1・0・＋1 段変えて 3 枚撮ります。手動の明るさのあいだはシャッター速度で変えます。"
-                : "この記録形式ではブラケットを撮れません。1 枚ずつ撮ります。"
+                : "この記録形式では AE ブラケットを撮れません。1 枚ずつ撮ります。"
         }
         return settings.burst ? "シャッターを押し続けているあいだ連写します。短く押すと 1 枚です。タイマーを使うときは 1 枚です。"
                               : "連写にすると、シャッターを押し続けているあいだ続けて撮ります。"

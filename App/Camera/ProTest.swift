@@ -59,7 +59,7 @@ enum ProShot: String, CaseIterable, Identifiable {
         case .heif48: return "HEIF 48MP"
         case .proRAW12: return "ProRAW 12MP"
         case .proRAW48: return "ProRAW 48MP"
-        case .bayerRAW: return "RAW（合成なし）"
+        case .bayerRAW: return "Bayer RAW"
         }
     }
 
@@ -302,7 +302,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
         }
         if shot == .bayerRAW {
             guard output.availableRawPhotoPixelFormatTypes.contains(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) else {
-                return "\(lens.name)には RAW（合成なし）の形式がありません"
+                return "\(lens.name)には Bayer RAWの形式がありません"
             }
         }
         if shot == .heif24 {
@@ -435,7 +435,7 @@ final class ProTestSession: NSObject, @unchecked Sendable {
             }
         }
         if let lo, let hi {
-            r.append("WB の色温度（色かぶり 0、計算で求めた目安）：\(Int(lo))K〜\(Int(hi))K")
+            r.append("WB の色温度（ティント 0、計算で求めた目安）：\(Int(lo))K〜\(Int(hi))K")
         } else {
             r.append("WB の色温度：1000K〜20000K のどれも倍率の範囲に入りませんでした（範囲を求められません）")
         }
@@ -514,10 +514,10 @@ final class ProTestSession: NSObject, @unchecked Sendable {
                     let bayer = self.output.availableRawPhotoPixelFormatTypes.filter { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
                     let names = bayer.map(Self.fourCC).joined(separator: "、")
                     let dims = "\(self.output.maxPhotoDimensions.width)×\(self.output.maxPhotoDimensions.height)"
-                    lines.append("\(lens.name)・\(label)（写真 \(dims)）：RAW（合成なし）\(bayer.isEmpty ? "なし" : "あり（\(names)）")、ProRAW \(self.output.isAppleProRAWSupported ? "対応" : "非対応")")
+                    lines.append("\(lens.name)・\(label)（写真 \(dims)）：Bayer RAW\(bayer.isEmpty ? "なし" : "あり（\(names)）")、ProRAW \(self.output.isAppleProRAWSupported ? "対応" : "非対応")")
                 }
             }
-            lines.append("RAW（合成なし）の寸法は撮ると分かります（撮った結果の一覧に出ます）")
+            lines.append("Bayer RAWの寸法は撮ると分かります（撮った結果の一覧に出ます）")
             if let lens = self.state.lens {
                 self.state.problem = self.configure(lens, self.state.shot)
                 self.applyExposure()

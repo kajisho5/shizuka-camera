@@ -26,7 +26,7 @@ private struct AssignSection: View {
                 .pickerStyle(.menu)
             }
         } header: {
-            Text("割り当てるボタン（プロ）")
+            Text("ファンクションボタン（プロ）")
         } footer: {
             Text("プロのとき、プレビューの右端に出す近道です。「なし」にしたボタンは出しません。")
                 .foregroundStyle(Theme.secondaryText)
@@ -96,16 +96,16 @@ private struct AssistSettingsSection: View {
 
     var body: some View {
         Section {
-            Picker("明るさの分布", selection: $settings.meterRGB) {
+            Picker("ヒストグラム", selection: $settings.meterRGB) {
                 Text("明るさだけ").tag(false)
                 Text("RGB").tag(true)
             }
             .pickerStyle(.menu)
-            Toggle("偽色の凡例", isOn: $settings.falseColorLegend)
+            Toggle("フォルスカラーの凡例", isOn: $settings.falseColorLegend)
         } header: {
             Text("確認の表示")
         } footer: {
-            Text("RGB は赤・緑・青ごとの山と、白くとんだ色の印を出します。ビデオで波形を選んでいるときは波形を出します。偽色は、明るさを段ごとの色で見せます（プロの表示の帯で切り替え）。")
+            Text("RGB は赤・緑・青ごとの山と、白くとんだ色の印を出します。ビデオでウェーブフォームを選んでいるときはウェーブフォームを出します。フォルスカラーは、明るさを段ごとの色で見せます（プロの表示の帯で切り替え）。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }

@@ -192,11 +192,11 @@ extension SettingsScreen {
     /// プロの表示（F25・F30）とプロの追加（F34〜F36）の行
     @ViewBuilder var proSections: some View {
         Section {
-            Picker("ピントの縁取りの色", selection: $settings.peakingColor) {
+            Picker("フォーカスピーキングの色", selection: $settings.peakingColor) {
                 ForEach(PeakingColor.allCases) { Text($0.name).tag($0) }
             }
             .pickerStyle(.menu)
-            Picker("白とびの縞を出す明るさ", selection: $settings.zebraLevel) {
+            Picker("ゼブラを出す明るさ", selection: $settings.zebraLevel) {
                 ForEach(ProStops.zebraLevels, id: \.self) { Text("\($0)%").tag($0) }
             }
             .pickerStyle(.menu)
