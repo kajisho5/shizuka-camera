@@ -8,45 +8,15 @@ setup-request.txt に 1 行足して push すると、Actions の asc-setup が�
   出す国     https://developer.apple.com/documentation/appstoreconnectapi/post-v2-appavailabilities
 Mac（Apple シリコン）と Vision Pro での配信は、この API に項目が無いので、ここでは変えない。
 """
-import json, os, sys, time, base64, urllib.error, urllib.parse, urllib.request
-import jwt
+import os
+from asc_api import call
 
-BUNDLE = "com.seventhwell.ShizukaCamera"
-API = "https://api.appstoreconnect.apple.com"
+from asc_api import BUNDLE
 NAME = {"ja": "Sotto カメラ", "en-US": "Sotto Camera"}
 PRIVACY = {"ja": "https://shizuka-camera.seventh-well.com/privacy",
            "en-US": "https://shizuka-camera.seventh-well.com/en/privacy"}
 PRICE_JPY = 1000          # 目安。いちばん近い価格の段階を選ぶ
 TERRITORIES = ["JPN"]     # 出す国・地域（最初は日本だけ。あとで増やせる）
-
-
-def key_pem():
-    raw = os.environ["ASC_KEY_P8_BASE64"].strip()
-    return raw if "BEGIN PRIVATE KEY" in raw else base64.b64decode(raw).decode()
-
-
-def token():
-    now = int(time.time())
-    return jwt.encode({"iss": os.environ["ASC_ISSUER_ID"].strip(), "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
-                      key_pem(), algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"].strip(), "typ": "JWT"})
-
-
-def call(method, path, body=None, params=None):
-    url = (path if path.startswith("http") else API + path) + ("?" + urllib.parse.urlencode(params) if params else "")
-    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None,
-                                 headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            raw = r.read().decode()
-            return r.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode()
-        try:
-            errs = json.loads(raw).get("errors", [])
-            msg = " / ".join(f"{x.get('code')}: {x.get('detail') or x.get('title')}" for x in errs)
-        except Exception:
-            msg = raw[:300]
-        return e.code, {"error": msg}
 
 
 ok = True
