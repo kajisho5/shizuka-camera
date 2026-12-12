@@ -102,6 +102,9 @@ struct CameraScreen: View {
                 }
             }
         }
+        // カメラの操作は大きくしない（大きな文字でもプレビューを隠さない）。代わりに長押しで「大きな内容の表示」（design-spec §5・D1）。
+        // シートは外側から出すので、この上限は掛からない（設定などは大きな文字に合わせて組み替わる）
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .overlay {
             // 録画中に画面を暗くする（F33）。操作を全部隠し、触れると元に戻る
             if model.screenDimmed && model.cam.recording {
@@ -477,6 +480,7 @@ struct CameraScreen: View {
         .buttonStyle(.plain)
         .accessibilityLabel("記録形式")
         .accessibilityValue(formatText)
+        .accessibilityShowsLargeContentViewer { Text(formatText) }
     }
 
     /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）。
@@ -547,6 +551,7 @@ struct CameraScreen: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityValue(value ?? "")
+        .accessibilityShowsLargeContentViewer { Label(value.map { "\(label) \($0)" } ?? label, systemImage: symbol) }
     }
 
     // MARK: - プレビュー
@@ -566,7 +571,8 @@ struct CameraScreen: View {
                 onPinch: { model.pinch($0, ended: $1) },
                 switching: model.switching,
                 flip: model.switchFlip,
-                reduceMotion: reduceMotion
+                reduceMotion: reduceMotion,
+                pro: model.proActive
             )
             .background(Theme.surf)
             .overlay {
@@ -1193,6 +1199,7 @@ struct CameraScreen: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityHint("モードを切り替えます")
+        .accessibilityShowsLargeContentViewer { Text(title) }
     }
 
     private var bottomRow: some View {
@@ -1408,6 +1415,9 @@ private struct ZoomPill: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(caption.map { "\($0)のレンズ、\(p.zoomLabel) 倍" } ?? "倍率 \(p.zoomLabel)")
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer {
+                    Text((on ? "\(current.zoomLabel)×" : "\(p.zoomLabel)×") + (caption.map { " \($0)" } ?? ""))
+                }
             }
         }
         .padding(.horizontal, 6)
@@ -1593,7 +1603,7 @@ private struct NumbersTopBand: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 40)
-        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .numbersBandBackground()
         .padding(.horizontal, 16)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
@@ -1646,7 +1656,7 @@ private struct NumbersBottomBand: View {
         .lineLimit(1)
         .padding(.horizontal, 14)
         .frame(minHeight: 32)
-        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .numbersBandBackground()
         .padding(.horizontal, 16)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
@@ -1752,6 +1762,9 @@ private struct RecordButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(recording ? "録画を止める" : "録画を始める")
+        .accessibilityShowsLargeContentViewer {
+            Label(recording ? "録画を止める" : "録画を始める", systemImage: recording ? "stop.fill" : "record.circle")
+        }
     }
 }
 
@@ -1909,6 +1922,8 @@ private struct ShutterButton: View {
                 .disabled(!enabled && !counting)
                 .accessibilityLabel(counting ? "タイマーを止める" : "シャッター")
                 .accessibilityHint(auto ? "自動でも撮りますが、押してもすぐに撮れます" : "")
+                // 連写の形（長押しで連写）には付けない（長押しが大きな内容の表示とぶつかるため）
+                .accessibilityShowsLargeContentViewer { Label(counting ? "タイマーを止める" : "シャッター", systemImage: "circle.inset.filled") }
         }
     }
 }

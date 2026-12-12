@@ -473,7 +473,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 dev.activeVideoMaxFrameDuration = d
                 dev.unlockForConfiguration()
             } catch {
-                notice("カメラを設定できませんでした（\(error.localizedDescription)）")
+                notice("カメラを設定できませんでした。同時撮影を切って、もう一度入れてください（\(error.localizedDescription)）")
                 return false
             }
             if session.hardwareCost <= 1 {

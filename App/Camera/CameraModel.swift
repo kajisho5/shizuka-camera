@@ -1864,7 +1864,12 @@ final class CameraModel {
                 engine.setExternalDestination(url)
             } catch {
                 recordBusy = false
-                show(notice: error.localizedDescription)
+                // 何をすればよいかを添える（D8）。許可の理由はすでに「設定アプリで許可してください」まで書いてある
+                if case ExternalStorage.Failure.denied = error {
+                    show(notice: error.localizedDescription, seconds: 6)
+                } else {
+                    show(notice: "\(error.localizedDescription)つなぎ直すか、記録形式の「記録先」を「本体」にしてください", seconds: 6)
+                }
                 return
             }
         }
@@ -2104,13 +2109,15 @@ final class CameraModel {
             freeReadAt = now
             Task.detached(priority: .utility) { [weak self] in
                 let value = Self.freeBytes()
-                await MainActor.run {
-                    self?.freeCache = value
-                    self?.freeReading = false
-                }
+                await self?.storeFreeSpace(value)
             }
         }
         return freeCache
+    }
+
+    private func storeFreeSpace(_ value: Int64?) {
+        freeCache = value
+        freeReading = false
     }
 
     /// 空き容量を読み直す間隔（秒）

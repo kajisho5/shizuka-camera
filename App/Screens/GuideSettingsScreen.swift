@@ -155,7 +155,8 @@ private struct TurnPicker: View {
                             ctx.stroke(line.path(in: r, turn: t), with: .color(.primary),
                                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
                         }
-                        .frame(width: 52, height: 40)
+                        // 押せる範囲を 44pt に（D4）
+                        .frame(width: 52, height: 44)
                         .background {
                             if t == turn {
                                 Capsule()

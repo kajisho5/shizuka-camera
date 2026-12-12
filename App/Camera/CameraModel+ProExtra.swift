@@ -128,7 +128,12 @@ extension CameraModel {
                 show(notice: "ファイルアプリの「Sotto」に保存しました（\(savedName)）", seconds: 5)
             }
         } catch {
-            show(notice: error.localizedDescription)
+            // 何をすればよいかを添える（D8）
+            if settings.videoDestination == .photos {
+                saveFailed(error)
+            } else {
+                show(notice: "\(error.localizedDescription)。iPhone の空き容量を確かめてください", seconds: 6)
+            }
             return
         }
         lastTake = TakeRecord(name: slateName, seconds: seconds, fileName: savedName, assetID: assetID)
@@ -148,7 +153,7 @@ extension CameraModel {
             take.good = on
             lastTake = take
         } catch {
-            show(notice: error.localizedDescription)
+            show(notice: "\(error.localizedDescription)。写真アプリへのアクセスを「フルアクセス」にすると印を付けられます", seconds: 6)
         }
     }
 

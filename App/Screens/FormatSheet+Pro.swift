@@ -100,7 +100,7 @@ private struct ProResolutionSection: View {
             Text("解像度")
         } footer: {
             if sheet.current.resolution == .openGate {
-                Text("オープンゲート は、センサーの全体を 4:3 で記録します。あとから縦にも横にも切り出せます。SDR だけです。")
+                Text("オープンゲートは、センサーの全体を 4:3 で記録します。あとから縦にも横にも切り出せます。SDR だけです。")
                     .foregroundStyle(Theme.secondaryText)
             }
         }

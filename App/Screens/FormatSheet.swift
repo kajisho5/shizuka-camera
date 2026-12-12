@@ -646,6 +646,11 @@ struct FormatSheet: View {
             } label: {
                 LabeledContent("マイク", value: model.currentMic.name)
             }
+            // 許可していないときは、その場で設定アプリへ行けるようにする（D6）
+            if model.micDenied {
+                Button("設定アプリを開く") { model.openSystemSettings() }
+                    .accessibilityHint("マイクの使用を許可します")
+            }
         } footer: {
             if model.micDenied {
                 Text("マイクの使用が許可されていないので、音なしで録ります。設定アプリで許可できます。")

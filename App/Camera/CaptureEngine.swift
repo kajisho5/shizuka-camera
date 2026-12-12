@@ -3461,7 +3461,7 @@ extension CaptureEngine {
         do {
             try d.lockForConfiguration()
         } catch {
-            announce("カメラの設定を変えられませんでした（\(error.localizedDescription)）")
+            announce("カメラの設定を変えられませんでした。少し待ってからもう一度試してください（\(error.localizedDescription)）")
             manual = ManualValues()
             state.pro.manual = manual
             return
@@ -3615,7 +3615,7 @@ extension CaptureEngine {
             d.unlockForConfiguration()
         } catch {
             rackToken += 1
-            announce("ピントを動かせませんでした（\(error.localizedDescription)）")
+            announce("フォーカスを動かせませんでした（\(error.localizedDescription)）")
             publish()
             return
         }

@@ -254,6 +254,8 @@ struct LookStrip: View {
                 .fixedSize()
                 .frame(minHeight: 14)
                 .contentShape(Rectangle())
+                // 見た目と並びは変えずに、押せる範囲だけ 44pt 四方に広げる（D4）
+                .background(Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()))
         }
         .buttonStyle(.plain)
         .padding(.leading, (Self.sampleWidth - 52) / 2)

@@ -26,7 +26,7 @@ enum AssignAction: String, CaseIterable, Identifiable {
         switch self {
         case .none: return "なし"
         case .falseColor: return "フォルスカラー"
-        case .zebra: return "白とび"
+        case .zebra: return "ゼブラ"
         case .peaking: return "フォーカスピーキング"
         case .meter: return "ヒストグラム"
         case .orientationLock: return "向き固定"

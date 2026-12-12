@@ -19,6 +19,8 @@ struct PreviewView: UIViewRepresentable {
     /// 前後の切り替え（裏返す動きを付ける。「視差効果を減らす」がオンなら付けない）
     var flip = false
     var reduceMotion = false
+    /// プロのあいだ（読み上げの言葉を「フォーカス」にする。docs/02 のプロの用語）
+    var pro = false
 
     func makeUIView(context: Context) -> PreviewUIView {
         let v = PreviewUIView()
@@ -26,9 +28,9 @@ struct PreviewView: UIViewRepresentable {
         v.previewLayer.videoGravity = .resizeAspectFill
         v.isAccessibilityElement = true
         v.accessibilityLabel = "プレビュー"
-        v.accessibilityHint = "ダブルタップでピント合わせ"
         v.accessibilityTraits = .allowsDirectInteraction
         let c = context.coordinator
+        applyAccessibility(v, c)
         let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:)))
         let long = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.longPress(_:)))
         long.minimumPressDuration = 0.6
@@ -37,12 +39,23 @@ struct PreviewView: UIViewRepresentable {
         pan.delegate = c
         let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
         [tap, long, pan, pinch].forEach(v.addGestureRecognizer)
+        c.view = v
         DispatchQueue.main.async { onLayer(v.previewLayer) }
         return v
     }
 
+    /// 読み上げの説明と、長押しの AE/AF ロックを VoiceOver の操作でも使えるようにする（中央で固定。D2）
+    private func applyAccessibility(_ v: PreviewUIView, _ c: Coordinator) {
+        v.accessibilityHint = pro ? "ダブルタップでフォーカス合わせ" : "ダブルタップでピント合わせ"
+        let name = pro ? "中央で明るさとフォーカスを固定（AE/AF ロック）" : "中央で明るさとピントを固定（AE/AF ロック）"
+        if v.accessibilityCustomActions?.first?.name != name {
+            v.accessibilityCustomActions = [UIAccessibilityCustomAction(name: name, target: c, selector: #selector(Coordinator.lockCenter(_:)))]
+        }
+    }
+
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         context.coordinator.parent = self
+        applyAccessibility(uiView, context.coordinator)
         if switching != uiView.isSwitching {
             if switching {
                 uiView.beginSwitch(flip: flip && !reduceMotion)
@@ -68,6 +81,17 @@ struct PreviewView: UIViewRepresentable {
             guard let pt = points(g) else { return }
             parent.onTap(pt.0, pt.1)
         }
+
+        /// VoiceOver の操作「AE/AF ロック」：画面の中央で長押ししたのと同じ（D2）
+        @objc func lockCenter(_ action: UIAccessibilityCustomAction) -> Bool {
+            guard let v = view else { return false }
+            let p = CGPoint(x: v.bounds.midX, y: v.bounds.midY)
+            parent.onLongPress(p, v.previewLayer.captureDevicePointConverted(fromLayerPoint: p))
+            return true
+        }
+
+        /// アクセシビリティの操作に使うプレビュー（作ったときに覚える）
+        weak var view: PreviewUIView?
 
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
             guard g.state == .began, let pt = points(g) else { return }

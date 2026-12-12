@@ -132,12 +132,23 @@ struct ViewerScreen: View {
                             AssetThumb(library: library, asset: a)
                                 .frame(width: on ? 44 : 34, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
+                                // ビデオの印（写真と見分けられるように。D7）
+                                .overlay(alignment: .bottomLeading) {
+                                    if a.mediaType == .video {
+                                        Image(systemName: "video.fill")
+                                            .font(.system(size: 8, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .shadow(color: .black.opacity(0.6), radius: 1)
+                                            .padding(3)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .id(a.localIdentifier)
-                        .accessibilityLabel(Self.dayText(a.creationDate) + " " + Self.clock(a.creationDate))
+                        .accessibilityLabel((a.mediaType == .video ? "ビデオ、" : "写真、") + Self.dayText(a.creationDate) + " " + Self.clock(a.creationDate))
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
