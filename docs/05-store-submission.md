@@ -215,3 +215,9 @@ such as recitals and meetings without disturbing others.
 - 出す国・地域：日本だけ。新しい国には自動で出さない。増やすときは scripts/asc-setup.py の TERRITORIES を変えて setup-request.txt に 1 行足す。
 - API に項目が無いので入れていないもの：Mac（Apple シリコン）と Apple Vision Pro での配信を外すこと。App Store Connect の「価格および配信状況」で持ち主が外す。
 - 有料アプリの契約（「ビジネス」）がまだなら、価格を入れても販売はできない。
+- 追加（同じ日）：store/metadata.json の文面を scripts/asc-metadata.py で入れた（metadata-request.txt に 1 行足して push）。
+  - 文面（説明・プロモーション用テキスト・キーワード・サポート URL・マーケティング URL）を ja と en-US に。サブタイトル、カテゴリ「写真/ビデオ」、権利の申告（ほかの人の作品を使っていない）。
+  - 年齢の申告：どれも「なし」。審査へのメモ（英語）とデモ用のアカウント不要。
+  - 文面には、提出で隠す試験中の機能（Experimental）を書いていない。§2 の古い案より store/metadata.json を正とする。
+  - 入れていないもの：審査の連絡先（名前・電話・メール。個人の情報なので持ち主が入れる）、著作権の表記、App のプライバシー（「データを収集しない」。API に項目が無い）、スクリーンショット（実機で撮る）。
+- アプリのバージョンを 0.0.1 から 1.0 にした（App Store のバージョン 1.0 にそろえるため。ビルドの番号は続きから）。
