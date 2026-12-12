@@ -160,6 +160,8 @@ struct CameraScreen: View {
         .onChange(of: settings.burst) { _, _ in model.applyConfig() }
         .onChange(of: settings.lowLightVideoNR) { _, _ in model.applyConfig() }
         .onChange(of: settings.cinematicRefocus) { _, _ in model.applyConfig() }
+        .onChange(of: settings.micChannels) { _, _ in model.applyConfig() }
+        .onChange(of: settings.audioZoom) { _, _ in model.applyConfig() }
         .onChange(of: settings.autoVideoFrameRate) { _, _ in model.applyConfig() }
         // 構図のアドバイス（F47）
         .onChange(of: settings.compositionCoach) { _, _ in model.applyConfig() }
@@ -258,6 +260,8 @@ struct CameraScreen: View {
                        distortionSupported: model.cam.distortionCorrectionAvailable,
                        contentAwareSupported: model.cam.contentAwareAvailable,
                        lowLightNRSupported: model.cam.lowLightNRAvailable,
+                       micChannelModes: model.cam.micChannelModes,
+                       audioZoomSupported: model.cam.audioZoomAvailable,
                        autoFrameRateSupported: model.cam.autoFrameRateAvailable,
                        smudgeSupported: model.cam.smudgeDetectionAvailable,
                        recording: model.cam.recording,

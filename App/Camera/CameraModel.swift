@@ -183,7 +183,8 @@ final class CameraModel {
                              fastBurst: settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
                              contentAwareDistortion: settings.contentAwareDistortion,
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
-                             cinematicRefocus: cinematicRefocusOn)
+                             cinematicRefocus: cinematicRefocusOn,
+                             micChannels: micChannelsWanted, audioZoom: settings.audioZoom)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -396,6 +397,14 @@ final class CameraModel {
 
     /// シネマティックビデオを選んでいる（F19 の段階 4。ロック中の拡張では出さない）
     var cinematicOn: Bool { settings.mode == .video && settings.videoKind == .cinematic && !host.locked }
+
+    /// 内蔵マイクの録り方（F62）：おまかせのふつうのビデオ（MovieFileOutput で録る）で、内蔵マイクのときだけ。
+    /// プロは音の記録の設定（F35）があるので使わない。写り・LUT・前後同時の録画も使わない
+    var micChannelsWanted: MicChannelMode {
+        guard settings.mode == .video, settings.videoKind == .normal, !proActive, !lookActive, !lutActive, !wantsDual,
+              MicRouter.isBuiltIn(currentMic) else { return .mono }
+        return settings.micChannels
+    }
 
     /// シネマティックをあとからピント直しできる形で録る（F61）。写り・LUT は当てない（MovieFileOutput で録るため）
     var cinematicRefocusOn: Bool { cinematicOn && settings.cinematicRefocus }

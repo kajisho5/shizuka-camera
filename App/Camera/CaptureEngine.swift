@@ -73,6 +73,12 @@ struct CameraState: Equatable {
     var contentAware = false
     /// いま連写を速くする構成か（F57。responsive capture と fast capture prioritization の両方が有効）
     var fastBurst = false
+    /// 内蔵マイクで選べる録り方（F62。一度でも対応を見たもの。モノラルだけなら設定に行を出さない）
+    var micChannelModes: [MicChannelMode] = [.mono]
+    /// いまの内蔵マイクの録り方
+    var micChannels: MicChannelMode = .mono
+    /// 音をズームに合わせる（F62）に対応するマイクを一度でも見た
+    var audioZoomAvailable = false
     /// シネマティックをあとからピント直しできる形で録っているか（F61）
     var cinematicRefocus = false
     /// この機種でピント直しの形を選べるか（一度出せないと分かったら false）
@@ -1131,6 +1137,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             } else {
                 attachAudioIfAllowed()
                 setWindNoise(c.windNoise)
+                setMicChannels(c)
             }
         } else {
             detachAudio()
@@ -2314,6 +2321,31 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if audioInput.isWindNoiseRemovalEnabled != on { audioInput.isWindNoiseRemovalEnabled = on }
     }
 
+    /// 内蔵マイクの録り方（F62）：ステレオ・空間オーディオ（First Order Ambisonics）と、音をズームに合わせる。beginConfiguration の中で呼ぶ。
+    /// MovieFileOutput で録るふつうのビデオだけ（LUT・写りの録画は音を AVCaptureAudioDataOutput で受けて書く作りで、多チャンネルにしていない）。
+    /// 外のマイクのときは入力が値を無視する（Apple の説明）。対応しない録り方は当てない（当てられるのは対応する値だけ）。
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/multichannelaudiomode
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/ismultichannelaudiomodesupported(_:)
+    /// 音をズームに合わせる（iOS 26.4）：多チャンネルのときだけ効く。対応しないときに true にすると例外なので、対応するときだけ当てる
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/isaudiozoomenabled
+    private func setMicChannels(_ c: CaptureConfig) {
+        guard let audioInput else { return }
+        let supported = MicChannelMode.allCases.filter { $0 == .mono || audioInput.isMultichannelAudioModeSupported($0.mode) }
+        if supported.count > micModesSeen.count { micModesSeen = supported }
+        let movieNormal = c.mode == .video && c.video.kind == .normal && session.outputs.contains(movieOutput)
+        let want = movieNormal && supported.contains(c.micChannels) ? c.micChannels : .mono
+        if audioInput.multichannelAudioMode != want.mode { audioInput.multichannelAudioMode = want.mode }
+        if audioInput.isAudioZoomSupported {
+            audioZoomSeen = true
+            if want != .mono, audioInput.isAudioZoomEnabled != c.audioZoom { audioInput.isAudioZoomEnabled = c.audioZoom }
+        }
+        state.micChannelModes = micModesSeen
+        state.micChannels = MicChannelMode.allCases.first { $0.mode == audioInput.multichannelAudioMode } ?? .mono
+        state.audioZoomAvailable = audioZoomSeen
+    }
+    private var micModesSeen: [MicChannelMode] = [.mono]
+    private var audioZoomSeen = false
+
     private func attachAudioIfAllowed() {
         defer { state.audio = audioInput != nil }
         guard audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
@@ -2329,7 +2361,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard self.state.mode == .video, !self.isRecording, self.config?.noAudio != true else { return }
             self.session.beginConfiguration()
             self.attachAudioIfAllowed()
-            if let c = self.config { self.setWindNoise(c.windNoise) }
+            if let c = self.config {
+                self.setWindNoise(c.windNoise)
+                self.setMicChannels(c)
+            }
             self.session.commitConfiguration()
             self.publish()
         }

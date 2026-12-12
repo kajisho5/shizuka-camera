@@ -1675,3 +1675,25 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P116 録画：あとからピント直しをオンにして 4K・1080p で 20 秒ずつ録る。音が鳴らないか、写真アプリに入るか、写真アプリの編集でピントの位置・ボケの量を変えられるか（変えられなければ、どのアプリなら変えられるかを記録）。
 - P117 画面：オンのあいだ写り・LUT の帯が出ないか、白い輪が出ないか、タップ・長押しでピントが動くか。オフに戻すと写りが当たる今までの録り方に戻るか。
 - P118 出せない機種：シートに「あとからピント直し」が出ない、またはオンにすると「録れませんでした」が出てオフに戻るかを記録する。
+
+## F62 空間オーディオ・オーディオズーム（2026-12-12。実装した。実機での確認待ち）
+
+作り：
+
+- 設定は AppSettings.micChannels（"settings.micChannels"、MicChannelMode：mono・stereo・spatial、既定 mono）と audioZoom（"settings.audioZoom"、既定オン）。「設定を最初に戻す」で戻る。拡張へは渡さない（拡張では既定のモノラル）。
+- CameraModel.micChannelsWanted：ビデオ・ふつう・おまかせ・写り／LUT／前後同時でない・内蔵マイク（MicRouter.isBuiltIn）のときだけ設定の値、ほかは mono → CaptureConfig.micChannels・audioZoom。
+- CaptureEngine.setMicChannels（マイクをつないだあと、風の音と同じ beginConfiguration の中）：
+  AVCaptureDeviceInput.isMultichannelAudioModeSupported(_:) で対応する録り方を調べ（一度でも見たものを設定の行に出す）、MovieFileOutput をつないだふつうのビデオで、対応する値だけを multichannelAudioMode に当てる（iOS 18）。ほかは .none。
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/multichannelaudiomode
+  空間オーディオ（.firstOrderAmbisonics）は QuickTime のファイルに FOA のトラックと、互換のためのステレオのトラックが入る（Apple の説明）。
+  https://developer.apple.com/documentation/avfoundation/avcapturemultichannelaudiomode/firstorderambisonics
+  isAudioZoomSupported（iOS 26.4）のときだけ、多チャンネルのあいだ isAudioZoomEnabled を設定の値に（対応しないときに true にすると例外。モノラルでは効かない）。
+  https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/isaudiozoomenabled
+- MultiCam（前後同時）では多チャンネルが使えない（Apple の説明）。前後同時は別のセッション（DualCamera）なので触らない。
+- 写真アプリへの保存は今までどおり（PhotoLibrary.saveVideo）。
+
+確かめること（iPhone で）：
+
+- P119 録音：ステレオ・空間オーディオで 30 秒ずつ録り、音が鳴らないか（録画の開始・終了）、写真アプリで再生して左右の広がりがあるか。書き出したファイルの音のトラックの数（空間オーディオは 2 本のはず）を記録する。
+- P120 オーディオズーム：空間オーディオで、離れた所の声を 1 倍と 5 倍で録り比べ、ズームに合わせて声が大きくなるか。オフにすると変わらないか。
+- P121 出し分け：プロ・写り・前後同時・外のマイク（有線・Bluetooth）にしたとき、モノラル（今までどおり）で録れて落ちないか。設定の行が出る機種を記録する。

@@ -25,6 +25,9 @@ struct SettingsScreen: View {
     var contentAwareSupported = false
     /// 暗い所のビデオ（F59）：ノイズ低減・フレームレートの自動に対応する録画を使った（無ければ行を出さない）
     var lowLightNRSupported = false
+    /// 内蔵マイクで選べる録り方（F62。モノラルだけなら行を出さない）と、音をズームに合わせるに対応するか
+    var micChannelModes: [MicChannelMode] = [.mono]
+    var audioZoomSupported = false
     var autoFrameRateSupported = false
     /// いまのカメラでレンズの汚れを検出できるか（F38。できなければ行を出さない）
     var smudgeSupported = false
@@ -91,7 +94,7 @@ struct SettingsScreen: View {
                 ShootingRulesSection(settings: settings, distortionSupported: distortionSupported, contentAwareSupported: contentAwareSupported,
                                      lowLightNRSupported: lowLightNRSupported, autoFrameRateSupported: autoFrameRateSupported,
                                      smudgeSupported: smudgeSupported, part: simple ? .basic : .all)
-                SoundSection(settings: settings, recording: recording)
+                SoundSection(settings: settings, recording: recording, micChannelModes: micChannelModes, audioZoomSupported: audioZoomSupported)
                 if simple {
                     // おまかせのときは、プロ向けの設定を 1 行にまとめて画面をすっきりさせる（2026-12-12、利用者の依頼）
                     Section {
@@ -283,6 +286,17 @@ enum SiteLinks {
 private struct SoundSection: View {
     @Bindable var settings: AppSettings
     let recording: Bool
+    let micChannelModes: [MicChannelMode]
+    let audioZoomSupported: Bool
+
+    private var footer: String {
+        var t = "「音楽を止めずに録画」をオンにすると、ほかのアプリの音楽などを止めずに録画します。その音もマイクに入ります。「風の音を減らす」は内蔵マイクで録るときに効きます（対応する機種だけ）。"
+        if micChannelModes.count > 1 {
+            t += "内蔵マイクの録り方は、おまかせのふつうのビデオで効きます（写り・前後同時の録画とプロでは標準のモノラル）。空間オーディオでは、ふつうのステレオの音も一緒に入ります。"
+            if audioZoomSupported { t += "「音をズームに合わせる」は、ステレオ・空間オーディオのとき、ズームした方向の音を大きくします。" }
+        }
+        return t + "録画中は切り替えられません。"
+    }
 
     var body: some View {
         Section {
@@ -290,10 +304,21 @@ private struct SoundSection: View {
                 .disabled(recording)
             Toggle("風の音を減らす", isOn: $settings.windNoise)
                 .disabled(recording)
+            if micChannelModes.count > 1 {
+                Picker("内蔵マイクの録り方", selection: $settings.micChannels) {
+                    ForEach(micChannelModes) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(recording)
+                if audioZoomSupported && settings.micChannels != .mono {
+                    Toggle("音をズームに合わせる", isOn: $settings.audioZoom)
+                        .disabled(recording)
+                }
+            }
         } header: {
             Text("録音")
         } footer: {
-            Text("「音楽を止めずに録画」をオンにすると、ほかのアプリの音楽などを止めずに録画します。その音もマイクに入ります。「風の音を減らす」は内蔵マイクで録るときに効きます（対応する機種だけ）。録画中は切り替えられません。")
+            Text(footer)
                 .foregroundStyle(Theme.secondaryText)
         }
     }

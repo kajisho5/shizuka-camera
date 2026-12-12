@@ -273,6 +273,38 @@ struct CaptureConfig: Equatable {
     var autoFrameRate = false
     /// シネマティックをあとからピント直しできる形で録る（F61。MovieFileOutput で録り、ピントの情報をファイルに入れる）
     var cinematicRefocus = false
+    /// 内蔵マイクの録り方（F62。MovieFileOutput で録るおまかせのふつうのビデオだけ。ほかはモノラル）
+    var micChannels: MicChannelMode = .mono
+    /// 音をズームに合わせる（F62。ステレオ・空間オーディオのとき、対応する機種だけ）
+    var audioZoom = true
+}
+
+/// 内蔵マイクの録り方（F62）。AVCaptureDeviceInput.multichannelAudioMode（iOS 18）
+/// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/multichannelaudiomode
+enum MicChannelMode: String, CaseIterable, Identifiable, Sendable {
+    /// 1 チャンネル（カメラの既定）
+    case mono
+    case stereo
+    /// 空間オーディオ（First Order Ambisonics。QuickTime のファイルには、再生の互換のためのステレオのトラックも一緒に入る。Apple の説明）
+    case spatial
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .mono: return "モノラル"
+        case .stereo: return "ステレオ"
+        case .spatial: return "空間オーディオ"
+        }
+    }
+
+    var mode: AVCaptureMultichannelAudioMode {
+        switch self {
+        case .mono: return .none
+        case .stereo: return .stereo
+        case .spatial: return .firstOrderAmbisonics
+        }
+    }
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）
