@@ -1,0 +1,57 @@
+# 署名なしでビルドだけ確かめる（TestFlight には送らない）。コードを変えて push するたびに動く。
+name: build
+
+on:
+  push:
+    paths: [App/**, Shared/**, Capture/**, Widgets/**, project.yml, .github/workflows/build.yml]
+  workflow_dispatch:
+    inputs:
+      for_store:
+        description: "提出用（Experimental.enabled を false にしてビルドできるか確かめる）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_27*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Hide experimental (for store)
+        if: ${{ inputs.for_store }}
+        run: |
+          perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift
+          grep -q "static let enabled = false" App/Support/Experimental.swift
+      - name: Generate project
+        run: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
+      - name: Build (generic iOS, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ShizukaCamera.xcodeproj -scheme ShizukaCamera \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Check app icon
+        run: |
+          set -euo pipefail
+          grep -E "AppIcon\.icon|CompileAssetCatalog|actool" build.log | head -20 || true
+          app=$(find ~/Library/Developer/Xcode/DerivedData -path "*Debug-iphoneos/ShizukaCamera.app" -maxdepth 6 -type d | head -n 1)
+          echo "app: $app"
+          ls "$app" | grep -E "AppIcon|Assets.car"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$app/Info.plist"
+          xcrun assetutil --info "$app/Assets.car" | grep -E '"Name"|"AssetType"|"Appearance"' | sort | uniq -c | head -40

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sotto Pro — 無音のまま、プロの道具を</title>
+<meta name="description" content="シャッター速度・ISO・フォーカス・ホワイトバランス。ピーキング、ゼブラ、ウェーブフォーム。ProRes と Log、LUT。シャッターの音を鳴らさないように作っています。">
+<meta property="og:title" content="Sotto Pro — 無音のまま、プロの道具を">
+<meta property="og:description" content="シャッター速度・ISO・フォーカス・ホワイトバランス。ピーキング、ゼブラ、ウェーブフォーム。ProRes と Log、LUT。シャッターの音を鳴らさないように作っています。">
+<meta property="og:url" content="https://sotto.seventh-well.com/pro">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sotto">
+<meta property="og:image" content="https://sotto.seventh-well.com/icon.png">
+<meta name="twitter:card" content="summary">
+<link rel="canonical" href="https://sotto.seventh-well.com/pro">
+<link rel="alternate" hreflang="ja" href="https://sotto.seventh-well.com/pro">
+<link rel="alternate" hreflang="en" href="https://sotto.seventh-well.com/en/pro">
+<link rel="alternate" hreflang="x-default" href="https://sotto.seventh-well.com/pro">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/site.css?v=567c2b22">
+</head>
+<body class="pro">
+<header class="bar">
+  <a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32"><span>Sotto</span></a>
+  <div class="mode" role="group" aria-label="モード"><a href="/">おまかせ</a><a href="/pro" aria-current="page">Pro</a></div>
+  <nav><a href="/help">ヘルプ</a><a href="/en/pro">English</a></nav>
+</header>
+<main class="lp">
+<section class="hero">
+  <div class="top">
+    <h1>無音のまま、<br>プロの道具を。</h1>
+    <div>
+      <p class="lead">露出もフォーカスも色も、自分で決める。確認の表示で合っているか見てから撮る。シャッターの音を鳴らさないように作っています。</p>
+      <p class="cta"><span>App Store で近日公開</span><small>iPhone 用・iOS 27 以降</small></p>
+    </div>
+  </div>
+  <figure class="vf plate" aria-labelledby="vf-cap">
+    <figcaption id="vf-cap" class="sr">ライブのファインダーの見本。窓の光が差す机の静物。下のボタンで確認の表示を切り替え、ピントの位置を近い側から遠い側まで動かせます</figcaption>
+    <div class="screen">
+      <canvas class="view" role="img" aria-label="ファインダーの見本。窓の光が差す机の上の桃・カップ・レモン・ギンガムの布・緑の花瓶。押した所にピントが合います"></canvas>
+      <div class="hudrow mono" aria-hidden="true"><div><span class="vf-focus">MF</span><span>f/1.78</span><span>ISO 400</span><span>1/50</span><span class="opt">5600K</span><span class="opt">EV 0</span><span class="vf-clip opt">白とび 0.0%</span></div><div><span class="on">● SILENT</span></div></div>
+      <div class="af" aria-hidden="true"></div>
+      <button class="pp" type="button" aria-pressed="false" aria-label="動きを止める" data-state="playing"></button>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="scopes" aria-hidden="true" hidden><canvas class="scope hist" hidden></canvas><canvas class="scope wave" hidden></canvas></div>
+  </figure>
+  <div class="tools">
+    <div class="pills" role="group" aria-label="確認の表示"><button type="button" class="pill" data-k="peak">フォーカスピーキング</button><button type="button" class="pill" data-k="zebra">ゼブラ</button><button type="button" class="pill" data-k="false">フォルスカラー</button><button type="button" class="pill" data-k="hist">ヒストグラム</button><button type="button" class="pill" data-k="wave">ウェーブフォーム</button></div>
+    <div class="focusctl"><span aria-hidden="true">フォーカス</span><span class="end" aria-hidden="true">近い</span><input id="focus" type="range" min="0" max="1000" step="1" aria-label="フォーカス（近い〜遠い）"><span class="end" aria-hidden="true">遠い</span></div>
+  </div>
+  <ul class="fc-legend mono" hidden aria-label="フォルスカラーの色"><li><i style="background:#7333a6"></i>黒つぶれ 0–2.5</li><li><i style="background:#1f61e6"></i>暗い 2.5–10</li><li><i style="background:#33b84d"></i>18% の灰 40–50</li><li><i style="background:#f280a6"></i>肌 60–70</li><li><i style="background:#f2d926"></i>明るい 90–97</li><li><i style="background:#eb261f"></i>白とび 97–100</li></ul>
+  <p class="howto">画面を押すと、そこにピントが合います。ピーキングの赤い縁はピントの合った所に付きます。ゼブラは明るさ 95% 以上の所。どの表示も、この画面に描いた画素から毎コマ計算しています。</p>
+</section>
+<section>
+  <div class="spec"><div><h3>EXPOSURE <span>露出</span></h3><ul><li>シャッター速度・ISO を手動で（ビデオ）</li><li>シャッター角度で表示</li><li>露出計の値</li></ul></div><div><h3>FOCUS <span>フォーカス</span></h3><ul><li>MF とフォーカスピーキング</li><li>拡大して確認</li><li>顔・体・犬猫の枠</li></ul></div><div><h3>COLOR <span>色</span></h3><ul><li>色温度（K）とティント</li><li>LUT（内蔵 20・.cube 読み込み）</li><li>Log で記録しながら LUT で見る</li><li>フォルスカラー・ゼブラ</li></ul></div><div><h3>SCOPES <span>確認の表示</span></h3><ul><li>ヒストグラム（RGB）</li><li>ウェーブフォーム</li><li>水準器</li><li>構図の線 13・枠 7</li></ul></div><div><h3>RECORD <span>記録</span></h3><ul><li>ProRes 422 HQ・Apple Log</li><li>4K 120・スロー 240</li><li>ProRAW</li><li>外部ストレージ・プロキシ</li><li>デスクイーズ</li></ul></div><div><h3>AUDIO <span>音</span></h3><ul><li>レベルメーターとゲイン</li><li>外のマイク・AirPods</li><li>スレート</li></ul></div></div>
+</section>
+<section class="lutsec">
+  <h2>LUT</h2>
+  <p>内蔵の 20 種類を、アプリと同じ式でこの画に当てています。画面を左右に引くと、元の画と比べられます。</p>
+  <figure class="lutplate plate" data-default="tealOrange" aria-labelledby="lut-cap">
+    <figcaption id="lut-cap" class="sr">LUT の見本。左が元の画、右が LUT を当てた画</figcaption>
+    <div class="stage">
+      <canvas role="img" aria-label="窓の光が差す机の静物（桃・カップ・レモン・布・花瓶）。左が元の画、右が選んだ LUT を当てた画"></canvas>
+      <span class="tag l">元の画</span><span class="tag r"></span>
+      <div class="handle" role="slider" tabindex="0" aria-label="比べる位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+      <p class="msg" role="status" hidden></p>
+    </div>
+    <div class="chips" role="radiogroup" aria-label="内蔵の LUT（20 種類）"></div>
+    <div class="lutfoot">
+      <p class="lutdetail" id="lut-detail-p" aria-live="polite"></p>
+      <label>強さ <input class="strength" type="range" min="0" max="100" value="100"><span class="strength-v">100%</span></label>
+    </div>
+  </figure>
+  <p class="note">使える機能は機種によって違います。写真の手動露出・AE ブラケット・Bayer RAW・フリッカー低減・ラックフォーカス・オープンゲートなどは、音が鳴らないことを実機で確かめてから加えます。</p>
+</section>
+<section class="tease">
+  <a class="btn" href="/">おまかせを見る</a>
+</section>
+</main>
+<script src="/lp.js?v=409be245" defer></script>
+<footer class="foot">
+  <nav><a href="/">おまかせ</a><a href="/pro">Pro</a><a href="/help">ヘルプ</a><a href="/support">サポート</a><a href="/privacy">プライバシー</a></nav>
+  <p>© SEVENTHWELL</p>
+</footer>
+</body>
+</html>

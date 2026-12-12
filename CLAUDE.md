@@ -1,20 +1,80 @@
-# しずかカメラ — Claude Code への引き継ぎ
+# Sotto（旧称：しずかカメラ）— Claude Code への引き継ぎ
 
 最初に読む順：`README.md` → `docs/01〜04` → `DESIGN.md` → `docs/03-technical-design.md` の 2.2（Phase 0 の結果）。
 
+- F67 書類を撮ったあとに直す（四隅・回転・仕上げ・撮り直し・文字を検索できる PDF。App/Camera/DocumentEdit.swift・App/Screens/DocumentEditScreen.swift）：実装した。実機では何も確かめていない。docs/03 の P133〜P139。
+- サイト：おまかせと Pro の LP・ヘルプ・英語版（site/src/build.py で site/public を作る）。
+- 2026-12-12：アプリ名を「Sotto」に変えた（利用者の決定）。画面・ホーム画面・サイトの表示を直した。リポジトリ名と Bundle ID は shizuka-camera のまま。サイトの住所は 2026-12-12 に sotto.seventh-well.com へ移した（旧 shizuka-camera.seventh-well.com は 301 で転送）。詳細は docs/05 §2。
+
 ## 今どこか（2026-12-10）
 
-- Phase 0（無音化の検証）：**完了**。写真は「写真出力＋撮影直前に AudioServicesDisposeSystemSoundID(1108)」で無音（12MP／48MP／ProRAW／連写）。録画はもともと無音。Live Photos は無音にできず不採用。ProRes 4K60 は本体記録で落ちる（4K30 まで）。詳細は docs/03 §2.2、採否は docs/02 F13。
-- Phase 0.5（デザイン）：**カメラ画面の方向を決定**（DESIGN.md）。残りの作業は下の「次にやること」。
-- Phase 1 以降（実装）：**未着手。承認前に実装しない。**
+- Phase 0（無音化の検証）：完了。詳細は docs/03 §2.2、採否は docs/02 F13。
+- Phase 0.5（デザイン）：完了・承認済み。設計書 design/design-spec.md、モック design/mocks/、一覧 design/overview/。
+  追加の機能 F14（縦横比）・F15（LUT）・F16（前後同時）・F17（マイク）も設計済み。配信用（NDI など）は別アプリにすると決定（docs/02 末尾）。
+- Phase 1（写真の MVP）：TestFlight の 0.0.1 ビルド 14。利用者が iPhone で「問題なし」と報告（項目ごとの結果は未受領）。
+- Phase 2（ビデオと 24MP／48MP）：実装して TestFlight に送った（0.0.1 ビルド 15、F18 を足して 16）。実機での確認待ち。
+  - F18（設定の「ビデオ」→「SNS の目安を表示」）：ビデオのプレビューに TikTok・YouTube ショート・Instagram リールの隠れやすい場所を重ねる。値と出典は docs/02 F18。
+- Phase 3（書類モード）：実装して TestFlight に送った（ビルド 17）。実機での確認待ち。
+  - 四隅の検出は Vision（プレビューのフレームを 0.12 秒ごとに間引く）。自動撮影の閾値・時間は DocumentSession の定数。
+  - 撮った写真で四隅を探し直して Core Image で透視補正。補正したページは写真アプリにも保存。PDF は幅 A4。
+  - 利用者の方針（2026-12-10）：「どんどん進めてよい」。止まらずに実装・TestFlight まで進める。
+  - モードは写真・ビデオ。記録形式のボタンからシート（S-03）。設定に「写真の解像度」。
+  - 48MP はメイン／超広角の単体カメラ（倍率 0.5・1・2）。24MP は仮想カメラで「後から仕上げる方式」（仮の画像を写真アプリに渡す）。
+  - ビデオは 4K／1080p、24／30／60fps、SDR／HDR（HLG、HEVC）。機種が録れない形式は出さない。
+  - ビルドの確認は Actions「build」（push で動く、署名なし）。TestFlight は Actions「testflight」を手動実行（このブランチでも可）。
+  - iOS 27 SDK（Xcode 27.2、Actions のランナー xcode-27）でビルドし、対応 OS は iOS 27 以降。
 
-## 次にやること（Phase 0.5 の続き）
+- Phase 4（QR・文字・起動導線・音量ボタン）：実装して TestFlight に送った（ビルド 18、起動導線はビルド 19）。実機での確認待ち。
+  - ロック中のカメラは Capture/（拡張）、コントロールは Widgets/、共有の CameraCaptureIntent は Shared/。
+  - 拡張の Bundle ID は testflight の pre_build（scripts/preload-profiles.py）で登録する。登録しないと archive が止まる。
+  - ロック画面から開くと何も映らない不具合（ビルド 19）を直した（ビルド 20）。
 
-1. hig-design-skill で案 A を仕上げる（数値の帯オン・オフの両方、録画中、注意）。生成スクリプトは `design/options/build.py` を土台にする。
-2. ビューア・設定・初回案内・書類モード・各モード切り替えの画面を描く。
-3. iPhone Duo（外側・内側の横向き、半分折り）、iPad、文字の最大サイズ（AX5）、空状態、権限なし。
-4. export_png.py → check_mocks.py → 目視 → design-check-skill で監査（新規の抜けゼロが 3 回連続）。
-5. 設計書とPNGを利用者に見せて **止まる**（承認待ち）。承認（「GO」）が出たら Phase 1。
+- 追加の機能（利用者の依頼「他実装してないやつ入れといて」）：実装して TestFlight に送った。実機での確認待ち。詳細は docs/03 の「追加の機能」。
+  - ビルド 21：ProRAW・縦横比（F14）・連写。ビルド 22：4K 120・スロー・ProRes Log・空間ビデオ・マイクの選択（F17）。
+  - ビルド 23：LUT（F15。App/Camera/LUT.swift・LUTPipeline.swift）と前後同時撮影（F16。App/Camera/DualCamera.swift）。
+  - LUT のプレビューと同時撮影のプレビューは FramePresenter（Metal）、記録は LUTMovieWriter（AVAssetWriter、iOS 27 の受け口）。
+- F19 写り（カメラ本体とレンズの写り・疑似）：写真の部分（段階 1・2）はビルド 27 で TestFlight に送った。
+  残り（ビデオの写り＝段階 3、ポートレートのプレビューのボケ、ポートレートの 48MP、シネマティック＝段階 4、ロック画面での写り）を実装した
+  （ビルド 28 で TestFlight に送った。実機では何も確かめていない）。
+  プレビュー右下の「写り」、モードの列の「ポートレート」「シネマティック」（対応する機種だけ）。
+  作りと確かめることは docs/03「F19 写り（写真）」と「F19 写り（ビデオ・プレビューのボケ・48MP・シネマティック・ロック画面）」。
+  いちばん先に確かめるのは音（写りを当てた録画、奥行きの出力をつないだポートレート、48MP のポートレート、シネマティック）。
+- F20 年代の写り（60年代風〜ガラケー風の 6 つ、平成デジカメ風・ガラケー風は小さく保存、ビデオは 1080p で見た目だけ、日付の写し込み）：
+  実装した（App/Camera/Era.swift ほか。ビルド 35 で TestFlight に送った。実機では何も確かめていない）。作りと確かめることは docs/03「F20 年代の写り」。
+- 2026-12-11 の追加（実機の報告を受けて）：ガラケー風を強めた（ビルド 36）、LUT のボタンの折り返し（37）、Liquid Glass（38。design-spec の CamPill どおり
+  camGlass）、4 回目の不具合チェック・画素数の表示（48MP が「49MP」、2 倍の ProRAW は 12MP）・ビデオのプレビューの日付を画面に重ねる（39）、5 回目の不具合チェック（書類・ビューア・設定・権限）と音量ボタンの止め方（40）。
+  実機の報告：ガラケー風・ProRAW 48MP は無音、ガラケー風の保存は 480×640。詳細は docs/03 の末尾。
+- F32 構図の線と枠（線 13・枠 7、SNS の目安を枠に統合、設定の S-12）：実装した（App/Support/Guides.swift・App/Screens/GuideOverlay.swift・GuideSettingsScreen.swift）。実機では何も確かめていない。作りと確かめること P12〜P15 は docs/03「F32 構図の線と枠」。
+- プロ（F21〜F30。案 A、LUT はプロのときだけ、課金なし）：実装した（App/Camera/ProTypes.swift・Assist.swift・ExternalStorage.swift、App/Screens/ProControls.swift ほか）。実機では何も確かめていない。手動の明るさの写真・RAW（合成なし）・ブラケットは無音を確かめるまで提出に入れない。作りと確かめること P16〜P22 は docs/03「プロ」。
+- プロの追加 F33〜F36（撮影の基本・確認の道具・音と記録の情報・特殊なもの）：実装した（App/Camera/ProVideo.swift・TimelapseRecorder.swift・ProAudio.swift・ProSpecial.swift、App/Screens/FormatSheet+Pro.swift・ProExtraViews.swift・ProAudioScreens.swift・PresetScreens.swift ほか）。実機では何も確かめていない。
+  外のモニター（HDMI）・Apple Watch・イヤホンで聞く・TC のトラックは作っていない（理由は docs/03「F33〜F36」）。新しい撮り方は無音を確かめるまで提出に入れない。確かめること P23〜P31 は docs/03。
+- 2026-12-11〜12 の追加：横向きで記号を回す（ビルド 48、App/Screens/RotatesWithDevice.swift）、写りの録画は 1080p でも 30fps まで（48）、
+  設定の 6 つ F37・レンズの汚れ F38・AirPods でシャッター F39（49）、被写体の追従 F40（50）、夜（重ね撮り）F41（App/Camera/NightStack.swift・NightKernels.metal）。
+  どれも実機では確かめていない。確かめることは docs/03 の P32〜P49。ほかのアプリのコードは使っていない（考え方だけ参考）。
+- F43〜F47（ほかのカメラの機能を参考に、考え方だけ）：F43 長時間露光（App/Camera/NightStack.swift の StackPlan）・F44 ベストショット（App/Camera/BestShot.swift）・F45 パノラマ（App/Camera/Panorama.swift。モードの列）・F46 星空（夜で三脚を検出すると 15 秒）・F47 構図のアドバイス（App/Camera/CompositionCoach.swift。設定の構図の線）を実装した。実機では何も確かめていない。確かめることは docs/03 の P54〜P63・P67〜P78。
+- F49 HDR と奥行きを残す（写真を書き直すときにゲインマップ・マットを引き継ぐ。App/Camera/PhotoAux.swift）、F50 音楽を止めずに録画（設定の「録音」）、F51 AirPods を高音質のマイクに、F52 風の音を減らす（設定の「録音」）、F53 JAN などのバーコード（App/Camera/CodeReading.swift）、F54 海外モデルの正式な消音（いままでの消し方に重ねる）：実装した。実機では何も確かめていない。docs/03「F49」〜「F54」。
+- F55 全レンズ・F57 連写を速く／顔のゆがみ補正・F58 録画の一時停止・F59 暗い所のビデオ・F60 ProRes 用の領域・F61 シネマティックのピント直し・F62 空間オーディオ・F63 顔と体の枠・F64 起動とレンズの切替・F65 音量ボタンの役と手のひらタイマー・F66 おまかせのカメラコントロール：実装した（F56 センターフレームは見送り）。実機では何も確かめていない。F55・F57 は無音を確かめるまで提出に入れない。docs/03「F55」〜「F66」（P101〜P132）。
+- F48 写真でも前後同時（利用者の決定 2026-12-12。写真のモードの「同時」、合成したコマを HEIF に。App/Camera/DualCamera.swift）：実装した。実機では何も確かめていない。確かめることは docs/03 の P95〜P100。
+- 2026-12-12 各モードの点検と直し（LUT・写りの録画、ビデオの形式と音、同時・タイムラプス・夜・ベストショット・パノラマ、シネマティック・ポートレートの 40 件ほど）とパノラマの帯の目安：実装した。実機では何も確かめていない。docs/03「2026-12-12 各モードの点検と直し」の P208〜P224。
+- 2026-12-12 6 観点の点検と直し（2 回目。無音・落ちる所・止まったとき・設定・画面と読み上げの 49 件）：実装した。実機では何も確かめていない。docs/03「2026-12-12 6 観点の点検と直し（2 回目）」の P225〜P238。
+- アプリのアイコン：利用者が 3 案から B（白い鏡筒のレンズ）を選んだ。App/AppIcon.icon（Blender で描いた層を fresnel でまとめた）。描き方は design/icon/。
+
+## 次にやること
+
+1. 利用者が TestFlight の最新ビルドで Phase 2 を試す。確かめること：
+   - 録画の開始・終了、録画中の静止画、24MP・48MP の写真で音が鳴らないか（24MP の「後から仕上げる方式」での無音は未確認）
+   - 写真アプリで 4K 60 HDR のビデオが再生でき、HDR になっているか
+   - 48MP で 0.5 倍（超広角）に切り替えたときの寸法、24MP で保存される寸法
+   - マイクの許可を断ったとき「マイクなし」が出て、音なしで録れるか
+   結果は docs/03 に書く。
+2. Phase 3 の確認：紙の四隅に枠が追従するか、止めると自動で撮れるか、補正でまっすぐになるか、PDF を共有できるか。
+3. Phase 4 の確認（ビルド 18・19。詳細は docs/03 の「Phase 4」）：QR、写真の文字、音量ボタン、
+   ロック画面・コントロールセンター・カメラコントロールから開いて撮れるか、ロック中に撮った分がアプリを開くと写真アプリに入るか。
+4. 追加の機能の確認（ビルド 21〜23。docs/03 の「追加の機能」の 1〜6）。
+5. Phase 5（仕上げと提出の準備）：実装した（撮影場所・数値の帯・設定の残り・起動画面・アイコン）。ビルド 24 で TestFlight へ。
+   実機の確認は docs/03 の「Phase 5」の 7〜9。提出の文面案と、決めることは docs/05。
+   サポートとプライバシーポリシーのページは https://sotto.seventh-well.com/ に公開した（site/、tower 経由の Cloudflare）。
+   アプリの設定にもリンクを置いた（ビルド 25）。残る決めごとは価格と出す国・地域（docs/05 §7）。
 
 ## 守ること（利用者の決まり）
 

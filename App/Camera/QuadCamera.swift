@@ -1,0 +1,724 @@
+import AVFoundation
+import CoreImage
+import UIKit
+
+/// カメラごとの同時撮影（F68）：後ろの超広角・広角・望遠と前のカメラのうち、選んだ 2〜4 つを同時に動かし、
+/// 1 回のシャッターでカメラごとに 1 枚ずつ保存する。
+/// AVCaptureMultiCamSession のビデオのデータ出力のコマから写真を作る（写真の出力は使わない。F48 と同じ考え方）ので、
+/// シャッターの音の決まり（docs/03 §2.2 の 1108 の消し方）に頼らない。無音かどうかは実機で未確認（docs/03 の P183）。
+/// 機種が「同時に使えるカメラの組み合わせ」（supportedMultiCamDeviceSets）に選んだカメラを入れていて、
+/// その負荷（hardwareCost）が 1 以下に収まるときだけ使う。Experimental.enabled のときだけ出す。
+/// https://developer.apple.com/documentation/avfoundation/avcapturedevice/discoverysession/supportedmulticamdevicesets
+/// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost
+final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    /// 受け取るカメラ。並びはプレビューに並べる順（選んだものだけを、この順に置く）
+    enum Lens: Int, CaseIterable {
+        case ultraWide, wide, tele, front
+
+        var name: String {
+            switch self {
+            case .ultraWide: return "超広角"
+            case .wide: return "広角"
+            case .tele: return "望遠"
+            case .front: return "前"
+            }
+        }
+
+        /// 使うカメラを選ぶ行の名前
+        var longName: String { self == .front ? "前のカメラ" : name }
+
+        /// 後ろのレンズの、1 本のカメラとしての種類（前は広角）
+        var deviceType: AVCaptureDevice.DeviceType {
+            switch self {
+            case .ultraWide: return .builtInUltraWideCamera
+            case .wide, .front: return .builtInWideAngleCamera
+            case .tele: return .builtInTelephotoCamera
+            }
+        }
+
+        var position: AVCaptureDevice.Position { self == .front ? .front : .back }
+    }
+
+    /// 選んだカメラのつなぎ方。レンズごとに、コマを出すカメラ（入力を作るカメラ）を持つ。
+    /// 1 本ずつのカメラが組み合わせに入っていればそれを使い、無ければまとめたカメラ（2 眼・3 眼）の中のレンズのつなぎ口から別々に受け取る
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/ports(for:sourcedevicetype:sourcedeviceposition:)
+    struct Plan: @unchecked Sendable {
+        /// 使うレンズ（Lens の順）
+        let lenses: [Lens]
+        let sources: [Lens: AVCaptureDevice]
+
+        /// 入力を作るカメラ（形式を当てるカメラ。まとめたカメラは 1 つの形式を中のレンズで使う）
+        var devices: [AVCaptureDevice] {
+            var seen = Set<ObjectIdentifier>()
+            return lenses.compactMap { sources[$0] }.filter { seen.insert(ObjectIdentifier($0)).inserted }
+        }
+
+        var name: String { devices.map { QuadCamera.describe($0) }.joined(separator: "＋") }
+
+        func device(for lens: Lens) -> AVCaptureDevice? { sources[lens] }
+    }
+
+    /// 組み合わせを調べるカメラの種類（試験の画面に出す一覧にも使う）
+    private static let discovery = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera,
+                      .builtInDualCamera, .builtInDualWideCamera, .builtInTripleCamera, .builtInTrueDepthCamera],
+        mediaType: .video, position: .unspecified)
+
+    /// この機種で同時に使えるカメラの組み合わせ
+    static var deviceSets: [Set<AVCaptureDevice>] {
+        AVCaptureMultiCamSession.isMultiCamSupported ? discovery.supportedMultiCamDeviceSets : []
+    }
+
+    /// 選べる組（2〜4 つのカメラ）。2 つから 4 つまでの 11 通り
+    static let combinations: [Set<Lens>] = {
+        let all = Lens.allCases
+        return (1..<(1 << all.count)).map { bits in Set(all.filter { bits & (1 << $0.rawValue) != 0 }) }.filter { $0.count >= 2 }
+    }()
+
+    /// lenses を同時に使える組み合わせを探す。1 本ずつのカメラの組を先に探し、無ければまとめたカメラ（中のレンズが揃うもののうち小さいもの）＋前
+    static func findPlan(_ lenses: Set<Lens>, in sets: [Set<AVCaptureDevice>]) -> Plan? {
+        guard lenses.count >= 2 else { return nil }
+        let order = lenses.sorted { $0.rawValue < $1.rawValue }
+        func pick(_ s: Set<AVCaptureDevice>, _ t: AVCaptureDevice.DeviceType, _ p: AVCaptureDevice.Position) -> AVCaptureDevice? {
+            s.first { $0.deviceType == t && $0.position == p }
+        }
+        for s in sets {
+            var map: [Lens: AVCaptureDevice] = [:]
+            for l in order {
+                if let d = pick(s, l.deviceType, l.position) { map[l] = d }
+            }
+            if map.count == order.count { return Plan(lenses: order, sources: map) }
+        }
+        let back = order.filter { $0 != .front }
+        guard !back.isEmpty else { return nil }
+        for s in sets {
+            var map: [Lens: AVCaptureDevice] = [:]
+            if lenses.contains(.front) {
+                guard let f = pick(s, .builtInWideAngleCamera, .front) else { continue }
+                map[.front] = f
+            }
+            let virtual = s.filter { d in
+                d.position == .back && d.isVirtualDevice
+                    && back.allSatisfy { l in d.constituentDevices.contains { $0.deviceType == l.deviceType } }
+            }.min { $0.constituentDevices.count < $1.constituentDevices.count }
+            guard let v = virtual else { continue }
+            for l in back { map[l] = v }
+            return Plan(lenses: order, sources: map)
+        }
+        return nil
+    }
+
+    /// 起動してから最初に調べた、組ごとのつなぎ方（機種で決まるので 1 回だけ調べる）。同時に使えない組は入らない
+    static let plans: [Set<Lens>: Plan] = {
+        let sets = deviceSets
+        var result: [Set<Lens>: Plan] = [:]
+        for c in combinations {
+            if let p = findPlan(c, in: sets) { result[c] = p }
+        }
+        return result
+    }()
+
+    /// はじめて使うときの組：4 つが使えれば 4 つ（「4 枚」を選んでいた人もこれになる）。無ければ、使える組のうちカメラが多いもの
+    /// （同じ数なら広角を含むもの、次に Lens の順で前にあるもの）
+    static let defaultLenses: Set<Lens>? = {
+        func key(_ s: Set<Lens>) -> [Int] {
+            [s.count, s.contains(.wide) ? 1 : 0] + Lens.allCases.map { s.contains($0) ? 1 : 0 }
+        }
+        return plans.keys.max { key($0).lexicographicallyPrecedes(key($1)) }
+    }()
+
+    private static let unfitLock = NSLock()
+    nonisolated(unsafe) private static var unfitSets: Set<Set<Lens>> = []
+
+    /// 組み合わせはあるのに、どの形式でも負荷が 1 を超えた組（このあとアプリを閉じるまで選べない）
+    static func isUnfit(_ lenses: Set<Lens>) -> Bool {
+        unfitLock.lock()
+        defer { unfitLock.unlock() }
+        return unfitSets.contains(lenses)
+    }
+
+    private static func markUnfit(_ lenses: Set<Lens>) {
+        unfitLock.lock()
+        unfitSets.insert(lenses)
+        unfitLock.unlock()
+    }
+
+    /// 「カメラごと」を出すか（同時に使える組が 1 つでもある）
+    static var isSupported: Bool { !plans.isEmpty }
+
+    /// 組を使えるか
+    enum Usable: Equatable {
+        case ok
+        /// 1 つ以下
+        case tooFew
+        /// 機種の組み合わせに無い
+        case notTogether
+        /// 動かしてみたら、どの形式でも負荷が 1 を超えた
+        case overload
+
+        var text: String {
+            switch self {
+            case .ok: return ""
+            case .tooFew: return "2 つ以上選びます"
+            case .notTogether: return "この機種では同時に使えません"
+            case .overload: return "同時に動かすと負荷が上限を超えます"
+            }
+        }
+    }
+
+    static func usable(_ lenses: Set<Lens>) -> Usable {
+        if lenses.count < 2 { return .tooFew }
+        if plans[lenses] == nil { return .notTogether }
+        if isUnfit(lenses) { return .overload }
+        return .ok
+    }
+
+    /// 使うカメラの行で lens を入れる・外すことができないときの理由（できるなら nil）
+    static func blockReason(toggling lens: Lens, in selection: Set<Lens>) -> String? {
+        var next = selection
+        if next.contains(lens) { next.remove(lens) } else { next.insert(lens) }
+        let u = usable(next)
+        guard u != .ok else { return nil }
+        // どの組にも入らないカメラは、カメラそのものが無いか、ほかと同時に使えない
+        if !selection.contains(lens) && !plans.keys.contains(where: { $0.contains(lens) }) {
+            return AVCaptureDevice.default(lens.deviceType, for: .video, position: lens.position) == nil
+                ? "この機種にはありません" : "この機種ではほかのカメラと同時に使えません"
+        }
+        return u.text
+    }
+
+    /// 受け取るコマの画素数の上限（大きい順）。いくつものカメラを同時に動かすので、1 本のときより小さい形式から始める
+    /// （1920×1440 ≒ 276 万画素、1440×1080、1280×960 / 1280×720、640×480）。負荷が 1 以下に収まった最初の段を使う
+    static let pixelCaps = [2_800_000, 1_600_000, 1_300_000, 350_000]
+    /// フレームレート（同じ大きさで 30 が収まらなければ 15 を試す。写真なので、低くても保存の画質は変わらない）
+    static let rates: [Int32] = [30, 15]
+
+    let session = AVCaptureMultiCamSession()
+    let presenter = FramePresenter()
+    /// 状態が変わったとき（メインスレッド）
+    var onState: (@MainActor (CameraState) -> Void)?
+
+    private let sessionQueue = DispatchQueue(label: "shizuka.quad.session")
+    private let queue = DispatchQueue(label: "shizuka.quad.frames", qos: .userInitiated)
+    /// 写真の HEIF を書くキュー（C1）
+    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .utility)
+    /// Lens の順の出力
+    private let outputs: [AVCaptureVideoDataOutput] = Lens.allCases.map { _ in AVCaptureVideoDataOutput() }
+    /// いまつないでいる組（sessionQueue の上で触る）。つないでいなければ nil
+    private var connected: Set<Lens>?
+    private var state = CameraState()
+    private var wantsRunning = false
+    private var sessionObservers: [NSObjectProtocol] = []
+    private var pressureObservation: NSKeyValueObservation?
+    private var frontConnection: AVCaptureConnection?
+    private var mirrorFront = true
+    /// いま当てている形式と負荷（試験の画面と、docs に書く値のため。sessionQueue の上で触る）
+    private(set) var fitLines: [String] = []
+
+    /// 最後に届いたコマ（Lens の順。queue の上で触る）
+    private var latest: [CIImage?] = Array(repeating: nil, count: Lens.allCases.count)
+    /// いま受け取っているレンズ（Lens の順。プレビューの並びと保存する分。queue の上で触る）
+    private var active: [Lens] = []
+
+    override init() {
+        super.init()
+        for o in outputs {
+            o.alwaysDiscardsLateVideoFrames = true
+            // 4:2:0 で受け取る（BGRA の半分ほどのメモリの行き来。F48 の写真と同じ）
+            o.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+            // 形式の大きさのまま受け取る（画面の大きさに縮めて届かないように。F48 と同じ）
+            o.automaticallyConfiguresOutputBufferDimensions = false
+            o.deliversPreviewSizedOutputBuffers = false
+            o.setSampleBufferDelegate(self, queue: queue)
+        }
+        state.mode = .photo
+        state.dual = true
+        state.quad = true
+        state.zoomPresets = []
+        observeSession()
+    }
+
+    /// 中断・実行時のエラーを受けて、止まったことと理由を画面に伝え、必要なら動かし直す（DualCamera と同じ）
+    private func observeSession() {
+        let center = NotificationCenter.default
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
+        ) { [weak self] note in
+            guard let self else { return }
+            let reset = (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+            self.sessionQueue.async {
+                if reset, self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.state.running = self.session.isRunning
+                self.publish()
+            }
+        })
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil
+        ) { [weak self] note in
+            guard let self else { return }
+            let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+            let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(CaptureEngine.interruptionText)
+            self.sessionQueue.async {
+                self.state.running = false
+                self.state.interruption = why
+                self.publish()
+            }
+        })
+        sessionObservers.append(center.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.sessionQueue.async {
+                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.state.running = self.session.isRunning
+                self.state.interruption = nil
+                self.publish()
+            }
+        })
+    }
+
+    /// 状態を画面へ送る。メインキューに順に積む（DualCamera と同じ。B15）
+    private func publish() {
+        let s = state
+        let cb = onState
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { cb?(s) }
+        }
+    }
+
+    // MARK: - 開始・停止
+
+    /// lenses のカメラで動かす（動いていて組が違えば、止めてからつなぎ直す）。mirrorFront は前のカメラを鏡のまま保存するか（F37）。
+    /// 失敗したら理由の文を返す（メインスレッド）。
+    /// ほかのセッション（ふつうのカメラ・前後同時）が同じカメラの形式を変えていることがあるので、動かすたびに形式を当て直す
+    func start(lenses: Set<Lens>, mirrorFront: Bool, failed: @escaping @MainActor (String) -> Void) {
+        sessionQueue.async {
+            self.wantsRunning = true
+            self.mirrorFront = mirrorFront
+            if let why = self.prepare(lenses) {
+                self.wantsRunning = false
+                Task { @MainActor in failed(why) }
+                return
+            }
+            if !self.session.isRunning { self.session.startRunning() }
+            self.state.running = self.session.isRunning
+            self.publish()
+            if !self.session.isRunning {
+                self.wantsRunning = false
+                Task { @MainActor in failed("選んだカメラを同時に動かせませんでした") }
+            }
+        }
+    }
+
+    /// 止める。止まったら then を呼ぶ（メインスレッド）
+    func stop(then: (@MainActor () -> Void)? = nil) {
+        sessionQueue.async {
+            self.wantsRunning = false
+            if self.session.isRunning { self.session.stopRunning() }
+            self.state.running = false
+            self.publish()
+            self.queue.async {
+                // 保存しないコマを持ち続けない（カメラのバッファーを返す）
+                self.latest = Array(repeating: nil, count: Lens.allCases.count)
+            }
+            if let then { Task { @MainActor in then() } }
+        }
+    }
+
+    /// 試験の画面（プロの試験）から：同時に使える組を 1 つずつつないで形式を当て、負荷を読む（動かさない）。結果の行を返す（メインスレッド）
+    func probe(_ done: @escaping @MainActor ([String]) -> Void) {
+        sessionQueue.async {
+            var lines: [String] = []
+            let sets = QuadCamera.combinations.filter { QuadCamera.plans[$0] != nil }
+                .sorted { a, b in a.count != b.count ? a.count > b.count : Self.label(a) < Self.label(b) }
+            for lenses in sets {
+                lines.append("■ \(Self.label(lenses))")
+                if let why = self.prepare(lenses) { lines.append("つなげませんでした：\(why)") }
+                lines += self.fitLines
+            }
+            // 試験のあとは何もつながない（本体のカメラが同じカメラを使えるように）
+            self.session.beginConfiguration()
+            self.disconnect()
+            self.session.commitConfiguration()
+            let result = lines
+            Task { @MainActor in done(result) }
+        }
+    }
+
+    /// 組の名前（「超広角・広角・前」）
+    static func label(_ lenses: Set<Lens>) -> String {
+        lenses.sorted { $0.rawValue < $1.rawValue }.map(\.name).joined(separator: "・")
+    }
+
+    /// lenses の組をつなぎ（違う組がつないであれば外してから）、形式を当てる（sessionQueue の上で）。できなければ理由
+    private func prepare(_ lenses: Set<Lens>) -> String? {
+        guard let plan = Self.plans[lenses] else { return "この機種では、選んだカメラを同時に使えません" }
+        // 動いているまま入力を入れ替えず、止めてからつなぎ直す
+        if connected != lenses, session.isRunning { session.stopRunning() }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        if connected != lenses {
+            disconnect()
+            if let why = connect(plan) { return why }
+            connected = lenses
+            let order = plan.lenses
+            queue.async {
+                self.active = order
+                self.latest = Array(repeating: nil, count: Lens.allCases.count)
+            }
+        }
+        applyMirror()
+        guard let chosen = fit(plan) else {
+            Self.markUnfit(lenses)
+            return "この組み合わせでは、同時に動かすと負荷が上限を超えます（\(Self.label(lenses))）"
+        }
+        // 縦向きで受け取るので、形式の幅と高さを入れ替えた大きさの中央 3:4 が保存の大きさ（広角のカメラ、使わなければ最初のカメラの値）
+        let ref = plan.lenses.contains(.wide) ? Lens.wide : plan.lenses[0]
+        if let dim = chosen.dimensions[ref] {
+            let size = DualCamera.photoBase(CGRect(x: 0, y: 0, width: Int(dim.height), height: Int(dim.width))).size
+            state.photoWidth = Int32(size.width)
+            state.photoHeight = Int32(size.height)
+        }
+        state.quadLenses = plan.lenses
+        return nil
+    }
+
+    /// つないでいる入力・出力・つなぎを全部外す（sessionQueue の上で、構成の変更のあいだに呼ぶ）
+    private func disconnect() {
+        for c in session.connections { session.removeConnection(c) }
+        for o in session.outputs { session.removeOutput(o) }
+        for i in session.inputs { session.removeInput(i) }
+        frontConnection = nil
+        pressureObservation = nil
+        connected = nil
+    }
+
+    /// 選んだカメラの入力と出力をつなぐ（sessionQueue の上で、構成の変更のあいだに呼ぶ）。途中で失敗したら足したものを外す
+    private func connect(_ plan: Plan) -> String? {
+        var addedInputs: [AVCaptureInput] = []
+        var addedOutputs: [AVCaptureOutput] = []
+        var addedConnections: [AVCaptureConnection] = []
+        func fail(_ why: String) -> String {
+            for c in addedConnections { session.removeConnection(c) }
+            for o in addedOutputs { session.removeOutput(o) }
+            for i in addedInputs { session.removeInput(i) }
+            frontConnection = nil
+            pressureObservation = nil
+            return why
+        }
+        var inputs: [ObjectIdentifier: AVCaptureDeviceInput] = [:]
+        for dev in plan.devices {
+            guard let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) else {
+                // 機種が返すカメラの名前（英語）は記録にだけ残し、画面はレンズの名前で伝える
+                AppLog.note("カメラごと：\(dev.localizedName) の入力を足せなかった")
+                let lens = plan.lenses.first { plan.device(for: $0) === dev }
+                return fail("\(lens?.name ?? "一部")のカメラをつなげませんでした")
+            }
+            session.addInputWithNoConnections(input)
+            addedInputs.append(input)
+            inputs[ObjectIdentifier(dev)] = input
+        }
+        for lens in plan.lenses {
+            let out = outputs[lens.rawValue]
+            guard let dev = plan.device(for: lens), let input = inputs[ObjectIdentifier(dev)], session.canAddOutput(out) else {
+                return fail("\(lens.name)のカメラをつなげませんでした")
+            }
+            session.addOutputWithNoConnections(out)
+            addedOutputs.append(out)
+            // まとめたカメラでは、中のレンズごとのつなぎ口（ポート）を選ぶ。1 本のカメラでは、そのカメラのつなぎ口
+            guard let port = input.ports(for: .video, sourceDeviceType: lens.deviceType, sourceDevicePosition: lens.position).first else {
+                return fail("\(lens.name)のカメラのつなぎ口が見つかりません")
+            }
+            let conn = AVCaptureConnection(inputPorts: [port], output: out)
+            guard session.canAddConnection(conn) else { return fail("\(lens.name)のカメラをつなげませんでした") }
+            session.addConnection(conn)
+            addedConnections.append(conn)
+            // 縦向きで受け取る
+            if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+            if conn.isVideoMirroringSupported { conn.automaticallyAdjustsVideoMirroring = false }
+            if lens == .front { frontConnection = conn }
+        }
+        // 熱の状態は後ろのカメラ（無ければ前）で見る（同じ端末の状態なので、どれか 1 つでよい）
+        if let watch = plan.devices.first(where: { $0.position == .back }) ?? plan.devices.first {
+            observePressure(watch)
+        }
+        return nil
+    }
+
+    /// 前のカメラの左右（F37「鏡のまま保存」）を当てる（構成の変更のあいだに呼ぶ）
+    private func applyMirror() {
+        if let c = frontConnection, c.isVideoMirroringSupported, c.isVideoMirrored != mirrorFront {
+            c.isVideoMirrored = mirrorFront
+        }
+    }
+
+    /// 端末の熱の状態を見る。熱いあいだは画面の注意を出す（state.hot）
+    private func observePressure(_ device: AVCaptureDevice) {
+        pressureObservation = device.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
+            let level = d.systemPressureState.level
+            let hot = level == .serious || level == .critical || level == .shutdown
+            guard let self else { return }
+            self.sessionQueue.async {
+                guard self.state.hot != hot else { return }
+                self.state.hot = hot
+                self.publish()
+            }
+        }
+    }
+
+    /// 当てた形式
+    private struct Fit {
+        /// レンズごとの、受け取るコマの大きさ（横長のまま）
+        let dimensions: [Lens: CMVideoDimensions]
+    }
+
+    /// 形式を段ごとに当て、hardwareCost が 1 以下に収まる最初の段で止める（sessionQueue の上で、構成の変更のあいだに呼ぶ）。
+    /// systemPressureCost も 1 以下になる段を探し、無ければ hardwareCost だけ収まった最初の段に戻す。どの段でも収まらなければ nil
+    /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost
+    private func fit(_ plan: Plan) -> Fit? {
+        var lines: [String] = []
+        defer { fitLines = lines }
+        lines.append("つなぎ方：\(plan.name)")
+        var fallback: (cap: Int, fps: Int32)?
+        for cap in Self.pixelCaps {
+            for fps in Self.rates {
+                guard apply(plan, cap: cap, fps: fps) else {
+                    lines.append("上限 \(cap / 10_000) 万画素・\(fps)fps：使える形式がありません")
+                    continue
+                }
+                let hw = session.hardwareCost
+                let sp = session.systemPressureCost
+                lines.append(String(format: "上限 %d 万画素・%dfps：hardwareCost %.3f、systemPressureCost %.3f", cap / 10_000, fps, hw, sp))
+                guard hw <= 1 else { continue }
+                if sp <= 1 {
+                    let result = currentFit(plan)
+                    lines.append("使う形式：" + fitText(result, fps: fps))
+                    return result
+                }
+                if fallback == nil { fallback = (cap, fps) }
+            }
+        }
+        if let fallback, apply(plan, cap: fallback.cap, fps: fallback.fps) {
+            let result = currentFit(plan)
+            lines.append("使う形式（systemPressureCost は 1 を超える。長く動かすと止まることがある）：" + fitText(result, fps: fallback.fps))
+            return result
+        }
+        lines.append("どの形式でも hardwareCost が 1 を超えました")
+        return nil
+    }
+
+    private func currentFit(_ plan: Plan) -> Fit {
+        var dims: [Lens: CMVideoDimensions] = [:]
+        for lens in plan.lenses {
+            if let dev = plan.device(for: lens) { dims[lens] = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription) }
+        }
+        return Fit(dimensions: dims)
+    }
+
+    private func fitText(_ result: Fit, fps: Int32) -> String {
+        result.dimensions.sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.key.name) \($0.value.width)×\($0.value.height)" }
+            .joined(separator: "、") + "、\(fps)fps"
+    }
+
+    /// その段の形式をカメラごとに当てる。どれかのカメラに当てられる形式が無ければ false
+    private func apply(_ plan: Plan, cap: Int, fps: Int32) -> Bool {
+        var chosen: [(AVCaptureDevice, AVCaptureDevice.Format)] = []
+        for dev in plan.devices {
+            guard let f = Self.format(dev, cap: cap, fps: fps) else { return false }
+            chosen.append((dev, f))
+        }
+        for (dev, f) in chosen {
+            do {
+                try dev.lockForConfiguration()
+                dev.activeFormat = f
+                // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
+                if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
+                let d = CMTime(value: 1, timescale: CMTimeScale(fps))
+                dev.setFixedFrameDuration(d)
+                dev.unlockForConfiguration()
+            } catch {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 同時撮影に使えて、fps を出せる 8bit の 4:2:0 の形式のうち、受け取るコマが cap 画素までのもの。
+    /// 4:3 を優先し、次に大きい順、同じ大きさならビニングした形式（負荷が軽い）
+    private static func format(_ d: AVCaptureDevice, cap: Int, fps: Int32) -> AVCaptureDevice.Format? {
+        let ok = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let t = CMFormatDescriptionGetMediaSubType(f.formatDescription)
+            return f.isMultiCamSupported
+                && (t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+                && Int(dim.width) * Int(dim.height) <= cap
+                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Float64(fps) && Float64(fps) <= $0.maxFrameRate }
+        }
+        func key(_ f: AVCaptureDevice.Format) -> (Int, Int, Int) {
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let fourThree = Int(dim.width) * 3 == Int(dim.height) * 4 ? 1 : 0
+            return (fourThree, Int(dim.width) * Int(dim.height), f.isVideoBinned ? 1 : 0)
+        }
+        return ok.max { key($0) < key($1) }
+    }
+
+    // MARK: - コマ
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let i = outputs.firstIndex(where: { $0 === output }), let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        latest[i] = DualCamera.upright(CIImage(cvPixelBuffer: pb), front: i == Lens.front.rawValue, mirrored: connection.isVideoMirrored)
+        // 広角（使わなければ最初のカメラ）のコマを時計にして、並べたプレビューを作る
+        let clock = active.contains(.wide) ? Lens.wide : active.first
+        guard i == clock?.rawValue else { return }
+        let size = presenter.layerSize
+        guard size.width > 0, size.height > 0 else { return }
+        // 大きいコマを描く順番待ちのあいだ持ち続けないよう、画面の大きさの写しを作ってから描く（C5 と同じ）
+        presenter.present(Self.grid(latest, lenses: active, size: size), detach: true)
+    }
+
+    /// 区画の間
+    static let gap: CGFloat = 2
+
+    /// プレビューの区画（画面の座標。左上が原点）。2 つは上下に、3 つは上に 2 つ・下に 1 つ（真ん中）、4 つは 2×2
+    static func cells(count: Int, size: CGSize) -> [CGRect] {
+        let cw = (size.width - gap) / 2
+        let ch = (size.height - gap) / 2
+        func at(_ col: Int, _ row: Int) -> CGRect {
+            CGRect(x: CGFloat(col) * (cw + gap), y: CGFloat(row) * (ch + gap), width: cw, height: ch)
+        }
+        switch count {
+        case ...1: return [CGRect(origin: .zero, size: size)]
+        case 2: return [CGRect(x: 0, y: 0, width: size.width, height: ch), CGRect(x: 0, y: ch + gap, width: size.width, height: ch)]
+        case 3: return [at(0, 0), at(1, 0), CGRect(x: (size.width - cw) / 2, y: ch + gap, width: cw, height: ch)]
+        default: return [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
+        }
+    }
+
+    /// 区画の中に、保存する範囲（縦長の 3:4）を切らずに真ん中に収めた枠
+    static func fitted(_ cell: CGRect) -> CGRect {
+        let w = min(cell.width, cell.height * 3 / 4)
+        let h = w * 4 / 3
+        return CGRect(x: cell.midX - w / 2, y: cell.midY - h / 2, width: w, height: h)
+    }
+
+    /// 区画の場所の呼び名（読み上げ用。cells と同じ並び）
+    static func placeNames(count: Int) -> [String] {
+        switch count {
+        case 2: return ["上", "下"]
+        case 3: return ["左上", "右上", "下"]
+        default: return ["左上", "右上", "左下", "右下"]
+        }
+    }
+
+    /// 並べたプレビュー（lenses の順に cells の区画へ）。画面と同じ縦横の大きさで作り、
+    /// それぞれ保存する範囲（中央 3:4）を区画の中に収めて置く（切らずに、保存されるのと同じ範囲を見せる）
+    static func grid(_ images: [CIImage?], lenses: [Lens], size: CGSize) -> CIImage {
+        var out = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
+        let places = cells(count: lenses.count, size: size)
+        for (n, lens) in lenses.enumerated() where n < places.count {
+            guard let image = images[lens.rawValue] else { continue }
+            // Core Image は左下が原点なので、上下を返す
+            let p = places[n]
+            let cell = CGRect(x: p.minX, y: size.height - p.maxY, width: p.width, height: p.height)
+            let base = DualCamera.photoBase(image.extent)
+            let s = min(cell.width / base.width, cell.height / base.height)
+            let tx = cell.midX - base.midX * s
+            let ty = cell.midY - base.midY * s
+            let placed = image.cropped(to: base)
+                .transformed(by: CGAffineTransform(scaleX: s, y: s).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+            out = placed.composited(over: out)
+        }
+        return out
+    }
+
+    // MARK: - 写真
+
+    /// 1 枚分の結果
+    struct Shot {
+        let lens: Lens
+        let data: Data
+    }
+
+    /// シャッター：いま受け取っているカメラの最後のコマを、それぞれ中央 3:4 で切り抜いて HEIF にする（縦横比・写り・LUT は保存の前の仕上げで当てる）。
+    /// カメラの写真の出力は使わない。撮れなかったカメラ（コマが届いていない・HEIF にできない）は missing で返す
+    func snapshot(_ done: @escaping @MainActor (_ shots: [Shot], _ missing: [Lens]) -> Void) {
+        queue.async {
+            // コマはこのキューで受け取り、HEIF に書くのは別のキューで（書くあいだのコマが落ちないように。C1）
+            var crops: [(Lens, CIImage)] = []
+            var missing: [Lens] = []
+            for lens in self.active {
+                guard let image = self.latest[lens.rawValue] else {
+                    missing.append(lens)
+                    continue
+                }
+                let base = DualCamera.photoBase(image.extent).integral.intersection(image.extent)
+                let cropped = image.cropped(to: base)
+                    .transformed(by: CGAffineTransform(translationX: -base.minX, y: -base.minY))
+                crops.append((lens, cropped))
+            }
+            let context = self.presenter.context
+            let lostBefore = missing
+            self.encodeQueue.async {
+                var shots: [Shot] = []
+                var lost = lostBefore
+                for (lens, image) in crops {
+                    // 写り・LUT は保存の前の仕上げで当てるので、ここではカメラの色のまま Display P3 で書く（C11）。アルファなし（A10）
+                    if let data = OpaqueImage.heif(image, context: context, colorSpace: FramePresenter.displayP3) {
+                        shots.append(Shot(lens: lens, data: data))
+                    } else {
+                        lost.append(lens)
+                    }
+                }
+                let result = shots
+                let missingNow = lost
+                Task { @MainActor in done(result, missingNow) }
+            }
+        }
+    }
+
+    // MARK: - 試験の画面（プロの試験）に出す一覧
+
+    /// カメラの名前（種類と位置。種類の正式な名前も添える）
+    static func describe(_ d: AVCaptureDevice) -> String {
+        let type: String
+        switch d.deviceType {
+        case .builtInUltraWideCamera: type = "超広角"
+        case .builtInWideAngleCamera: type = "広角"
+        case .builtInTelephotoCamera: type = "望遠"
+        case .builtInDualCamera: type = "2 眼（広角＋望遠）"
+        case .builtInDualWideCamera: type = "2 眼（広角＋超広角）"
+        case .builtInTripleCamera: type = "3 眼"
+        case .builtInTrueDepthCamera: type = "TrueDepth"
+        default: type = "その他"
+        }
+        let position: String
+        switch d.position {
+        case .back: position = "後ろ"
+        case .front: position = "前"
+        default: position = "位置なし"
+        }
+        return "\(position)の\(type)（\(d.deviceType.rawValue)）"
+    }
+
+    /// 同時に使えるカメラの組み合わせと、「カメラごと」に使える組の行
+    static func setLines() -> [String] {
+        guard AVCaptureMultiCamSession.isMultiCamSupported else {
+            return ["この機種はカメラの同時使用（AVCaptureMultiCamSession）に対応していません"]
+        }
+        let sets = deviceSets
+        var lines = ["同時に使えるカメラの組み合わせ（supportedMultiCamDeviceSets）：\(sets.count) 組"]
+        for (n, s) in sets.enumerated() {
+            let names = s.map { describe($0) }.sorted()
+            lines.append("\(n + 1). " + names.joined(separator: "、"))
+        }
+        for c in combinations.sorted(by: { a, b in a.count != b.count ? a.count > b.count : label(a) < label(b) }) {
+            if let plan = plans[c] {
+                lines.append("\(label(c))：あり（\(plan.name)）")
+            } else {
+                lines.append("\(label(c))：なし")
+            }
+        }
+        return lines
+    }
+}
