@@ -2477,6 +2477,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 self.night.cancel(because: "カメラが中断された")
                 self.bestShot.cancel(because: "カメラが中断された")
                 self.panorama.cancel(because: "カメラが中断された")
+                // LUT・写りの録画とタイムラプス（AVAssetWriter）は、カメラが止まってもコマが来なくなるだけで閉じない。
+                // ここで閉じて、そこまでを保存する（MovieFileOutput の録画はセッションが閉じる。A2）
+                if self.lutRecording { self.lut.stopRecording(note: Self.interruptedNote) }
+                if self.timelapseRecording { self.timelapse.stop(note: Self.interruptedNote) }
                 self.state.running = false
                 self.state.interruption = why
                 self.publish()
@@ -2495,6 +2499,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         })
     }
+
+    /// カメラが中断されて、自前で書いている録画を閉じたときの知らせ（A2）
+    static let interruptedNote = "カメラが中断されたので、そこまでを保存しました。"
 
     /// 中断の理由を画面の 1 行にする。アプリが裏へ回ったとき（画面に見えない）と分からない理由は nil
     /// 前後同時撮影（DualCamera）でも使う

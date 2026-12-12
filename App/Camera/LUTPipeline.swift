@@ -326,10 +326,15 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                 lastWritten = written
                 if previewMirrored || dateOnScreen {
                     // 記録したコマを画面に出すと、日付が裏返る・隠れる所に出るので、画面用のコマを描く
-                    presenter.present(shown)
+                    presenter.present(shown, detach: true)
                 } else {
                     // 記録に書いたコマをそのまま画面にも出す（同じ計算を 2 回しない。画面と記録が同じ画素になる）
-                    presenter.present(CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace]))
+                    presenter.present(CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace]), detach: true)
+                }
+                // ガラケー風（15fps 相当）で次に出し直すコマも、カメラのバッファではなく書いたコマを持つ（A6）
+                if halfRate, !(previewMirrored || dateOnScreen) {
+                    let w = CIImage(cvPixelBuffer: written, options: [.colorSpace: LUTMovieWriter.colorSpace])
+                    heldFrame = (w, w)
                 }
                 return
             }
@@ -340,7 +345,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                 self?.queue.async { self?.liveMeasured(seconds) }
             }
         } else {
-            presenter.present(shown)
+            // 録画中（書き手の準備中など）は、カメラのバッファをすぐ返せるように写しを作ってから描く（A6）
+            presenter.present(shown, detach: writer != nil)
         }
     }
 
@@ -407,7 +413,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         queue.async {
             guard self.writer != nil, let pb = self.lastWritten else { return done(nil) }
             let image = CIImage(cvPixelBuffer: pb, options: [.colorSpace: LUTMovieWriter.colorSpace]).oriented(self.recordingUpright)
-            done(self.context.heifRepresentation(of: image, format: .RGBA8, colorSpace: LUTApply.colorSpace))
+            // アルファの面を持たない HEIF にする（A10）
+            done(OpaqueImage.heif(image, context: self.context, colorSpace: LUTApply.colorSpace))
         }
     }
 
@@ -444,6 +451,10 @@ final class LUTMovieWriter {
     private var failed = false
     /// 書き込みが追いつかずに落としたコマの数（終わったら知らせる）
     private var dropped = 0
+    /// 記録が始まる（最初のコマの時刻が決まる）前に届いた音。始まったら、その時刻より後の分を書く（A4）。
+    /// 書き手の準備のあいだに届いた音を捨てると、録画の最初の音が欠ける。持ちすぎないよう、新しい方から 1 秒分だけ持つ
+    private var pendingAudio: [CMSampleBuffer] = []
+    static let pendingAudioSeconds = 1.0
 
     /// 記録の色（SDR、BT.709）
     static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
@@ -490,10 +501,14 @@ final class LUTMovieWriter {
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
+            // カメラから届くそばから書く（書き手がリアルタイム向けに動く。書き始める前に決める。A1）
+            // https://developer.apple.com/documentation/avfoundation/avassetwriterinput/expectsmediadatainrealtime
+            v.expectsMediaDataInRealTime = true
             guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
             if let audioSettings {
                 let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+                ai.expectsMediaDataInRealTime = true
                 if w.canAdd(ai) { audio = w.inputReceiver(for: ai) }
             }
             let attrs: [String: Any] = [
@@ -533,6 +548,10 @@ final class LUTMovieWriter {
             w.startSession(atSourceTime: time)
             startTime = time
             started()
+            // 始まる前に届いていた音のうち、記録の始まりより後の分を書く（A4）
+            let waiting = pendingAudio
+            pendingAudio = []
+            for sb in waiting { appendAudio(sb) }
         }
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else {
@@ -572,8 +591,17 @@ final class LUTMovieWriter {
     }
 
     func appendAudio(_ sb: CMSampleBuffer) {
-        guard !finishing, !failed, let w = writer, w.status == .writing, let audio,
-              let s = startTime, CMSampleBufferGetPresentationTimeStamp(sb) >= s else { return }
+        guard !finishing, !failed else { return }
+        guard let s = startTime else {
+            // まだ記録が始まっていない：始まるまで持っておく（古い分から捨てて 1 秒分まで）
+            let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+            pendingAudio.append(sb)
+            if pts.isValid {
+                pendingAudio.removeAll { (pts - CMSampleBufferGetPresentationTimeStamp($0)).seconds > Self.pendingAudioSeconds }
+            }
+            return
+        }
+        guard let w = writer, w.status == .writing, let audio, CMSampleBufferGetPresentationTimeStamp(sb) >= s else { return }
         do {
             // 詰まっているときに落とした音は戻せないが、映像の時刻は保たれる
             _ = try audio.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sb))
@@ -591,6 +619,7 @@ final class LUTMovieWriter {
             return
         }
         finishing = true
+        pendingAudio = []
         guard let w = writer, w.status == .writing, let last = lastTime else {
             writer?.cancelWriting()
             try? FileManager.default.removeItem(at: url)
@@ -629,6 +658,7 @@ final class LUTMovieWriter {
     private func fail(_ message: String) {
         guard !failed else { return }
         failed = true
+        pendingAudio = []
         // 途中まで書けていれば、そこまでを残す（黙って捨てない）
         if let w = writer, w.status == .writing, let last = lastTime {
             close(w, at: last) { [url, finished] ok, _ in
@@ -663,6 +693,11 @@ final class FramePresenter: @unchecked Sendable {
     private let drawQueue = DispatchQueue(label: "shizuka.frame.draw", qos: .userInitiated)
     /// 描く処理を積んだまま、まだ始まっていない（lock で守る）。積んであれば次のコマは描かずに捨てる
     private var drawPending = false
+    /// 画面に出す色（Display P3。sRGB の外の色を切らない。A7）
+    static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// 画面の大きさに縮めた写しを置くバッファ（detach。lock で守る）
+    private var detachPool: CVPixelBufferPool?
+    private var detachSize: CGSize = .zero
 
     init() {
         commandQueue = device?.makeCommandQueue()
@@ -675,7 +710,7 @@ final class FramePresenter: @unchecked Sendable {
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = false
-        layer.colorspace = LUTApply.colorSpace
+        layer.colorspace = Self.displayP3
         lock.lock()
         self.layer = layer
         lock.unlock()
@@ -718,8 +753,10 @@ final class FramePresenter: @unchecked Sendable {
     }
 
     /// 1 コマ描く（どのスレッドからでもよい）。done は、描き終わったとき（描かなかったコマでは呼ばない）
-    /// 描くのは drawQueue の上（呼んだキューは待たせない）。前のコマをまだ描き始めていなければ、このコマは描かない
-    func present(_ image: CIImage, done: (@Sendable () -> Void)? = nil) {
+    /// 描くのは drawQueue の上（呼んだキューは待たせない）。前のコマをまだ描き始めていなければ、このコマは描かない。
+    /// detach が true のとき（録画中など、カメラのバッファを早く返したいとき）は、画面の大きさに縮めた写しを自前のバッファに作ってから描く。
+    /// 描く順番待ち（nextDrawable）と GPU に渡したコマ（最大 3）がカメラのバッファを持ち続けると、カメラのバッファが足りなくなりコマが落ちる（A6）
+    func present(_ image: CIImage, detach: Bool = false, done: (@Sendable () -> Void)? = nil) {
         lock.lock()
         if drawPending {
             lock.unlock()
@@ -727,23 +764,89 @@ final class FramePresenter: @unchecked Sendable {
         }
         drawPending = true
         lock.unlock()
+        let copy = detach ? detached(image) : nil
+        if detach, copy == nil {
+            lock.lock()
+            drawPending = false
+            lock.unlock()
+            return
+        }
+        let shown = copy?.image ?? image
+        let copying = copy?.task
         drawQueue.async {
             self.lock.lock()
             self.drawPending = false
             self.lock.unlock()
-            self.draw(image, done: done)
+            if let copying {
+                // 写しを作り終えてから描く（作る処理と描く処理は別の GPU の列に積まれるので、順番を待つ）
+                do {
+                    _ = try copying.waitUntilCompleted()
+                } catch {
+                    // このコマは写せなかった（次のコマで描き直す）
+                    return
+                }
+            }
+            self.draw(shown, done: done)
         }
+    }
+
+    /// 画面いっぱいに出す大きさに縮めた写しを、自前のバッファに作り始める（呼んだキューは待たせない）。
+    /// カメラのバッファは、この GPU の処理が終われば返る。層の大きさがまだ分からないときなどは nil（そのコマは描かない）
+    private func detached(_ image: CIImage) -> (image: CIImage, task: CIRenderTask)? {
+        lock.lock()
+        let size = self.size
+        lock.unlock()
+        let ext = image.extent
+        guard size.width > 0, size.height > 0, ext.width > 0, ext.height > 0 else { return nil }
+        // 層いっぱいに出すときの倍率（大きくはしない）で縮めた大きさ
+        let scale = min(1, max(size.width / ext.width, size.height / ext.height))
+        let w = Int((ext.width * scale).rounded(.up)), h = Int((ext.height * scale).rounded(.up))
+        guard let pool = detachPool(width: w, height: h) else { return nil }
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else { return nil }
+        let placed = image.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY)
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale)))
+        let dest = CIRenderDestination(pixelBuffer: pb)
+        dest.colorSpace = Self.displayP3
+        guard let task = try? context.startTask(toRender: placed, from: CGRect(x: 0, y: 0, width: w, height: h), to: dest, at: .zero) else {
+            return nil
+        }
+        return (CIImage(cvPixelBuffer: pb, options: [.colorSpace: Self.displayP3]), task)
+    }
+
+    private func detachPool(width: Int, height: Int) -> CVPixelBufferPool? {
+        lock.lock()
+        defer { lock.unlock() }
+        let want = CGSize(width: width, height: height)
+        if let p = detachPool, detachSize == want { return p }
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        var p: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &p) == kCVReturnSuccess, let p else { return nil }
+        detachPool = p
+        detachSize = want
+        return p
     }
 
     private func draw(_ image: CIImage, done: (@Sendable () -> Void)?) {
         lock.lock()
         let layer = self.layer
-        let size = self.size
         let mirrored = self.mirrored
         lock.unlock()
-        guard let layer, size.width > 0, size.height > 0, let commandQueue else { return }
+        guard let layer, let commandQueue else { return }
         guard inFlight.wait(timeout: .now()) == .success else { return }
         guard let drawable = layer.nextDrawable(), let cb = commandQueue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        // 描く大きさは、受け取った drawable の画素の大きさ（層の大きさが変わった直後でも合う。A8）
+        let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+        guard size.width > 0, size.height > 0 else {
             inFlight.signal()
             return
         }
@@ -763,6 +866,8 @@ final class FramePresenter: @unchecked Sendable {
         }
         let dest = CIRenderDestination(width: Int(size.width), height: Int(size.height), pixelFormat: layer.pixelFormat,
                                        commandBuffer: cb, mtlTextureProvider: { drawable.texture })
+        // 層の色（Display P3）と同じ色で書く（A7）
+        dest.colorSpace = Self.displayP3
         do {
             _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size), to: dest, at: .zero)
             cb.present(drawable)

@@ -55,9 +55,9 @@ final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    /// 止める（そこまでを保存する）
-    func stop() {
-        queue.async { self.finish(note: nil) }
+    /// 止める（そこまでを保存する）。note は止めた理由（利用者が止めたのでなければ。保存したあとで知らせる）
+    func stop(note: String? = nil) {
+        queue.async { self.finish(note: note) }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {

@@ -292,8 +292,9 @@ actor LookWorker {
     }
 
     /// LUT（F15）を当てる。当てられなければ nil
-    func applyLUT(_ data: Data, cube: LUTCube, strength: Double) -> Data? {
-        PhotoLUT.apply(data, cube: cube, strength: strength)
+    /// 縦横比（F14）の切り抜きも一緒に行う（A9）
+    func applyLUT(_ data: Data, cube: LUTCube, strength: Double, aspect: AspectRatio) -> Data? {
+        PhotoLUT.apply(data, cube: cube, strength: strength, aspect: aspect)
     }
 
     /// 中央を縦横比（F14）に切り抜く。切り抜けなければ nil
@@ -379,7 +380,8 @@ enum LookPhoto {
 
         // 画素の向きを元に戻して書く（向きの情報は元のまま残す）
         let back = atOrigin(image.oriented(inverse(orientation)))
-        guard let cg = context.createCGImage(back, from: back.extent, format: .RGBA8, colorSpace: space) else { return .failed }
+        // アルファの面を持たない画像で書く（A10）
+        guard let cg = OpaqueImage.cgImage(back, from: back.extent, context: context, colorSpace: space) else { return .failed }
         props[kCGImagePropertyPixelWidth] = cg.width
         props[kCGImagePropertyPixelHeight] = cg.height
         if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {

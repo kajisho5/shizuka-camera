@@ -3,6 +3,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import Observation
+import UniformTypeIdentifiers
 
 /// LUT（F15）。3D LUT の中身（Core Image の CIColorCubeWithColorSpace にそのまま渡せる RGBA の Float の並び）
 struct LUTCube: Sendable {
@@ -293,12 +294,17 @@ struct LUTInfo: Identifiable, Hashable {
 enum LUTApply {
     static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    /// 直近の LUT のフィルター（毎コマ作り直して格子のデータを渡し直さない。C8）。プレビュー・録画・写真の別々のキューから呼ばれるので lock で守る。
-    /// 格子のデータ（cachedData）も持っておき、同じデータかを保存場所で見分ける（持っているあいだは場所が別のデータに使われない）
+    /// 直近に使った LUT のフィルター（毎コマ作り直して格子のデータを渡し直さない。C8）。プレビュー・録画・写真の別々のキューから呼ばれるので lock で守る。
+    /// 写りと LUT を同時に使うと、写りの中の LUT（年代の写りなど）と選んだ LUT が交互に使われるので、いくつか持つ（1 つだと毎コマ作り直しになる。A5）。
+    /// 格子のデータも持っておき、同じデータかを保存場所で見分ける（持っているあいだは場所が別のデータに使われない）。新しく使ったものを先頭に置く
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var cachedFilter: CIFilter?
-    nonisolated(unsafe) private static var cachedSize = 0
-    nonisolated(unsafe) private static var cachedData = Data()
+    private struct Cached {
+        let size: Int
+        let data: Data
+        let filter: CIFilter
+    }
+    nonisolated(unsafe) private static var cached: [Cached] = []
+    private static let cacheLimit = 4
 
     private static func baseAddress(_ d: Data) -> UnsafeRawPointer? { d.withUnsafeBytes { $0.baseAddress } }
 
@@ -306,22 +312,24 @@ enum LUTApply {
     private static func filtered(_ cube: LUTCube, _ image: CIImage) -> CIImage? {
         lock.lock()
         defer { lock.unlock() }
-        let same = cachedFilter != nil && cachedSize == cube.size && cachedData.count == cube.data.count
-            && (baseAddress(cachedData) == baseAddress(cube.data) || cachedData == cube.data)
         let f: CIFilter
-        if same, let c = cachedFilter {
-            f = c
+        if let i = cached.firstIndex(where: { c in
+            c.size == cube.size && c.data.count == cube.data.count
+                && (baseAddress(c.data) == baseAddress(cube.data) || c.data == cube.data)
+        }) {
+            let hit = cached.remove(at: i)
+            cached.insert(hit, at: 0)
+            f = hit.filter
         } else {
             guard let made = CIFilter(name: "CIColorCubeWithColorSpace") else { return nil }
             made.setValue(cube.size, forKey: "inputCubeDimension")
             made.setValue(cube.data, forKey: "inputCubeData")
             made.setValue(colorSpace, forKey: "inputColorSpace")
             made.setValue(true, forKey: "inputExtrapolate")
-            cachedFilter = made
+            cached.insert(Cached(size: cube.size, data: cube.data, filter: made), at: 0)
+            if cached.count > cacheLimit { cached.removeLast() }
             f = made
         }
-        cachedSize = cube.size
-        cachedData = cube.data
         f.setValue(image, forKey: kCIInputImageKey)
         let out = f.outputImage
         // 画像を持ち続けない（コマのバッファを返せるように）
@@ -463,25 +471,87 @@ final class LUTStore {
     }
 }
 
+/// アルファ（透明度）を持たない画像を作る（A10）。
+/// CIContext.createCGImage（RGBA8）の画像はアルファを持つ形（premultipliedLast）になり、そのまま HEIF に書くと透明度の面まで入ることがある。
+/// 写真は不透明なので、同じ画素のまま「アルファなし」（noneSkipLast）として作り直す（画素は写さない）
+enum OpaqueImage {
+    static func cgImage(_ image: CIImage, from rect: CGRect, context: CIContext, colorSpace: CGColorSpace) -> CGImage? {
+        guard let cg = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace) else { return nil }
+        return opaque(cg)
+    }
+
+    /// 同じ画素で、アルファなしとして読む CGImage。作れなければ nil
+    static func opaque(_ cg: CGImage) -> CGImage? {
+        switch cg.alphaInfo {
+        case .none, .noneSkipLast, .noneSkipFirst:
+            return cg
+        case .premultipliedLast, .last:
+            break
+        default:
+            // RGBA8 で作った画像はアルファが最後に来る。そうでない形は作り直し方が違うので扱わない
+            return nil
+        }
+        guard let provider = cg.dataProvider, let space = cg.colorSpace else { return nil }
+        let order = cg.bitmapInfo.rawValue & CGBitmapInfo.byteOrderMask.rawValue
+        return CGImage(width: cg.width, height: cg.height, bitsPerComponent: cg.bitsPerComponent, bitsPerPixel: cg.bitsPerPixel,
+                       bytesPerRow: cg.bytesPerRow, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | order),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// 不透明の HEIF のデータ。thumbnail が true なら縮小画像も入れる（写真アプリやサムネイルが全体を展開しなくてよい）
+    static func heif(_ image: CIImage, context: CIContext, colorSpace: CGColorSpace, quality: Double = 0.92,
+                     thumbnail: Bool = false) -> Data? {
+        guard let cg = cgImage(image, from: image.extent.integral, context: context, colorSpace: colorSpace) else { return nil }
+        let buf = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(buf, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+        var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        if thumbnail { props[kCGImageDestinationEmbedThumbnail] = true }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return buf as Data
+    }
+}
+
 /// 撮った写真に LUT を当てて、同じ形式（HEIF など）で書き直す（F15）。撮影情報と向きの情報は引き継ぐ。
 /// 補助データ（HDR のゲインマップ・奥行き・マット）はそのまま引き継ぐ（F49。PhotoAux）。形は変わらないので位置は合う。
-/// ゲインマップは「明るい所をどれだけ明るく見せるか」の比なので、色を変えた画にもそのまま使える
+/// ゲインマップは「明るい所をどれだけ明るく見せるか」の比なので、色を変えた画にもそのまま使える。
+/// 縦横比（F14）の切り抜きも同じ 1 回で行う（展開と書き直しを 2 回しない。A9）。切り抜くときの補助データは PhotoCrop と同じ扱い
+/// （ゲインマップ・マットは同じ範囲を切り抜き、奥行きは引き継がない）
 enum PhotoLUT {
     private static let context = CIContext()
 
-    static func apply(_ data: Data, cube: LUTCube, strength: Double) -> Data? {
+    static func apply(_ data: Data, cube: LUTCube, strength: Double, aspect: AspectRatio = .r4x3) -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src),
               let input = CIImage(data: data, options: [.applyOrientationProperty: false]) else { return nil }
         var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
         let space = input.colorSpace ?? LUTApply.colorSpace
         let out = LUTApply.apply(cube, strength: strength, to: input)
-        guard let cg = context.createCGImage(out, from: input.extent, format: .RGBA8, colorSpace: space) else { return nil }
+        let w = Int(input.extent.width), h = Int(input.extent.height)
+        // 切り抜く範囲（画素の座標、左上が原点）。Core Image は左下が原点なので上下を読み替える
+        let crop = PhotoCrop.cropRect(width: w, height: h, aspect: aspect)
+        let rect = crop.map { CGRect(x: input.extent.minX + $0.minX, y: input.extent.minY + CGFloat(h) - $0.maxY,
+                                     width: $0.width, height: $0.height) } ?? input.extent
+        guard let cg = OpaqueImage.cgImage(out, from: rect, context: context, colorSpace: space) else { return nil }
+        if crop != nil {
+            props[kCGImagePropertyPixelWidth] = cg.width
+            props[kCGImagePropertyPixelHeight] = cg.height
+            if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                exif[kCGImagePropertyExifPixelXDimension] = cg.width
+                exif[kCGImagePropertyExifPixelYDimension] = cg.height
+                props[kCGImagePropertyExifDictionary] = exif
+            }
+        }
         props[kCGImageDestinationLossyCompressionQuality] = 0.92
         let buf = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(buf, type, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
-        PhotoAux.add(PhotoAux.read(src, keep: [.gainMap, .depth, .matte]), to: dest)
+        if let crop {
+            PhotoAux.add(PhotoAux.cropped(PhotoAux.read(src, keep: [.gainMap, .matte]), mainWidth: w, mainHeight: h, rect: crop), to: dest)
+        } else {
+            PhotoAux.add(PhotoAux.read(src, keep: [.gainMap, .depth, .matte]), to: dest)
+        }
         guard CGImageDestinationFinalize(dest) else { return nil }
         return buf as Data
     }

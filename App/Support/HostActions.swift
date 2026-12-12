@@ -15,6 +15,9 @@ struct HostActions {
     /// 録画・タイムラプス・タイマーのあいだ、画面が自動で消えないようにする（消えると録画が止まるため）。
     /// 拡張では UIApplication が使えないので何もしない
     var keepAwake: @MainActor (Bool) -> Void = { _ in }
+    /// 録画の保存が終わるまで、アプリが裏へ回っても少しのあいだ動き続けられるようにする（UIApplication の beginBackgroundTask）。
+    /// 返したものを呼ぶと終える。拡張では UIApplication が使えないので何もしない
+    var beginBackgroundWork: @MainActor (String) -> @MainActor () -> Void = { _ in {} }
 }
 
 /// ロック中の拡張からアプリを開くときに、アプリで続けてする事（NSUserActivity の userInfo で渡す）

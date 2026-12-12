@@ -124,6 +124,8 @@ final class CameraModel {
     private var spaceTask: Task<Void, Never>?
     /// 録画中に写真を自動で撮る（F42）
     private var autoStillTask: Task<Void, Never>?
+    /// 録画を閉じて写真アプリに入れ終えるまで、裏へ回っても動き続けるための仕事（終えるときに呼ぶ。A3）
+    @ObservationIgnored private var recordBackgroundEnd: (@MainActor () -> Void)?
     /// 直近の録画の 1 秒あたりのバイト数（空き容量の見積もりに使う）
     private var bytesPerSecond: Double?
 
@@ -1888,13 +1890,14 @@ final class CameraModel {
                 show(notice: "写りを当てられなかったので、そのまま保存します")
             }
         }
-        // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない
+        // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない。
+        // 縦横比（F14）の切り抜きも一緒に行う（展開・書き直しを 1 回にする。A9）
         if !photo.isRAW && !photo.isProxy && !photo.finished, let id = style.lutID, let cube = LUTStore.shared.cube(id) {
             let src = photo.data
             let strength = style.lutStrength
             // 1 枚ずつ順に（48MP を同時にいくつも展開しない）
-            if let out = await LookWorker.shared.applyLUT(src, cube: cube, strength: strength) {
-                photo = CapturedPhoto(data: out, isProxy: false)
+            if let out = await LookWorker.shared.applyLUT(src, cube: cube, strength: strength, aspect: style.aspect) {
+                photo = CapturedPhoto(data: out, isProxy: false, finished: true)
             } else {
                 show(notice: "LUT を当てられなかったので、そのまま保存します")
             }
@@ -1994,6 +1997,10 @@ final class CameraModel {
         } else {
             engine.setRecordOptions(lockWB: settings.lockWBOnRecord, dropAction: settings.dropAction)
         }
+        // 録画を閉じて写真アプリに入れ終えるまでは、途中で裏へ回っても止められないようにする（A3）。
+        // 止めたのが利用者でも、着信やアプリの切り替えでも同じ（recordingFinished で終える）
+        recordBackgroundEnd?()
+        recordBackgroundEnd = host.beginBackgroundWork("録画の保存")
         let start = dualRunning ? dual.startRecording : engine.startRecording
         start({ [weak self] in
             guard let self else { return }
@@ -2037,6 +2044,10 @@ final class CameraModel {
     }
 
     private func recordingFinished(_ result: RecordingResult) async {
+        // 保存（写真アプリ・外部ストレージ）が終わったら、裏で動き続ける仕事を終える（A3）
+        let backgroundEnd = recordBackgroundEnd
+        recordBackgroundEnd = nil
+        defer { backgroundEnd?() }
         autoStillTask?.cancel()
         autoStillTask = nil
         spaceTask?.cancel()
