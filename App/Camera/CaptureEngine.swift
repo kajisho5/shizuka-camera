@@ -278,6 +278,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var flickerNoteKey: String?
     /// ピント送り（F34）の回。新しく送るか手で変えたら進め、前の送りを止める
     private var rackToken = 0
+
+    /// おまかせのレンズの選択（F66）と、その倍率の並び（queue だけで使う）
+    private var lensPicker: AVCaptureIndexPicker?
+    private var lensPickerPresets: [Double] = []
+
     /// 音の記録の設定（F35。nil はカメラの標準）
     private var audioRecord: AudioRecordSettings?
     /// 音の設定を変える前の値（戻すときに使う）
@@ -3615,10 +3620,6 @@ extension CaptureEngine {
             }
         }
     }
-
-    /// おまかせのレンズの選択（F66）と、その倍率の並び（queue だけで使う）
-    private var lensPicker: AVCaptureIndexPicker?
-    private var lensPickerPresets: [Double] = []
 
     /// レンズの選択の印を、いまの倍率にいちばん近い倍率に合わせる（queue の上で。picker の action と同じキュー。Apple の説明）
     private func syncLensPicker() {
