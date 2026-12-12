@@ -131,6 +131,8 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var rotate = false
     private var running = false
     private var last = Date.distantPast
+    /// 前に描いた縁取り・縞・偽色（このキューの上だけで触る）。録画のコマを GPU で当てている途中は描き直さず、これを出し続ける
+    private var lastFrame = AssistFrame()
 
     /// LUT・写りの録画中か、GPU で当てている途中の録画のコマがあるか（どのスレッドからでもよい）。
     /// 録画中は 0.25 秒ごとに減らし、当てている途中のコマがあるあいだは測らない（次のコマで測る）。録画のコマを先に通すため
@@ -181,16 +183,21 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if rot { image = image.oriented(.right) }
         image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
 
+        // 録画中は小さく描き（画素の数は 0.56 倍）、1 つ描くごとに録画のコマが GPU を待っていないか見る。
+        // 待っていたら残りは描き直さず前の画を出す（縁取り・縞・偽色を重ねると、4K 30 の LUT の録画で 3 コマ抜けた。ビルド 74 の報告）
+        let width: CGFloat = load.recording ? 360 : 480
+        let busy = { load.recording && (self.recordingLoad?().busy ?? false) }
         var frame = AssistFrame()
         if o.peaking {
-            frame.overlay = peaking(image, o.color)
+            frame.overlay = busy() ? lastFrame.overlay : peaking(image, o.color, width: width)
         }
         if o.zebra {
-            frame.zebraMask = zebraMask(image, level: o.zebraLevel)
+            frame.zebraMask = busy() ? lastFrame.zebraMask : zebraMask(image, level: o.zebraLevel, width: width)
         }
         if o.falseColor {
-            frame.falseColor = falseColor(image)
+            frame.falseColor = busy() ? lastFrame.falseColor : falseColor(image, width: width)
         }
+        lastFrame = frame
         // 白とびの割合（数値の帯）は、どの表示のときも数える（128 幅の小さな画なので軽い）
         measure(image, histogram: o.histogram, waveform: o.waveform, into: &frame)
         let cb = onFrame
@@ -203,8 +210,8 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// ピントの縁取り（輪郭の強い所を色で縁取る）
-    private func peaking(_ image: CIImage, _ color: PeakingColor) -> CGImage? {
-        let small = Self.scaled(image, width: 480)
+    private func peaking(_ image: CIImage, _ color: PeakingColor, width: CGFloat) -> CGImage? {
+        let small = Self.scaled(image, width: width)
         let extent = small.extent.integral
         let e = CIFilter.edges()
         e.inputImage = Luma.gray(small)
@@ -225,8 +232,8 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// 白とびの縞を出す所：明るさ（Rec.709）が設定の値以上の所を不透明の白、ほかを透明に
-    private func zebraMask(_ image: CIImage, level: Double) -> CGImage? {
-        let small = Self.scaled(image, width: 480)
+    private func zebraMask(_ image: CIImage, level: Double, width: CGFloat) -> CGImage? {
+        let small = Self.scaled(image, width: width)
         let extent = small.extent.integral
         let t = CIFilter.colorThreshold()
         t.inputImage = Luma.gray(small)
@@ -239,9 +246,9 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// 偽色（F34）：明るさ（Rec.709）を段ごとの色に置き換えた画。先に明るさの灰にしてから対応表を引く
-    private func falseColor(_ image: CIImage) -> CGImage? {
+    private func falseColor(_ image: CIImage, width: CGFloat) -> CGImage? {
         guard let gradient = FalseColorBand.gradient else { return nil }
-        let small = Self.scaled(image, width: 480)
+        let small = Self.scaled(image, width: width)
         let extent = small.extent.integral
         let f = CIFilter.colorMap()
         f.inputImage = Luma.gray(small)
