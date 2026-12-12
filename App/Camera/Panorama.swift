@@ -12,12 +12,22 @@ enum PanoramaResult {
     case cancelled
 }
 
+/// パノラマを動かす向き（いまは左から右だけ）
+enum PanoramaDirection: Sendable {
+    case leftToRight
+}
+
 /// パノラマを撮っているあいだの様子
 struct PanoramaStatus: Equatable, Sendable {
     /// つないだ幅の割合（上限の幅に対して 0〜1）
     var fraction: Double
     /// 注意（速すぎる・上下にずれている・向きが逆）。無ければ nil
     var warning: String?
+    /// ここまでつないだ画を小さくしたもの（高さ previewHeight。画面の帯に出す）。まだ無ければ nil
+    var preview: CGImage? = nil
+    /// いまのコマの上下のずれ（始めた高さに対して。-1〜1。負が上、正が下。±1 を超えると終える）
+    var drift: Double = 0
+    var direction: PanoramaDirection = .leftToRight
 }
 
 /// パノラマ（F45）。縦に持って、押してから右へ動かす。プレビューと同じ流れのコマを AVCaptureVideoDataOutput で受け取り、
@@ -45,6 +55,9 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     static let minAdvanceRatio = 0.1
     /// 照らし合わせの違いの上限（明るさ 0〜255 の平均の差）。これより大きければ位置が合わなかったとする
     static let maxMismatch = 24.0
+    /// 画面の帯に出す、つないだ画の高さ（画素）と、作り直す間隔（秒。これより短い間隔では前のものを使い回す）
+    static let previewHeight = 120
+    static let previewInterval = 1.0 / 6
     /// つないだ画の置き場を広げる幅（画素）。上限の幅を最初から取ると、短いパノラマでも 70MB 以上を確保して 0 で埋めることになる（C9）
     static let growStep = 2000
 
@@ -109,6 +122,10 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         var misses = 0
         var note: String?
         var lastWarning: String?
+        /// 画面の帯に出した小さい画と、作った時刻（作り直しを 1 秒に 6 回までにする）
+        var preview: CGImage?
+        var previewAt = 0.0
+        var previewPlaced = 0
 
         init(id: Int, progress: @escaping (PanoramaStatus) -> Void, finished: @escaping (PanoramaResult) -> Void) {
             self.id = id
@@ -479,7 +496,45 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
 
     private func report(_ job: Job, warning: String?) {
-        job.progress(PanoramaStatus(fraction: min(Double(job.placed) / Double(max(job.canvasWidth, 1)), 1), warning: warning))
+        // 小さい画は、つないだ幅が伸びていて、前に作ってから間隔が空いたときだけ作り直す（このキューの上で。メインでは作らない）
+        let now = ProcessInfo.processInfo.systemUptime
+        if job.placed != job.previewPlaced, now - job.previewAt >= Self.previewInterval {
+            job.preview = makePreview(job)
+            job.previewAt = now
+            job.previewPlaced = job.placed
+        }
+        // 上下のずれ：余白（これを超えると終える）を 1 にした割合。Core Image の上が正なので、画面の向き（下が正）に直す
+        let drift = job.margin > 0 ? min(max(-job.position.y / Double(job.margin), -1), 1) : 0
+        job.progress(PanoramaStatus(fraction: min(Double(job.placed) / Double(max(job.canvasWidth, 1)), 1), warning: warning,
+                                    preview: job.preview, drift: drift))
+    }
+
+    /// ここまでつないだ画（どのコマも写っている行）を、高さ previewHeight に縮めて写す（近い画素を拾うだけの粗い縮小）
+    private func makePreview(_ job: Job) -> CGImage? {
+        guard let canvas = job.canvas?.assumingMemoryBound(to: UInt8.self), job.placed > 0 else { return nil }
+        let top = max(job.coveredTop, 0)
+        let bottom = min(job.coveredBottom, job.canvasHeight)
+        let rows = bottom - top
+        guard rows > 0 else { return nil }
+        let outH = Self.previewHeight
+        let outW = max(1, job.placed * outH / rows)
+        let srcRow = job.allocatedWidth * 4
+        var bytes = [UInt8](repeating: 0, count: outW * outH * 4)
+        bytes.withUnsafeMutableBufferPointer { dst in
+            guard let d = dst.baseAddress else { return }
+            for y in 0..<outH {
+                let srow = canvas + (top + y * rows / outH) * srcRow
+                let drow = d + y * outW * 4
+                for x in 0..<outW {
+                    memcpy(drow + x * 4, srow + (x * job.placed / outW) * 4, 4)
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(width: outW, height: outH, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: outW * 4,
+                       space: Self.displayP3, bitmapInfo: info, provider: provider, decode: nil,
+                       shouldInterpolate: true, intent: .defaultIntent)
     }
 
     // MARK: - 仕上げ

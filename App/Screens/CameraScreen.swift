@@ -692,19 +692,12 @@ struct CameraScreen: View {
                         }
                     }
                 }
-                if let p = model.panoramaStatus {
-                    // パノラマ（F45）：まっすぐ動かす目安の横線と、動かす向きの矢印（上下にずれたら注意の色）
-                    ZStack {
-                        Rectangle()
-                            .fill((p.warning == nil ? Theme.ink : Theme.warn).opacity(0.6))
-                            .frame(height: 1)
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 40, weight: .semibold))
-                            .foregroundStyle(p.warning == nil ? Theme.ink : Theme.warn)
-                            .shadow(color: .black.opacity(0.4), radius: 6)
-                    }
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                if model.panoramaStatus != nil || (model.panoramaOn && model.cam.running) {
+                    // パノラマ（F45）：プレビューの真ん中の細長い帯に、つないだ画と動かす向きの矢印（上下のずれに付いて動く）
+                    PanoramaGuide(status: model.panoramaStatus, bandWidth: (size.width * 0.72).rounded(),
+                                  hintWidth: max(size.width - 48, 0))
+                        .position(x: size.width / 2, y: size.height / 2)
+                        .allowsHitTesting(false)
                 }
                 if model.quadRunning {
                     QuadLabels(lenses: model.cam.quadLenses)
@@ -843,9 +836,6 @@ struct CameraScreen: View {
                     if model.spatialNeedsLandscape && !model.cam.recording && model.cam.running && model.notice == nil {
                         // 空間ビデオは横向きでだけ録る（B9）
                         chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
-                    }
-                    if model.panoramaOn && model.panoramaStatus == nil && model.cam.running && model.notice == nil {
-                        chip(Label("縦に持って押し、右へ動かします", systemImage: "arrow.right"))
                     }
                     if isDocument, let target = model.doc.retakeID,
                        let i = model.doc.pages.firstIndex(where: { $0.id == target }) {
@@ -1050,22 +1040,10 @@ struct CameraScreen: View {
         .frame(minHeight: 44)
     }
 
-    /// パノラマ（F45）を撮っているあいだ、モードの列の代わりに出す。シャッターで終えて保存、「やめる」で保存しない
+    /// パノラマ（F45）を撮っているあいだ、モードの列の代わりに出す。シャッターで終えて保存、「やめる」で保存しない。
+    /// 進み具合と注意は、プレビューの帯（PanoramaGuide）に出す
     private func panoramaRow(_ p: PanoramaStatus) -> some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(p.warning ?? "右へゆっくり動かしてください")
-                    .font(.headline)
-                    .foregroundStyle(p.warning == nil ? Theme.ink : Theme.warn)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                ProgressView(value: p.fraction)
-                    .tint(Theme.ink)
-                    .frame(width: 160)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("パノラマ。\(p.warning ?? "右へゆっくり動かしてください")")
-            .accessibilityValue("\(Int((p.fraction * 100).rounded()))%")
             Button("やめる") { model.cancelPanorama() }
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.ink)
@@ -1340,6 +1318,80 @@ struct CameraScreen: View {
 }
 
 // MARK: - 部品
+
+/// パノラマ（F45）の目安：プレビューの真ん中の細長い帯。左から、ここまでつないだ画を帯の高さで並べ、
+/// まだの所は空けておく。真ん中の横線が始めた高さで、矢印はつないだ所の右端にあり、上下のずれに合わせて上下する。
+/// 帯の下に、動かし方と注意を出す。撮る前（status が nil）は、空の帯と左端の矢印
+private struct PanoramaGuide: View {
+    let status: PanoramaStatus?
+    let bandWidth: CGFloat
+    let hintWidth: CGFloat
+    static let bandHeight: CGFloat = 64
+    /// 矢印の大きさと、注意の色にする上下のずれ
+    static let arrowSize: CGFloat = 22
+    static let driftWarn = 0.35
+
+    var body: some View {
+        let h = Self.bandHeight
+        let fraction = CGFloat(min(max(status?.fraction ?? 0, 0), 1))
+        let filled = bandWidth * fraction
+        let drift = CGFloat(min(max(status?.drift ?? 0, -1), 1))
+        let half = Self.arrowSize / 2
+        // 矢印は動きを付けずに置くだけ（視差効果を減らす設定でも、そうでなくても）
+        let arrowX = min(max(filled + half, half), max(bandWidth - half, half))
+        let arrowY = h / 2 + drift * (h / 2)
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.black.opacity(0.35))
+            if let cg = status?.preview, filled >= 1 {
+                Image(decorative: cg, scale: 1)
+                    .resizable()
+                    .interpolation(.medium)
+                    .frame(width: filled, height: h)
+            }
+            Rectangle()
+                .fill(Theme.ink.opacity(0.5))
+                .frame(width: bandWidth, height: 1)
+                .offset(y: (h - 1) / 2)
+            Image(systemName: "arrowtriangle.right.fill")
+                .font(.system(size: Self.arrowSize))
+                .foregroundStyle(abs(drift) > Self.driftWarn ? Theme.warn : Theme.ink)
+                .shadow(color: .black.opacity(0.4), radius: 3)
+                .position(x: arrowX, y: arrowY)
+        }
+        .frame(width: bandWidth, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.ink.opacity(0.5), lineWidth: 1))
+        .accessibilityHidden(true)
+        .overlay(alignment: .top) {
+            // 帯の大きさは変えず、文だけ帯の下に（大きな文字では 2 行に折り返す）
+            Text(hint)
+                .font(.subheadline)
+                .foregroundStyle(status?.warning == nil ? Theme.ink : Theme.warn)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .shadow(color: .black.opacity(0.6), radius: 4)
+                .frame(width: hintWidth)
+                .offset(y: h + 12)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("パノラマ")
+        .accessibilityValue(accessibilityValue)
+    }
+
+    private var hint: String {
+        guard let status else { return "シャッターを押して、iPhone を右へ動かしてください" }
+        return status.warning ?? "止めずに、同じ速さで右へ動かしてください"
+    }
+
+    private var accessibilityValue: String {
+        guard let status else { return hint }
+        let percent = "\(Int((status.fraction * 100).rounded()))%"
+        return status.warning.map { "\(percent)、\($0)" } ?? percent
+    }
+}
 
 /// 水準器：左右の線と中央の点。水平のときは線を太く長くし、点を輪にする（色だけで伝えない）。
 private struct LevelMark: View {
