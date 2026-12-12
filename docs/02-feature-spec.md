@@ -1046,3 +1046,15 @@ F19 の表にそろえた。「60〜90」は 60年代風〜90年代風、「平�
   - https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost （1 を超える構成は動かせない）
   - https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost （1 を超えると長くは動かせず、熱で止まることがある）
   - https://developer.apple.com/documentation/avfoundation/avcapturedeviceinput/ports(for:sourcedevicetype:sourcedeviceposition:) （まとめたカメラの中のレンズのつなぎ口を、同時撮影で別々に使う）
+
+## F69. 無音の備え（コマから写真）（2026-12-12 追加。利用者が承認。実装した。ふだんは切ってある。実機での確認待ち）
+
+- いまのシャッターの音の消し方（システム音 1108 の破棄。docs/03 §2.2）が審査で却下されたとき・配信を止められたときのための切り替え。docs/05 §8.5。
+- 切り替え：App/Support/SilentFallback.swift の `SilentFallback.framesOnly`（既定 false）。true にしてビルドし直すと、写真をすべてビデオのコマから作る。写真の出力（AVCapturePhotoOutput）はセッションにつながず、どこからも撮らないので、必ず無音。
+- true のとき：
+  - シャッター・タイマー・音量ボタン・カメラコントロール・AirPods・手のひらタイマー・書類（自動・手動）・録画中の静止画・自動の静止画・ロック中の拡張のどれも、いまのカメラの次に届いたコマを HEIF にする。
+  - 大きさ：写真・書類は約 12MP（4032×3024。機種の写真のプリセットのコマ。小さければ 4:3 で 12MP 以下のいちばん大きいフォーマットに替える）。録画中の静止画は録っている大きさ（4K なら約 8MP の 16:9）。
+  - 縦横比・写り・LUT・年代の写り・日付・撮影場所・向き・「Sotto」アルバムはいままでどおり。
+  - 出さないもの：ProRAW・Bayer RAW・24MP・48MP・ポートレート・AE ブラケット・全レンズ（F55）・連写を速く（F57）・顔のゆがみ補正・プロの試験の画面。連写はコマを続けて撮る。スロー・空間ビデオの録画中の静止画（白い輪）は出さない。
+  - ビデオの録画は変わらない。
+- 画質：写真の出力の合成（複数のコマ・ノイズ処理）が無いので、ふつうの写真より細部が甘く、暗い所でざらつく見込み。

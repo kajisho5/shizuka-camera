@@ -158,7 +158,8 @@ final class CameraModel {
     @ObservationIgnored private var readinessWatcher: ReadinessWatcher?
 
     /// いまのシャッターが写真の出力で撮るか（写真モードで、コマから作る撮り方・前後同時でないとき）
-    private var usesPhotoOutputNow: Bool { settings.mode == .photo && !framePhotoOn && !dualRunning }
+    /// 無音の備え（F69）では写真の出力を使わない
+    private var usesPhotoOutputNow: Bool { !SilentFallback.framesOnly && settings.mode == .photo && !framePhotoOn && !dualRunning }
 
     /// 写真の出力が受けられない（撮影の準備中・仕上げで詰まっている）あいだはシャッターを押せなくする。
     /// セッションが止まっている値は cam.running で見ているので、ここでは止めない
@@ -181,14 +182,15 @@ final class CameraModel {
         let res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
-                             raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn,
+                             raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn && !SilentFallback.framesOnly,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: settings.mixAudio,
                              windNoise: settings.windNoise && MicRouter.isBuiltIn(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn || allLensesWanted,
-                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !framePhotoOn,
+                             // 無音の備え（F69）：写真はコマから作るので、24MP・48MP を使わない
+                             standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn || allLensesWanted || SilentFallback.framesOnly,
+                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !framePhotoOn && !SilentFallback.framesOnly,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
                              bayer: bayerWanted,
                              // カメラコントロールで写真の ISO・シャッター速度を手動にしない（A1。無音を確かめるまで）
@@ -202,7 +204,7 @@ final class CameraModel {
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
                              coach: coachWanted, allLenses: allLensesWanted,
-                             fastBurst: Experimental.enabled && settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
+                             fastBurst: Experimental.enabled && !SilentFallback.framesOnly && settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
                              contentAwareDistortion: settings.contentAwareDistortion,
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
@@ -326,7 +328,7 @@ final class CameraModel {
     /// ProRAW で撮る：選んでいて、いまのカメラで使えるとき。前面など使えないカメラでは、覚えている ProRAW を HEIF として扱う
     var rawOn: Bool { settings.raw && cam.rawAvailable }
     /// RAW（合成なし。F26）で撮る（選んでいて、プロの写真で、ProRAW でない）
-    var bayerWanted: Bool { Experimental.enabled && proActive && settings.mode == .photo && settings.proBayer && !rawOn }
+    var bayerWanted: Bool { Experimental.enabled && !SilentFallback.framesOnly && proActive && settings.mode == .photo && settings.proBayer && !rawOn }
     /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
     var bayerOn: Bool { bayerWanted && cam.pro.bayerAvailable }
     /// 外部ストレージ（F29）
@@ -348,7 +350,8 @@ final class CameraModel {
     // MARK: - 写り（F19）
 
     /// ポートレートを選んでいる（写真のモードの中の種類。ロック中の拡張では出さない）
-    var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked }
+    /// 無音の備え（F69）では使わない（奥行きは写真の出力で取るため）
+    var portraitOn: Bool { settings.mode == .photo && settings.portrait && !host.locked && !SilentFallback.framesOnly }
 
     /// ロック中の拡張で、撮ったあとに加工する写真（写り・LUT・4:3 以外の縦横比の切り抜き）を撮る。
     /// 拡張が使えるメモリの上限は Apple の文書に数値が無いので、48MP・24MP の加工は避けて機種の標準の大きさ（12MP）で撮る
@@ -1403,7 +1406,7 @@ final class CameraModel {
     /// 背面のまとめたカメラを機種の標準の大きさで使うので、前面・プロ（レンズ 1 本）・ポートレート・パノラマ・前後同時・ProRAW・
     /// コマから作る撮り方・ロック中の拡張では使わない
     var allLensesWanted: Bool {
-        Experimental.enabled && settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
+        Experimental.enabled && !SilentFallback.framesOnly && settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
             && !host.locked && !proActive && !settings.raw && !framePhotoOn
     }
 
@@ -2217,9 +2220,15 @@ final class CameraModel {
         return UIImage(cgImage: result.image)
     }
 
+    /// 録画中の静止画を撮れるか。無音の備え（F69）では、コマの出力をつながない録画（スロー・空間ビデオ）では撮れない
+    /// （同時・写り・シネマティックは記録しているコマから作るので撮れる）
+    var stillWhileRecordingAvailable: Bool {
+        !SilentFallback.framesOnly || dualRunning || lookActive || cam.cinematic || cam.frameStill
+    }
+
     /// 録画中の静止画（録画の音は鳴らない。Phase 0 の T7）
     func stillDuringRecording() {
-        guard cam.recording, inFlight < Self.maxInFlight, !cam.cinematicRefocus else { return }
+        guard cam.recording, inFlight < Self.maxInFlight, !cam.cinematicRefocus, stillWhileRecordingAvailable else { return }
         if dualRunning {
             // 合成した画面をそのまま撮る（F16 の決定）
             inFlight += 1

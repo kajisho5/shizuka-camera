@@ -219,7 +219,7 @@ struct FormatSheet: View {
 
     /// ブラケットを出すか：プロの写真で、この構成で 3 枚以上撮れるとき
     private var bracketChoice: Bool {
-        Experimental.enabled && cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
+        Experimental.enabled && !SilentFallback.framesOnly && cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
     }
 
     /// 大きさの行の頭に付ける形式の名前（選んでいる形式に合わせる。HEIF のまま出すと ProRAW と食い違う）
@@ -253,7 +253,7 @@ struct FormatSheet: View {
             if model.longExposureOn { return .longExposure }
             if model.bestShotOn { return .bestShot }
             if model.allLensesWanted { return .allLenses }
-            if Experimental.enabled && model.proActive && settings.bracket { return .bracket }
+            if Experimental.enabled && !SilentFallback.framesOnly && model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
             settings.burst = kind == .burst
@@ -336,7 +336,7 @@ struct FormatSheet: View {
             明るい場所ではシャッター速度を長くできず、動きが途切れて写ることがあります。大きさはプレビューのコマと同じで、写り・LUT は使えません。
             """
         }
-        if model.proActive && settings.bracket {
+        if model.proActive && settings.bracket && !SilentFallback.framesOnly {
             return bracketChoice && cam.pro.bracketMax >= CaptureEngine.bracketStops.count
                 ? "1 回押すと、明るさを −1・0・＋1 段変えて 3 枚撮ります。手動の明るさのあいだはシャッター速度で変えます。"
                 : "この記録形式では AE ブラケットを撮れません。1 枚ずつ撮ります。"
@@ -352,7 +352,7 @@ struct FormatSheet: View {
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {
             lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
-        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.framePhotoOn && !model.dualPhotoOn {
+        } else if settings.photoResolution == .mp24 && !SilentFallback.framesOnly && model.eraPhotoSize == nil && !model.framePhotoOn && !model.dualPhotoOn {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
@@ -383,6 +383,10 @@ struct FormatSheet: View {
                 return "ポートレートは奥行きを一緒に取ります。48MP は 1 枚の保存に時間がかかります。ProRAW と連写は使えません。\n変えた形式は、次に撮る写真から使います。"
             }
             return "ポートレートは \(megapixels)MP で記録します（奥行きを一緒に取るため）。ProRAW と連写は使えません。"
+        }
+        if SilentFallback.framesOnly {
+            // 無音の備え（F69）：写真はすべてビデオのコマから作る
+            return "写真はビデオのコマから作り、\(megapixels)MP で記録します。ProRAW・24MP・48MP・ポートレート・AE ブラケットは使えません。"
         }
         if let lens = cam.pro.lens {
             return cam.pro.photo48Available

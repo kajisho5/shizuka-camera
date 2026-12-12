@@ -166,6 +166,8 @@ struct CameraState: Equatable {
     var allLenses = false
     /// 全レンズで 1 回に撮る枚数（まとめたカメラのレンズの数）
     var allLensesCount = 0
+    /// 無音の備え（F69）：写真を作るコマの出力をつないでいる（SilentFallback.framesOnly のときだけ見る）
+    var frameStill = false
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -267,6 +269,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let coach = CompositionCoach()
     /// 手の形でタイマー（F65）
     let hand = HandSignal()
+    /// 無音の備え（F69）：写真の出力の代わりに、コマから写真を作る。SilentFallback.framesOnly のときだけ作ってつなぐ
+    private lazy var frameStill = FrameStill()
     /// 開いた手のひらを続けて見せたとき（F65。メインスレッドで呼ばれる）
     var onHandSignal: (@MainActor () -> Void)?
     /// 構図のアドバイスで見た場面（メインスレッドで呼ぶ）
@@ -643,7 +647,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.cinematicAvailable = cinematicCamera(front: false) != nil || cinematicCamera(front: true) != nil
         state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
         state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil
-        state.portraitAvailable = depthBack() != nil || depthFront() != nil
+        // 無音の備え（F69）：ポートレートは写真の出力で奥行きを取るので出さない
+        state.portraitAvailable = !SilentFallback.framesOnly && (depthBack() != nil || depthFront() != nil)
     }
 
     private func computePhotoOptions() -> [PhotoResolution] {
@@ -691,7 +696,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
     private func applyMirroring(front mirrored: Bool) {
-        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output, bestShot.output, panorama.output]
+        var outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output, bestShot.output, panorama.output]
+        // 無音の備え（F69）：コマから作る写真も、写真の出力と同じ左右にする
+        if SilentFallback.framesOnly { outputs.append(frameStill.output) }
         for o in outputs where session.outputs.contains(o) {
             guard let conn = o.connection(with: .video), conn.isVideoMirroringSupported else { continue }
             conn.automaticallyAdjustsVideoMirroring = false
@@ -924,7 +931,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // レンズやカメラが変わると、送りの途中のピントは前のカメラの値なので止める
         rackToken += 1
         state.cinematicFailed = false
-        let photoOptions = computePhotoOptions()
+        // 無音の備え（F69）：24MP・48MP は写真の出力の大きさなので出さない
+        let photoOptions = SilentFallback.framesOnly ? [] : computePhotoOptions()
         state.photoOptions = photoOptions
         state.distortionCorrectionAvailable = distortionCorrectionAvailable()
         computeVideoKinds()
@@ -938,7 +946,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         var photoRes: PhotoResolution?
         var target: AVCaptureDevice?
         // ポートレート：奥行きを取れるカメラ。選んだ側に無ければ反対側、どちらにも無ければふつうの写真として組む
-        let portraitTarget: AVCaptureDevice? = c.mode == .photo && c.portrait
+        let portraitTarget: AVCaptureDevice? = c.mode == .photo && c.portrait && !SilentFallback.framesOnly
             ? (c.front ? depthFront() ?? depthBack() : depthBack() ?? depthFront()) : nil
         let portrait = portraitTarget != nil
         let format48: AVCaptureDevice.Format? = portraitTarget.flatMap {
@@ -1028,11 +1036,25 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 session.addInput(old)
             }
         }
-        if wantCinematic {
+        if wantCinematic || SilentFallback.framesOnly {
             // シネマティックビデオでは写真の出力を使わない（録画中の静止画は、記録しているコマを画面のまま撮る）
+            // 無音の備え（F69）では、どの撮り方でも写真の出力をつながない
             if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
         } else if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
+        }
+        if SilentFallback.framesOnly {
+            // 無音の備え（F69）：写真を作るコマの出力をつなぐ（写真・書類と、ふつうのビデオの録画中の静止画。
+            // シネマティックの静止画は記録しているコマから作る。スロー・空間ビデオ・タイムラプスは録画を変えないよう、つながない）
+            let wantFrameStill = c.mode != .video || c.video.kind == .normal
+            if wantFrameStill {
+                if !session.outputs.contains(frameStill.output), session.canAddOutput(frameStill.output) {
+                    session.addOutput(frameStill.output)
+                }
+            } else if session.outputs.contains(frameStill.output) {
+                session.removeOutput(frameStill.output)
+                frameStill.cancel()
+            }
         }
         if c.mode == .document {
             if !session.outputs.contains(dataOutput), session.canAddOutput(dataOutput) {
@@ -1321,6 +1343,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             state.videoOptions = []
             state.video = nil
+            if SilentFallback.framesOnly { useFrameStillFormat(device) }
         case .video:
             var spec: VideoSpec?
             var normalOptions: [VideoSpec]?
@@ -1723,6 +1746,23 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.pro.lens = proBase != nil ? proStop?.lens : nil
         state.pro.lenses = proBase != nil ? proStops : []
         state.pro.photo48Available = proBase != nil && Self.format(of: device, photo: PhotoResolution.mp48.dimensions) != nil
+        if SilentFallback.framesOnly {
+            // 無音の備え（F69）：写真の出力に頼る形式は出さない。写真の大きさは受け取るコマの大きさ（長い辺 4032 まで）
+            state.rawAvailable = false
+            state.raw = false
+            state.pro.bayerAvailable = false
+            state.pro.bayer = false
+            state.pro.bracketMax = 0
+            state.pro.photo48Available = false
+            state.allLensesAvailable = false
+            state.allLenses = false
+            state.allLensesCount = 0
+            state.frameStill = session.outputs.contains(frameStill.output)
+            let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            let size = FrameStill.capped(width: Int(max(dims.width, dims.height)), height: Int(min(dims.width, dims.height)))
+            state.photoWidth = Int32(size.width)
+            state.photoHeight = Int32(size.height)
+        }
         configureZoomRange()
         resetFocus()
         carryManual(c, device: device)
@@ -1817,6 +1857,23 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private static func pixels(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+
+    /// 無音の備え（F69）：写真・書類で、プリセットのフォーマットのコマが 12MP（4032×3024）より小さいとき、
+    /// 4:3 で 12MP 以下のいちばん大きいコマを出せるフォーマット（8bit、30fps まで出せるもの）に替える。無ければそのまま
+    private func useFrameStillFormat(_ d: AVCaptureDevice) {
+        let limit = 4032 * 3024
+        let now = Self.pixels(CMVideoFormatDescriptionGetDimensions(d.activeFormat.formatDescription))
+        guard now < limit else { return }
+        let best = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return Int(dim.width) * 3 == Int(dim.height) * 4 && Self.pixels(dim) <= limit && Self.pixels(dim) > now
+                && !Self.is10Bit(f) && Self.subType(f) != Self.x422 && Self.maxFPS(f) >= 30
+        }.max { Self.pixels(CMVideoFormatDescriptionGetDimensions($0.formatDescription)) < Self.pixels(CMVideoFormatDescriptionGetDimensions($1.formatDescription)) }
+        guard let best else { return }
+        session.beginConfiguration()
+        setActiveFormat(best, duration: nil, colorSpace: nil)
+        session.commitConfiguration()
+    }
 
     /// レンズを自動で切り替えない（F64）：まとめたカメラ（背面の 2〜3 本のレンズ）で、暗さや近さでほかのレンズへ移らないようにし、
     /// 倍率を変えたときだけ替える（restricted と videoZoomChanged）。オフはカメラの既定（auto）。対応しないカメラ（unsupported）には当てない。
@@ -3009,6 +3066,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 無音で 1 枚撮る。willCapture は撮れる瞬間（合図を出す時）、done は保存用のデータができた時（どちらもメインスレッド）。
     func capturePhoto(willCapture: @escaping @MainActor () -> Void, done: @escaping @MainActor (CaptureResult) -> Void) {
+        if SilentFallback.framesOnly {
+            queue.async { self.captureFromFrame(willCapture: willCapture, done: done) }
+            return
+        }
         queue.async {
             guard let conn = self.photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
                 Task { @MainActor in done(.failure("カメラの準備ができていません")) }
@@ -3059,6 +3120,35 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// 無音の備え（F69）：いまのカメラの次に届いたコマを HEIF にする（キューの上で呼ぶ）。仕上げ（縦横比・写り・LUT など）はふつうの写真と同じく画面の側で
+    private func captureFromFrame(willCapture: @escaping @MainActor () -> Void, done: @escaping @MainActor (CaptureResult) -> Void) {
+        guard session.isRunning, session.outputs.contains(frameStill.output),
+              let conn = frameStill.output.connection(with: .video), conn.isEnabled, conn.isActive else {
+            Task { @MainActor in done(.failure("カメラの準備ができていません")) }
+            return
+        }
+        // 記録の向き（写真の出力と同じ）でコマを受け取る。回せないときは、受け取ったままの向き
+        var portrait: Bool?
+        if let angle = recordAngle(), conn.isVideoRotationAngleSupported(angle) {
+            if conn.videoRotationAngle != angle { conn.videoRotationAngle = angle }
+            portrait = Int(angle.rounded()) % 180 == 90
+        }
+        let focus = focusPoint
+        frameStill.capture(portrait: portrait, willCapture: {
+            Task { @MainActor in willCapture() }
+        }, finished: { data in
+            Task { @MainActor in
+                guard let data else {
+                    done(.failure("写真を撮れませんでした"))
+                    return
+                }
+                var photo = CapturedPhoto(data: data, isProxy: false)
+                photo.focus = focus
+                done(.success(photo))
+            }
+        })
+    }
+
     /// ブラケット（F27）の枚数（−1・0・＋1 段）
     static let bracketStops: [Float] = [-1, 0, 1]
 
@@ -3066,6 +3156,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// （範囲の外は ISO で補う）、自動のあいだは露出補正 −1・0・＋1。each は 1 枚ごと、done は全部終わったとき（撮れた枚数・失敗の理由）
     func captureBracket(willCapture: @escaping @MainActor () -> Void, each: @escaping @MainActor (CapturedPhoto) -> Void,
                         done: @escaping @MainActor (Int, String?) -> Void) {
+        // 無音の備え（F69）では写真の出力を使わない（画面にも出さない）
+        if SilentFallback.framesOnly {
+            Task { @MainActor in done(0, "AE ブラケットは使えません") }
+            return
+        }
         queue.async {
             guard let d = self.device, let conn = self.photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
                 Task { @MainActor in done(0, "カメラの準備ができていません") }
@@ -3130,6 +3225,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/virtualdeviceconstituentphotodeliveryenableddevices
     func captureAllLenses(count: Int, willCapture: @escaping @MainActor () -> Void, each: @escaping @MainActor (CapturedPhoto) -> Void,
                           done: @escaping @MainActor (Int, String?) -> Void) {
+        // 無音の備え（F69）では写真の出力を使わない（画面にも出さない）
+        if SilentFallback.framesOnly {
+            Task { @MainActor in done(0, "全レンズは使えません") }
+            return
+        }
         queue.async {
             guard let d = self.device, self.photoOutput.isVirtualDeviceConstituentPhotoDeliveryEnabled,
                   d.constituentDevices.count == count, count > 0,

@@ -276,7 +276,8 @@ struct CameraScreen: View {
     private var settingsSheet: some View {
         SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
                        openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
-                       proTest: model.host.locked || !Experimental.enabled ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
+                       // プロの試験は写真の出力で撮るので、無音の備え（F69）では出さない
+                       proTest: model.host.locked || !Experimental.enabled || SilentFallback.framesOnly ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
                        setPro: settingsSetPro,
                        controlsSupported: model.cam.pro.controlsSupported,
                        distortionSupported: model.cam.distortionCorrectionAvailable,
@@ -1209,8 +1210,9 @@ struct CameraScreen: View {
 
     private var bottomRow: some View {
         HStack {
-            if model.cam.recording && (isTimelapse || model.cam.cinematicRefocus) {
+            if model.cam.recording && (isTimelapse || model.cam.cinematicRefocus || !model.stillWhileRecordingAvailable) {
                 // タイムラプスでは録画中の静止画を出さない（design-spec §10）。あとからピント直しのシネマティック（F61）も撮れない
+                // 無音の備え（F69）で、コマから静止画を作れない録画（スロー・空間ビデオ）も出さない
                 Color.clear.frame(width: 48, height: 48)
             } else if model.cam.recording {
                 // 録画中の静止画（白い輪）。design-spec §2 の S-02
