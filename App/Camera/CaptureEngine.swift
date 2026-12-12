@@ -1706,11 +1706,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             return
         }
         if let base = proBase {
-            // プロ（F21）：倍率のボタンはレンズを選ぶもの（画面の倍率で並べる）。ピンチはそのレンズの中で 3 倍まで
+            // プロ（F21）：倍率のボタンはレンズを選ぶもの（画面の倍率で並べる）。ピンチはそのレンズの中で 5 倍まで
+            // （2026-12-12、利用者が「4 倍より上げられない」と言ったので 3 倍から広げた）
             let presets = state.pro.lenses.map(\.zoom)
             state.zoomPresets = presets.count > 1 ? presets : []
             state.minDisplayZoom = minF * base
-            state.maxDisplayZoom = min(maxF, 3) * base
+            state.maxDisplayZoom = min(maxF, 5) * base
             return
         }
         if in48 {
@@ -1736,8 +1737,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // メインのカメラの 2 倍（中央の切り出し）
         let mainDisplay = presets.count > 1 ? presets[1] : presets[0]
         presets.append(mainDisplay * 2)
-        let top = min(maxF * m, max(presets.max() ?? 1, 1) * 2.5)
-        presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).filter { $0 <= top }.sorted()
+        // ピンチの上限は、いちばん長いボタンの 5 倍まで（カメラの上限より大きくはしない）。
+        // 2026-12-12 まで 2.5 倍だったが、利用者が「4 倍より上げられない」と言ったので広げた。ボタンは 2.5 倍までのものだけ出す
+        let top = min(maxF * m, max(presets.max() ?? 1, 1) * 5)
+        let buttonTop = min(top, max(presets.max() ?? 1, 1) * 2.5)
+        presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).filter { $0 <= buttonTop }.sorted()
         if device.position == .front { presets = [presets.first ?? 1] }
         state.zoomPresets = presets
         state.minDisplayZoom = minF * m
