@@ -235,15 +235,25 @@ enum EraRender {
             work = out
         }
         let we = work.extent
-        // 1 画素のノイズ（縮めたあとの画素で付けないと、縮めるときにならされて消えるため。docs/03 F20）
-        // ビデオは小さく縮めた画素を近い画素のまま広げるので、1 画素のノイズが大きな色の砂嵐に見える（ビルド 44 の実機）。3 割にする
-        let noiseScale = target.isVideo ? 0.3 : 1.0
-        if (spec.pixelNoise + spec.colorNoise) * s * noiseScale > 0.0005 {
-            guard let n = CIFilter.randomGenerator().outputImage else { return nil }
-            // ずらす量は整数の画素にする（半端にずらすと隣の画素と混ぜて読まれ、ノイズが弱く・粗くなる）
-            let n1 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 0...512)), y: -CGFloat(Int.random(in: 0...512))))
-            let n2 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 600...1100)), y: -CGFloat(Int.random(in: 600...1100))))
-            guard let out = k.eraNoise.apply(extent: we, arguments: [work, n1, n2, spec.pixelNoise * s * noiseScale, spec.colorNoise * s * noiseScale]) else { return nil }
+        // ざらつき（1 画素のノイズ）を付ける。保存は JPEG の前（圧縮がならす）。
+        // プレビューとビデオはブロックを作ったあと（ブロックの色は軽い縮小で拾うので、先に付けるとノイズの色がブロック全体の色になる。ビルド 54 の実機）
+        func addNoise(_ img: CIImage) -> CIImage? {
+            var work = img
+            // 1 画素のノイズ（縮めたあとの画素で付けないと、縮めるときにならされて消えるため。docs/03 F20）
+            // ビデオは小さく縮めた画素を近い画素のまま広げるので、1 画素のノイズが大きな色の砂嵐に見える（ビルド 44 の実機）。3 割にする
+            let noiseScale = target.isVideo ? 0.3 : 1.0
+            if (spec.pixelNoise + spec.colorNoise) * s * noiseScale > 0.0005 {
+                guard let n = CIFilter.randomGenerator().outputImage else { return nil }
+                // ずらす量は整数の画素にする（半端にずらすと隣の画素と混ぜて読まれ、ノイズが弱く・粗くなる）
+                let n1 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 0...512)), y: -CGFloat(Int.random(in: 0...512))))
+                let n2 = n.transformed(by: CGAffineTransform(translationX: -CGFloat(Int.random(in: 600...1100)), y: -CGFloat(Int.random(in: 600...1100))))
+                guard let out = k.eraNoise.apply(extent: we, arguments: [work, n1, n2, spec.pixelNoise * s * noiseScale, spec.colorNoise * s * noiseScale]) else { return nil }
+                work = out
+            }
+            return work
+        }
+        if case .save = target {
+            guard let out = addNoise(work) else { return nil }
             work = out
         }
         if !light {
@@ -258,7 +268,8 @@ enum EraRender {
             guard let out = k.blend.apply(extent: we, arguments: [work, jpeg, 1 - a, CIVector(x: a, y: a, z: a)]) else { return nil }
             return out
         }
-        guard let blocked = blocks(work, size: block * max(perSmall, 0.25), amount: spec.blockAmount * s, chroma: spec.blockChroma * s, k: k) else { return nil }
+        guard let blockedClean = blocks(work, size: block * max(perSmall, 0.25), amount: spec.blockAmount * s, chroma: spec.blockChroma * s, k: k),
+              let blocked = addNoise(blockedClean) else { return nil }
         // ここから先はプレビューとビデオだけ（保存は上で返している）
         // 元の大きさへ戻す
         let sx = e.width / we.width, sy = e.height / we.height
