@@ -50,78 +50,84 @@ def call(method, path, body=None, params=None):
 
 
 ok = True
+ONLY = os.environ.get("ASC_SETUP_ONLY", "")
 st, r = call("GET", "/v1/apps", params={"filter[bundleId]": BUNDLE})
 app = r["data"][0]
 app_id = app["id"]
 print(f"アプリ：いまの名前={app['attributes'].get('name')} 主な言語={app['attributes'].get('primaryLocale')}")
 
-# 1. 名前とプライバシーポリシーの URL（編集できる App 情報に入れる）
-st, r = call("GET", f"/v1/apps/{app_id}/appInfos", params={"include": "appInfoLocalizations"})
-infos = r.get("data", [])
-editable = [i for i in infos if i["attributes"].get("state") not in ("READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_INFO")] or infos
-info = editable[0]
-print(f"App 情報：状態={info['attributes'].get('state')}")
-locs = {i["attributes"]["locale"]: i for i in r.get("included", []) if i["type"] == "appInfoLocalizations"
-        and any(x["id"] == i["id"] for x in info["relationships"]["appInfoLocalizations"]["data"])}
-print(f"  言語：{sorted(locs)}")
-for loc, name in NAME.items():
-    attrs = {"name": name, "privacyPolicyUrl": PRIVACY[loc]}
-    if loc in locs:
-        st, res = call("PATCH", f"/v1/appInfoLocalizations/{locs[loc]['id']}",
-                       {"data": {"type": "appInfoLocalizations", "id": locs[loc]["id"], "attributes": attrs}})
-    else:
-        st, res = call("POST", "/v1/appInfoLocalizations",
-                       {"data": {"type": "appInfoLocalizations", "attributes": {"locale": loc, **attrs},
-                                 "relationships": {"appInfo": {"data": {"type": "appInfos", "id": info["id"]}}}}})
-    good = st in (200, 201)
-    ok &= good
-    print(f"  {loc}：名前「{name}」 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
+if ONLY != "territories":
+    # 1. 名前とプライバシーポリシーの URL（編集できる App 情報に入れる）
+    st, r = call("GET", f"/v1/apps/{app_id}/appInfos", params={"include": "appInfoLocalizations"})
+    infos = r.get("data", [])
+    editable = [i for i in infos if i["attributes"].get("state") not in ("READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_INFO")] or infos
+    info = editable[0]
+    print(f"App 情報：状態={info['attributes'].get('state')}")
+    locs = {i["attributes"]["locale"]: i for i in r.get("included", []) if i["type"] == "appInfoLocalizations"
+            and any(x["id"] == i["id"] for x in info["relationships"]["appInfoLocalizations"]["data"])}
+    print(f"  言語：{sorted(locs)}")
+    for loc, name in NAME.items():
+        attrs = {"name": name, "privacyPolicyUrl": PRIVACY[loc]}
+        if loc in locs:
+            st, res = call("PATCH", f"/v1/appInfoLocalizations/{locs[loc]['id']}",
+                           {"data": {"type": "appInfoLocalizations", "id": locs[loc]["id"], "attributes": attrs}})
+        else:
+            st, res = call("POST", "/v1/appInfoLocalizations",
+                           {"data": {"type": "appInfoLocalizations", "attributes": {"locale": loc, **attrs},
+                                     "relationships": {"appInfo": {"data": {"type": "appInfos", "id": info["id"]}}}}})
+        good = st in (200, 201)
+        ok &= good
+        print(f"  {loc}：名前「{name}」 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
 
-# 2. 価格（日本を基準にして、いちばん近い段階）
-points, url, params = [], f"/v1/apps/{app_id}/appPricePoints", {"filter[territory]": "JPN", "limit": 200}
+    # 2. 価格（日本を基準にして、いちばん近い段階）
+    points, url, params = [], f"/v1/apps/{app_id}/appPricePoints", {"filter[territory]": "JPN", "limit": 200}
+    while url:
+        st, r = call("GET", url, params=params)
+        if st != 200:
+            print(f"価格の段階を読めない：{st} {r.get('error', '')}")
+            break
+        points += r["data"]
+        url, params = r.get("links", {}).get("next"), None
+    if points:
+        best = min(points, key=lambda p: abs(float(p["attributes"]["customerPrice"]) - PRICE_JPY))
+        price = best["attributes"]["customerPrice"]
+        body = {"data": {"type": "appPriceSchedules", "relationships": {
+                    "app": {"data": {"type": "apps", "id": app_id}},
+                    "baseTerritory": {"data": {"type": "territories", "id": "JPN"}},
+                    "manualPrices": {"data": [{"type": "appPrices", "id": "${price1}"}]}}},
+                "included": [{"type": "appPrices", "id": "${price1}", "attributes": {"startDate": None},
+                              "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": best["id"]}}}}]}
+        st, res = call("POST", "/v1/appPriceSchedules", body)
+        good = st in (200, 201)
+        ok &= good
+        print(f"価格：{price} 円 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
+    else:
+        ok = False
+
+# 3. 出す国・地域（全部の国・地域を「出す／出さない」で並べて送る決まり）
+terr, url, params = [], "/v1/territories", {"limit": 200}
 while url:
     st, r = call("GET", url, params=params)
     if st != 200:
-        print(f"価格の段階を読めない：{st} {r.get('error', '')}")
+        print(f"国・地域の一覧を読めない：{st} {r.get('error', '')}")
+        terr = []
         break
-    points += r["data"]
+    terr += [t["id"] for t in r["data"]]
     url, params = r.get("links", {}).get("next"), None
-if points:
-    best = min(points, key=lambda p: abs(float(p["attributes"]["customerPrice"]) - PRICE_JPY))
-    price = best["attributes"]["customerPrice"]
-    body = {"data": {"type": "appPriceSchedules", "relationships": {
-                "app": {"data": {"type": "apps", "id": app_id}},
-                "baseTerritory": {"data": {"type": "territories", "id": "JPN"}},
-                "manualPrices": {"data": [{"type": "appPrices", "id": "${price1}"}]}}},
-            "included": [{"type": "appPrices", "id": "${price1}", "attributes": {"startDate": None},
-                          "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": best["id"]}}}}]}
-    st, res = call("POST", "/v1/appPriceSchedules", body)
+if terr:
+    body = {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": False},
+                     "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
+                                       "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}"}
+                                                                            for i, _ in enumerate(terr)]}}},
+            "included": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": t in TERRITORIES},
+                          "relationships": {"territory": {"data": {"type": "territories", "id": t}}}}
+                         for i, t in enumerate(terr)]}
+    st, res = call("POST", "/v2/appAvailabilities", body)
     good = st in (200, 201)
     ok &= good
-    print(f"価格：{price} 円 → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
+    print(f"出す国：{TERRITORIES}（全 {len(terr)} のうち）、新しい国には自動で出さない → "
+          f"{'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')[:400]}")
 else:
     ok = False
-
-# 3. 出す国・地域
-body = {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": False},
-                 "relationships": {"app": {"data": {"type": "apps", "id": app_id}},
-                                   "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}"}
-                                                                        for i, _ in enumerate(TERRITORIES)]}}},
-        "included": [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": True},
-                      "relationships": {"territory": {"data": {"type": "territories", "id": t}}}}
-                     for i, t in enumerate(TERRITORIES)]}
-st, res = call("POST", "/v2/appAvailabilities", body)
-good = st in (200, 201)
-if not good and st == 409:
-    print(f"出す国：もう設定がある（{res.get('error', '')}）。いまの設定を出す")
-    st2, cur = call("GET", f"/v1/apps/{app_id}/appAvailabilityV2")
-    if st2 == 200:
-        aid = cur["data"]["id"]
-        st3, ta = call("GET", f"/v2/appAvailabilities/{aid}/territoryAvailabilities",
-                       params={"filter[available]": "true", "include": "territory", "limit": 200})
-        print(f"  いま出す国の数：{len(ta.get('data', []))}")
-else:
-    ok &= good
-    print(f"出す国：{TERRITORIES} → {'できた' if good else '失敗 ' + str(st) + ' ' + res.get('error', '')}")
 
 print("まとめ：" + ("全部できた" if ok else "できなかったものがある（上を見る）"))
