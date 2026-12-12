@@ -207,3 +207,11 @@ such as recitals and meetings without disturbing others.
   CaptureEngine の `ShutterSound` は本体の撮影でも使うので残す。
 - **プロの無音を実機で確かめる**（docs/03「プロ」の P16）：手動の明るさで撮る写真、RAW（合成なし）、ブラケット。
   鳴るものがあれば、その撮り方を画面に出さないようにしてから提出する（確かめるまで提出に入れない）。
+
+## 10. App Store Connect に入れた設定（2026-12-12、API で。scripts/asc-setup.py）
+
+- 名前：ja「Sotto カメラ」、en-US「Sotto Camera」（前の名前は「ししずかカメラ」と誤字だった）。プライバシーポリシーの URL も各言語に入れた。
+- 価格：日本を基準に 1,000 円（ほかの国は Apple が自動で換算）。
+- 出す国・地域：日本だけ。新しい国には自動で出さない。増やすときは scripts/asc-setup.py の TERRITORIES を変えて setup-request.txt に 1 行足す。
+- API に項目が無いので入れていないもの：Mac（Apple シリコン）と Apple Vision Pro での配信を外すこと。App Store Connect の「価格および配信状況」で持ち主が外す。
+- 有料アプリの契約（「ビジネス」）がまだなら、価格を入れても販売はできない。
