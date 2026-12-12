@@ -46,6 +46,13 @@ final class PhotoLibrary: @unchecked Sendable {
     /// https://developer.apple.com/documentation/photokit/delivering-an-enhanced-privacy-experience-in-your-photos-app
     private var canUseAlbum: Bool { readWriteStatus == .authorized }
 
+    /// 写真アプリへの保存を断られている（読み書きも追加も許可が無く、まだ聞ける状態でもない）。撮る前に知らせるのに使う（A5）
+    var saveDenied: Bool {
+        if canReadWrite { return false }
+        let s = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        return s == .denied || s == .restricted
+    }
+
     /// 保存の前に、追加の許可を（まだなら）求める。読み書きが許可済みならそれで足りる。
     func ensureAddPermission() async -> Bool {
         if canReadWrite { return true }

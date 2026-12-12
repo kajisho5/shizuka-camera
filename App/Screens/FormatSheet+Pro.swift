@@ -9,19 +9,26 @@ extension FormatSheet {
         Form {
             ProResolutionSection(sheet: self)
             ProFrameRateSection(sheet: self)
-            ProCodecSection(model: model, settings: settings, current: current)
+            // 形式・ビットレート・手ぶれ補正の強さ・フリッカー低減・音の形式は、無音を確かめるまで Experimental.enabled のときだけ（A1）
+            if Experimental.enabled {
+                ProCodecSection(model: model, settings: settings, current: current)
+            }
             ProColorSection(sheet: self)
             DesqueezeSection(settings: settings)
-            ProBitrateSection(model: model, settings: settings)
-            ProStabilizationSection(model: model, settings: settings)
-            ProFlickerSection(model: model, settings: settings)
+            if Experimental.enabled {
+                ProBitrateSection(model: model, settings: settings)
+                ProStabilizationSection(model: model, settings: settings)
+                ProFlickerSection(model: model, settings: settings)
+            }
             micSection
-            // 音（F35。S-03-audio）
-            Section {
-                NavigationLink {
-                    AudioSettingsScreen(model: model, settings: settings)
-                } label: {
-                    LabeledContent("音", value: "\(settings.audioFormat.name)・\(AudioRecordSettings.rateText(settings.audioRate))")
+            if Experimental.enabled {
+                // 音（F35。S-03-audio）
+                Section {
+                    NavigationLink {
+                        AudioSettingsScreen(model: model, settings: settings)
+                    } label: {
+                        LabeledContent("音", value: "\(settings.audioFormat.name)・\(AudioRecordSettings.rateText(settings.audioRate))")
+                    }
                 }
             }
             destinationSection
@@ -64,7 +71,10 @@ private struct ProResolutionSection: View {
     let sheet: FormatSheet
 
     private var resolutions: [VideoResolution] {
-        VideoResolution.allCases.filter { r in sheet.cam.videoOptions.contains { $0.resolution == r } }
+        // オープンゲートは無音を確かめるまで Experimental.enabled のときだけ（A1）
+        VideoResolution.allCases.filter { r in
+            (Experimental.enabled || r != .openGate) && sheet.cam.videoOptions.contains { $0.resolution == r }
+        }
     }
 
     var body: some View {

@@ -100,6 +100,8 @@ struct ProTopBand: View {
     var compact = false
     /// 絞りを変えられる（F36。数値の帯の SS と WB のあいだに「絞り」）
     var apertureAvailable = false
+    /// シャッター速度・ISO を変えられる（写真の手動の明るさは無音を確かめるまで出さない。A1）。false なら値を出すだけ
+    var exposureEditable = true
     let open: ProPanel?
     let toggle: () -> Void
     /// 値を押したとき。nil なら押せない
@@ -114,12 +116,12 @@ struct ProTopBand: View {
                     .padding(.trailing, 2)
             }
             ProValueCell(title: "ISO", value: isoText, manual: manual.iso != nil, open: open == .iso,
-                         spoken: isoText, action: select.map { s in { s(.iso) } },
-                         reset: resetItem(.iso, manual.iso != nil))
+                         spoken: isoText, action: exposureEditable ? select.map { s in { s(.iso) } } : nil,
+                         reset: exposureEditable ? resetItem(.iso, manual.iso != nil) : nil)
             // ビデオでは SS を角度で出す（F28）
             ProValueCell(title: fps == nil ? "SS" : "角度", value: shutterText, manual: manual.duration != nil, open: open == .shutter,
-                         spoken: shutterSpoken, action: select.map { s in { s(.shutter) } },
-                         reset: resetItem(.shutter, manual.duration != nil))
+                         spoken: shutterSpoken, action: exposureEditable ? select.map { s in { s(.shutter) } } : nil,
+                         reset: exposureEditable ? resetItem(.shutter, manual.duration != nil) : nil)
             if apertureAvailable {
                 ProValueCell(title: "絞り", value: apertureText, manual: manual.aperture != nil, open: open == .aperture,
                              spoken: apertureText, action: select.map { s in { s(.aperture) } },

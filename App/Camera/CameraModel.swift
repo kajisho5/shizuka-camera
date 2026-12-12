@@ -79,6 +79,8 @@ final class CameraModel {
     var recordingAlert: String?
     /// マイクの許可が無い（録画は音なしで続ける。design-spec §2）
     private(set) var micDenied = false
+    /// 写真アプリへの保存を断られている（A5。カメラ画面に帯を出し続ける）
+    private(set) var photoSaveDenied = false
     /// タイムラプス（F33）で撮ったコマの数
     private(set) var timelapseFrames = 0
     /// 録画中に画面を暗くしている（F33）。最初に触れると元に戻る（録画は止めない）
@@ -101,6 +103,8 @@ final class CameraModel {
     private var dragStartBias: Float = 0
     private var dragging = false
     private var noticeTask: Task<Void, Never>?
+    /// 録画中に読まずにためた知らせ（A3。止めたあとにまとめて読む）
+    @ObservationIgnored private var pendingAnnouncements: [String] = []
     private var spaceTask: Task<Void, Never>?
     /// 録画中に写真を自動で撮る（F42）
     private var autoStillTask: Task<Void, Never>?
@@ -172,17 +176,19 @@ final class CameraModel {
                              standardPhoto: lockedStandard || eraSmallPhoto || framePhotoOn || allLensesWanted,
                              pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !framePhotoOn,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
-                             bayer: bayerWanted, control: settings.controlAssignment,
-                             codec: settings.videoCodec, proRes: settings.proResKind,
-                             bitrate: proVideo ? settings.bitrate : nil,
-                             stabilization: proVideo ? settings.stabilization : nil,
-                             flicker: proVideo ? settings.flicker : .off,
-                             audio: proVideo ? settings.audioRecord : nil,
+                             bayer: bayerWanted,
+                             // カメラコントロールで写真の ISO・シャッター速度を手動にしない（A1。無音を確かめるまで）
+                             control: !manualExposureAllowed && [ControlAssignment.iso, .shutter].contains(settings.controlAssignment) ? ControlAssignment.none : settings.controlAssignment,
+                             codec: proCodec, proRes: Experimental.enabled ? settings.proResKind : .hq,
+                             bitrate: proVideo && Experimental.enabled ? settings.bitrate : nil,
+                             stabilization: proVideo && Experimental.enabled ? settings.stabilization : nil,
+                             flicker: proVideo && Experimental.enabled ? settings.flicker : .off,
+                             audio: proVideo && Experimental.enabled ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
                              coach: coachWanted, allLenses: allLensesWanted,
-                             fastBurst: settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
+                             fastBurst: Experimental.enabled && settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
                              contentAwareDistortion: settings.contentAwareDistortion,
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
@@ -193,6 +199,12 @@ final class CameraModel {
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
     var proVideo: Bool { proActive && settings.mode == .video && settings.videoKind == .normal }
+
+    /// プロのビデオの形式（F33）。無音を確かめていない H.264・ProRes の種類は Experimental.enabled のときだけ（A1）
+    var proCodec: VideoCodecChoice { Experimental.enabled ? settings.videoCodec : .hevc }
+
+    /// 写真で手動の明るさ（シャッター速度・ISO）を使えるか。無音を確かめるまでは Experimental.enabled のときだけ（A1）
+    var manualExposureAllowed: Bool { Experimental.enabled || settings.mode != .photo }
 
     // MARK: - おまかせ／プロ（F21。docs/06 §5.3・§8.2）
 
@@ -275,13 +287,22 @@ final class CameraModel {
 
     // MARK: - 手動の値（F22〜F24）。アプリでは覚えない（毎回自動から。docs/06 §8.1）
 
-    func setShutter(_ seconds: Double?) { engine.setManual { $0.duration = seconds } }
-    func setISO(_ iso: Float?) { engine.setManual { $0.iso = iso } }
+    func setShutter(_ seconds: Double?) {
+        guard manualExposureAllowed || seconds == nil else { return }
+        engine.setManual { $0.duration = seconds }
+    }
+    func setISO(_ iso: Float?) {
+        guard manualExposureAllowed || iso == nil else { return }
+        engine.setManual { $0.iso = iso }
+    }
     /// シャッター速度と ISO を両方自動に戻す（露出計の「自動に戻す」）
     func autoExposure() { engine.setManual { $0.duration = nil; $0.iso = nil } }
     func setLensPosition(_ p: Float?) { engine.setManual { $0.lensPosition = p } }
     /// 絞り（F36。絞りを変えられる機種だけ）
-    func setAperture(_ a: Float?) { engine.setManual { $0.aperture = a } }
+    func setAperture(_ a: Float?) {
+        guard Experimental.enabled || a == nil else { return }
+        engine.setManual { $0.aperture = a }
+    }
     func setWhiteBalance(kelvin: Float?, tint: Float) { engine.setManual { $0.kelvin = kelvin; $0.tint = kelvin == nil ? 0 : tint } }
     func lockWhiteBalanceToCurrent() { engine.lockWhiteBalanceToCurrent() }
     /// 明るさの補正（EV の帯。F22）
@@ -290,7 +311,7 @@ final class CameraModel {
     /// ProRAW で撮る：選んでいて、いまのカメラで使えるとき。前面など使えないカメラでは、覚えている ProRAW を HEIF として扱う
     var rawOn: Bool { settings.raw && cam.rawAvailable }
     /// RAW（合成なし。F26）で撮る（選んでいて、プロの写真で、ProRAW でない）
-    var bayerWanted: Bool { proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
+    var bayerWanted: Bool { Experimental.enabled && proActive && settings.mode == .photo && settings.proBayer && !settings.raw }
     /// RAW（合成なし）で撮っている、または撮ろうとしている（LUT・写り・縦横比を当てない）
     var bayerOn: Bool { bayerWanted && cam.pro.bayerAvailable }
     /// 外部ストレージ（F29）
@@ -306,7 +327,7 @@ final class CameraModel {
     private var externalRecording: URL?
 
     /// ブラケット（F27）で撮る
-    var bracketOn: Bool { proActive && settings.mode == .photo && settings.bracket && cam.pro.bracketMax >= CaptureEngine.bracketStops.count }
+    var bracketOn: Bool { Experimental.enabled && proActive && settings.mode == .photo && settings.bracket && cam.pro.bracketMax >= CaptureEngine.bracketStops.count }
     var meterMode: Bool { proActive && cam.pro.manual.duration != nil && cam.pro.manual.iso != nil }
 
     // MARK: - 写り（F19）
@@ -686,8 +707,9 @@ final class CameraModel {
                 if !VideoSpec.frameRates.contains(v.fps) {
                     v.fps = VideoSpec.frameRates.min { abs($0 - v.fps) < abs($1 - v.fps) } ?? 30
                 }
-                if v.resolution == .openGate { v.resolution = .uhd }
             }
+            // オープンゲートは無音を確かめるまで Experimental.enabled のときだけ（A1）
+            if (!proActive || !Experimental.enabled) && v.resolution == .openGate { v.resolution = .uhd }
             // LUT を当てる記録は SDR の HEVC だけ（F15）。設定の形式は変えずに覚えておき、LUT をやめたら戻る
             // 写り（F19）も同じ（HDR を選んでいても SDR で録る）
             // Log で LUT を「表示だけ」に当てるときは、記録は Log のまま（F28）
@@ -699,7 +721,7 @@ final class CameraModel {
                 if v.resolution == .openGate { v.resolution = .uhd }
             }
             // HDR は HEVC だけ（F33）
-            if proActive && settings.videoCodec != .hevc { v.hdr = false }
+            if proActive && proCodec != .hevc { v.hdr = false }
             // 平成デジカメ風・ガラケー風は 1080p の 24／30fps（60 は当時らしく見えないので選べない。F20）
             if eraSmallActive {
                 v.resolution = .hd
@@ -773,7 +795,9 @@ final class CameraModel {
         }
         dual.onState = { [weak self] s in
             guard let self, self.dualRunning else { return }
+            let wasRecording = self.cam.recording
             self.cam = s
+            if wasRecording && !s.recording { self.flushAnnouncements() }
         }
         dual.onNotice = { [weak self] text in
             self?.show(notice: text)
@@ -799,13 +823,14 @@ final class CameraModel {
             self?.takeDocument()
         }
         // 直したページ（F67）は写真アプリに新しい 1 枚として保存する（撮ったときの写真は消さない）
-        doc.onSaveEdited = { [weak self] jpeg in
+        doc.onSaveEdited = { [weak self] jpeg, location in
             guard let self else { return false }
             do {
-                try await self.library.savePhoto(CapturedPhoto(data: jpeg, isProxy: false), location: self.shotLocation)
+                // 撮ったときの場所を使う（直したときにいる場所ではない。A4）。撮ったときに持っていなければ付けない
+                try await self.library.savePhoto(CapturedPhoto(data: jpeg, isProxy: false), location: location)
                 return true
             } catch {
-                self.show(notice: error.localizedDescription)
+                self.saveFailed(error)
                 return false
             }
         }
@@ -842,7 +867,9 @@ final class CameraModel {
                 recordPausedAt = nil
             }
         }
+        let wasRecording = cam.recording
         cam = s
+        if wasRecording && !s.recording { flushAnnouncements() }
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
@@ -909,8 +936,11 @@ final class CameraModel {
         }
         guard permission == .allowed else { return }
         refreshMicStatus()
+        refreshSaveStatus()
         // 音声の設定（録音の設定にして有効にする）はビデオのときだけ。写真で開いただけでほかのアプリの音を止めない
         if settings.mode == .video { restoreMic() }
+        // 提出用のビルド（Experimental.enabled が false）では、前に選んでいたタイムラプスを使わない（A1）
+        if !Experimental.enabled && settings.videoKind == .timelapse { settings.videoKind = .normal }
         validateLUT()
         pushTimelapse()
         pushLUT()
@@ -968,6 +998,7 @@ final class CameraModel {
 
     /// モードの列のビデオ・スロー・空間ビデオ（F13）
     func setVideoKind(_ k: VideoKind) {
+        guard Experimental.enabled || k != .timelapse else { return }
         guard !cam.recording, !(settings.mode == .video && settings.videoKind == k) else { return }
         settings.videoKind = k
         if settings.mode == .video {
@@ -1010,12 +1041,29 @@ final class CameraModel {
         pushLook()
         pushAssist()
         dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
+        // 写真で手動の明るさを使えないとき（A1）は、ビデオで決めたシャッター速度・ISO を自動に戻す
+        if !manualExposureAllowed && (cam.pro.manual.duration != nil || cam.pro.manual.iso != nil) { autoExposure() }
         if wantsDual || dualRunning {
             syncBackend()
             if dualRunning { return }
         }
         beginSwitch(flip: false)
         engine.apply(config: config, zoom: zoom ?? cam.displayZoom)
+    }
+
+    /// 写真アプリへの保存を断られているか（A5。ロック中の拡張は撮った分を自分の置き場に残すので出さない）
+    func refreshSaveStatus() {
+        photoSaveDenied = !host.locked && library.saveDenied
+    }
+
+    /// 写真アプリへの保存に失敗したとき。何をすればよいかを添えて知らせる（A5・D8）
+    func saveFailed(_ error: Error) {
+        if case PhotoLibrary.SaveError.notAllowed = error {
+            photoSaveDenied = !host.locked
+            show(notice: "写真アプリに保存できませんでした。設定アプリで写真への保存を許可してください", seconds: 6)
+        } else {
+            show(notice: "写真アプリに保存できませんでした。空き容量を確かめて、もう一度撮ってください（\(error.localizedDescription)）", seconds: 6)
+        }
     }
 
     private func refreshMicStatus() {
@@ -1231,7 +1279,7 @@ final class CameraModel {
     /// 背面のまとめたカメラを機種の標準の大きさで使うので、前面・プロ（レンズ 1 本）・ポートレート・パノラマ・前後同時・ProRAW・
     /// コマから作る撮り方・ロック中の拡張では使わない
     var allLensesWanted: Bool {
-        settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
+        Experimental.enabled && settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
             && !host.locked && !proActive && !settings.raw && !framePhotoOn
     }
 
@@ -1624,6 +1672,8 @@ final class CameraModel {
     /// 書類を 1 枚撮って補正し、ページに足す。補正したページは写真アプリにも保存する（S-05 の注記）
     private func takeDocument() {
         let quad = doc.quad
+        // 撮った場所は押した時点のもの（直したページの保存にも使う。A4）
+        let location = shotLocation
         // 押した時点から数える（撮っているあいだに S-05 で PDF を作って、このページが抜けないように）
         let shot = doc.beginShot()
         inFlight += 1
@@ -1634,12 +1684,12 @@ final class CameraModel {
             switch result {
             case .success(let photo):
                 Task {
-                    if let page = await self.doc.add(photoData: photo.data, fallback: quad, shot: shot) {
+                    if let page = await self.doc.add(photoData: photo.data, fallback: quad, shot: shot, location: location) {
                         do {
-                            try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false), location: self.shotLocation)
+                            try await self.library.savePhoto(CapturedPhoto(data: page.jpeg, isProxy: false), location: location)
                             self.doc.markSaved(page.id)
                         } catch {
-                            self.show(notice: error.localizedDescription)
+                            self.saveFailed(error)
                         }
                     } else {
                         self.show(notice: "書類の画像を仕上げられませんでした")
@@ -1709,7 +1759,7 @@ final class CameraModel {
         do {
             try await library.savePhoto(photo, location: style.location)
         } catch {
-            show(notice: error.localizedDescription)
+            saveFailed(error)
         }
         inFlight -= 1
     }
@@ -1857,7 +1907,7 @@ final class CameraModel {
                 do {
                     try await library.saveVideo(url, location: shotLocation)
                 } catch {
-                    show(notice: error.localizedDescription)
+                    saveFailed(error)
                 }
             }
             updateLowSpace()
@@ -2056,15 +2106,35 @@ final class CameraModel {
 
     func show(notice text: String, seconds: Double = 4) {
         notice = text
-        // 画面の知らせは VoiceOver でも読む（チップは時間で消えるので、読み上げないと伝わらない）
+        // 画面の知らせは VoiceOver でも読む（チップは時間で消えるので、読み上げないと伝わらない）。
+        // マイクで録っているあいだは読み上げの声が録画に入るので、止めたあとにまとめて読む（A3）
         if UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .announcement, argument: text)
+            if recordingWithMic {
+                if !pendingAnnouncements.contains(text) { pendingAnnouncements.append(text) }
+            } else {
+                UIAccessibility.post(notification: .announcement, argument: text)
+            }
         }
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
+        }
+    }
+
+    /// マイクで音を録っている（タイムラプス・マイクなし・マイクの許可が無いときは音を録らない）
+    private var recordingWithMic: Bool {
+        cam.recording && currentMic != .silent && !micDenied && !timelapseOn
+    }
+
+    /// 録画を止めたあとに、録画中にためた知らせをまとめて読む（A3）
+    private func flushAnnouncements() {
+        guard !pendingAnnouncements.isEmpty else { return }
+        let text = pendingAnnouncements.joined(separator: "。")
+        pendingAnnouncements = []
+        if UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .announcement, argument: text)
         }
     }
 

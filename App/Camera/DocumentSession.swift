@@ -1,4 +1,5 @@
 import CoreImage
+import CoreLocation
 import CoreImage.CIFilterBuiltins
 import ImageIO
 import Observation
@@ -22,6 +23,8 @@ struct DocPage: Identifiable {
     var edit: DocEdit
     /// 直すたびに進める。前の直しの仕上げが遅れて届いても、新しい直しを上書きしない
     var revision = 0
+    /// 撮ったときの場所（設定で撮影場所を記録しているときだけ）。直したページもこの場所で保存する（A4。無ければ付けない）
+    var location: CLLocation?
 }
 
 /// 書類モード（F7）：検出した四隅を見張って自動で撮り、補正したページをまとめて PDF にする。
@@ -49,7 +52,7 @@ final class DocumentSession {
     /// PDF に見えない文字を重ねて、検索・選択できるようにする（F67）
     var searchable = true
     /// 直したページを写真アプリに新しく保存する（CameraModel がつなぐ。保存できたら true）
-    var onSaveEdited: ((Data) async -> Bool)?
+    var onSaveEdited: ((Data, CLLocation?) async -> Bool)?
 
     // 調整用の定数（docs/04 Phase 3：閾値と時間は定数で調整可能に）
     /// 「止まっている」とみなす四隅の動きの上限（画面の割合）
@@ -129,13 +132,14 @@ final class DocumentSession {
     /// 撮った写真を補正してページに足す。保存用の JPEG も返す。
     /// 撮っているあいだにまとめを閉じていたら、ページには足さずに返す（写真アプリには保存する。S-05 の「破棄」の説明どおり）
     /// 撮り直しのとき（retakeID）は、そのページと入れ替える（F67）
-    func add(photoData: Data, fallback: DocQuad?, shot: Int) async -> DocPage? {
+    func add(photoData: Data, fallback: DocQuad?, shot: Int, location: CLLocation? = nil) async -> DocPage? {
         defer { processing -= 1 }
         let filter = filterForNew
         let result = await Task.detached(priority: .userInitiated) { Self.correct(photoData, fallback: fallback, filter: filter) }.value
         guard let result else { return nil }
-        let page = DocPage(image: result.image, jpeg: result.jpeg, original: photoData, detected: result.detected,
+        var page = DocPage(image: result.image, jpeg: result.jpeg, original: photoData, detected: result.detected,
                            edit: result.edit)
+        page.location = location
         if shot == generation {
             if let target = retakeID, let i = pages.firstIndex(where: { $0.id == target }) {
                 pages[i] = page
@@ -162,6 +166,7 @@ final class DocumentSession {
         pages[i].saved = false
         let revision = pages[i].revision
         let original = pages[i].original
+        let location = pages[i].location
         exported = false
         processing += 1
         defer { processing -= 1 }
@@ -169,7 +174,7 @@ final class DocumentSession {
         guard let result, let j = pages.firstIndex(where: { $0.id == id }), pages[j].revision == revision else { return }
         pages[j].image = result.0
         pages[j].jpeg = result.1
-        if await onSaveEdited?(result.1) == true, let k = pages.firstIndex(where: { $0.id == id }), pages[k].revision == revision {
+        if await onSaveEdited?(result.1, location) == true, let k = pages.firstIndex(where: { $0.id == id }), pages[k].revision == revision {
             pages[k].saved = true
         }
     }

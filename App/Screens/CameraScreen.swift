@@ -235,7 +235,9 @@ struct CameraScreen: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
-            case .active: Task { await model.start() }
+            case .active:
+                model.refreshSaveStatus()
+                Task { await model.start() }
             case .background: model.stop()
             default: break
             }
@@ -265,7 +267,7 @@ struct CameraScreen: View {
     private var settingsSheet: some View {
         SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
                        openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
-                       proTest: model.host.locked ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
+                       proTest: model.host.locked || !Experimental.enabled ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
                        setPro: settingsSetPro,
                        controlsSupported: model.cam.pro.controlsSupported,
                        distortionSupported: model.cam.distortionCorrectionAvailable,
@@ -713,7 +715,8 @@ struct CameraScreen: View {
                                    fps: isVideo ? model.cam.video?.fps : nil,
                                    showsToggle: model.showsProToggle, showsView: true,
                                    compact: size.width < 420,
-                                   apertureAvailable: !model.cam.pro.ranges.apertureStops.isEmpty, open: proPanel,
+                                   apertureAvailable: Experimental.enabled && !model.cam.pro.ranges.apertureStops.isEmpty,
+                                   exposureEditable: model.manualExposureAllowed, open: proPanel,
                                    toggle: { model.setPro(false) },
                                    select: { p in
                                        lutOpen = false
@@ -789,6 +792,10 @@ struct CameraScreen: View {
                     if isTimelapse && model.cam.recording {
                         TimelapseStatus(frames: model.timelapseFrames, videoSeconds: model.timelapseVideoSeconds,
                                         remaining: { model.timelapseRemaining })
+                    }
+                    if model.photoSaveDenied {
+                        // 写真アプリへの保存を断られていると、撮っても残らない。撮る前に気づけるように出し続ける（A5）
+                        SaveDeniedBand(open: model.openSystemSettings)
                     }
                     if let why = model.cam.interruption, !model.cam.running {
                         // 着信・ほかのアプリ・画面の分割・熱で止まったとき、プレビューが止まった理由を出す（中断が終われば消える）
@@ -869,7 +876,8 @@ struct CameraScreen: View {
                                  setWB: { model.setWhiteBalance(kelvin: $0, tint: $1) },
                                  lockWB: { model.lockWhiteBalanceToCurrent() },
                                  focusEditing: { magnify = $0 },
-                                 rackRow: RackFocusRow(positions: settings.rackPositions,
+                                 // ピント送りは無音を確かめるまで Experimental.enabled のときだけ（A1）
+                                 rackRow: !Experimental.enabled ? nil : RackFocusRow(positions: settings.rackPositions,
                                                        current: model.cam.pro.manual.lensPosition ?? model.exposure?.lensPosition,
                                                        duration: settings.rackDuration,
                                                        go: { model.rackFocus(slot: $0) },
@@ -1144,7 +1152,8 @@ struct CameraScreen: View {
             kindButton("ビデオ", .normal)
             if model.cam.slowAvailable { kindButton("スロー", .slow) }
             // タイムラプス（F33）。長く撮るものなので、ロック中の拡張では出さない
-            if !model.host.locked { kindButton("タイムラプス", .timelapse) }
+            // 無音を確かめるまで Experimental.enabled のときだけ（A1）
+            if !model.host.locked && Experimental.enabled { kindButton("タイムラプス", .timelapse) }
             if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
             // シネマティックビデオ（F19）は録れる機種だけ。ロック中の拡張では出さない
             if model.cam.cinematicAvailable && !model.host.locked { kindButton("シネマティック", .cinematic) }
@@ -1652,6 +1661,27 @@ private struct WarnBand: View {
             .frame(minHeight: 32)
             .background(Capsule().fill(Theme.warn))
             .padding(.horizontal, 16)
+    }
+}
+
+/// 写真アプリへの保存の許可が無いときの帯（A5）。WarnBand と同じ見た目に「設定アプリを開く」
+private struct SaveDeniedBand: View {
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Label("写真アプリに保存する許可がありません", systemImage: "exclamationmark.triangle.fill")
+                .padding(.leading, 14)
+            Button("設定アプリを開く", action: open)
+                .underline()
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .accessibilityHint("撮った写真とビデオを残すには、写真への追加を許可します")
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Color.black)
+        .background(Capsule().fill(Theme.warn))
+        .padding(.horizontal, 16)
     }
 }
 

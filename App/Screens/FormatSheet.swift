@@ -187,15 +187,15 @@ struct FormatSheet: View {
 
     /// 全レンズ（F55）を出すか：背面のまとめたカメラがあり、おまかせ（プロはレンズ 1 本で撮る）・ロック中の拡張以外のとき
     private var allLensesChoice: Bool {
-        cam.allLensesAvailable && !settings.front && !model.proActive && !model.host.locked
+        Experimental.enabled && cam.allLensesAvailable && !settings.front && !model.proActive && !model.host.locked
     }
 
     /// RAW（合成なし）を出すか：プロのレンズ 1 本で、そのレンズに Bayer の形式があるとき
-    private var bayerChoice: Bool { cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
+    private var bayerChoice: Bool { Experimental.enabled && cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
 
     /// ブラケットを出すか：プロの写真で、この構成で 3 枚以上撮れるとき
     private var bracketChoice: Bool {
-        cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
+        Experimental.enabled && cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
     }
 
     /// 大きさの行の頭に付ける形式の名前（選んでいる形式に合わせる。HEIF のまま出すと ProRAW と食い違う）
@@ -229,7 +229,7 @@ struct FormatSheet: View {
             if model.longExposureOn { return .longExposure }
             if model.bestShotOn { return .bestShot }
             if model.allLensesWanted { return .allLenses }
-            if model.proActive && settings.bracket { return .bracket }
+            if Experimental.enabled && model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
             settings.burst = kind == .burst

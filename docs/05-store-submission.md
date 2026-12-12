@@ -179,6 +179,11 @@ such as recitals and meetings without disturbing others.
 
 ## 9. 提出前の確認
 
+- **`Experimental.enabled` を false にしてビルドし直す**（2026-12-12。App/Support/Experimental.swift の 1 行）。TestFlight と App Store は同じバイナリなので、
+  確認用のビルドをそのまま提出しない。false にすると、プロの試験の画面と入口、写真の手動の明るさ、RAW（合成なし）、AE ブラケット、全レンズ（F55）、
+  連写を速く（F57）、タイムラプス・フリッカー低減・ProRes の種類・H.264・ビットレート・手ぶれ補正の強さ・音の形式・絞り・ピント送り・オープンゲート（F33〜F36）が、
+  画面からもカメラの構成からも外れる。実機で無音を確かめたものは、そのつど Experimental に頼らない形に戻す（docs/03「7 観点の調査と直し」A1）。
+  下の「プロの試験の画面を消す」は、false にすれば入口が出ないので、ファイルを消すのは後でもよい。
 - **プロの試験の画面を消す**（docs/06 §13 の 1。確認用ビルドだけのもの）。消すもの：App/Camera/ProTest.swift、App/Screens/ProTestScreen.swift、
   設定（App/Screens/SettingsScreen.swift）のいちばん下の「プロの試験（P1〜P5）」の行と `proTest` の引数、
   カメラ画面（App/Screens/CameraScreen.swift）で渡している `ProTestHooks`、CameraModel の `proTesting`・`beginProTest`・`endProTest`。

@@ -2963,7 +2963,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
             // 手動の明るさ（F22）のあいだは「速度」にする。Apple の説明：custom の値を写真で守らせるには speed（複数枚の合成をしない）
-            settings.photoQualityPrioritization = self.manual.exposureManual ? .speed : .quality
+            // RAW（合成なし。Bayer）も必ず「速度」（品質を優先すると撮影で例外になる。docs/03「7 観点の調査と直し」A2）
+            let bayerShot = rawType == nil && self.bayerType != nil
+            settings.photoQualityPrioritization = self.manual.exposureManual || bayerShot ? .speed : .quality
             settings.flashMode = .off
             // 超広角の顔のゆがみ補正（F57）：出力で有効にしているときだけ、この 1 枚で写真の出力の判断に任せる（RAW には付けない）
             // https://developer.apple.com/documentation/avfoundation/avcapturephotosettings/isautocontentawaredistortioncorrectionenabled
@@ -3038,6 +3040,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // Apple の説明：フラッシュ・自動の手ぶれ補正・Live Photos はブラケットと併用できないので触らない
             let settings = AVCapturePhotoBracketSettings(rawPixelFormatType: self.bayerType ?? 0, processedFormat: processed, bracketedSettings: items)
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            // RAW（合成なし）は「速度」で撮る（A2。1 枚のときと同じ）
+            if self.bayerType != nil { settings.photoQualityPrioritization = .speed }
             let id = settings.uniqueID
             let processor = BracketProcessor(willCapture: willCapture, each: each) { n, error in
                 self.queue.async { self.processors[id] = nil }
