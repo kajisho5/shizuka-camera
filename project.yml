@@ -51,7 +51,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
-        NSLocationWhenInUseUsageDescription: 写真に撮影場所を記録するために位置情報を使います。
+        NSLocationWhenInUseUsageDescription: 撮った写真とビデオに撮影場所を記録するために位置情報を使います。
         NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
         NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「Sotto」アルバムに保存します。
         NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
