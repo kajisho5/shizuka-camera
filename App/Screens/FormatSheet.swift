@@ -42,7 +42,10 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if model.panoramaOn {
+                if model.dualPhotoOn {
+                    // 前後同時（F48）：後ろのカメラのコマの中央 3:4 を土台にした合成を、縦横比で切り抜いて保存する
+                    row(title: cam.formatLabel, detail: cam.photoWidth > 0 ? "\(cam.photoWidth) × \(cam.photoHeight)" : "準備中", selected: true) {}
+                } else if model.panoramaOn {
                     // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
                     row(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで", selected: true) {}
                 } else if model.framePhotoOn {
@@ -102,7 +105,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn {
+            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn && !model.dualPhotoOn {
                 Section {
                     Picker("形式", selection: formatBinding) {
                         Text("HEIF").tag(PhotoFileKind.heif)
@@ -136,7 +139,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !cam.portrait && !model.nightOn && !model.panoramaOn {
+            if !cam.portrait && !model.nightOn && !model.panoramaOn && !model.dualPhotoOn {
             Section {
                 // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
                 Picker("撮り方", selection: shootBinding) {
@@ -302,13 +305,16 @@ struct FormatSheet: View {
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {
             lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
-        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.framePhotoOn {
+        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.framePhotoOn && !model.dualPhotoOn {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
     }
 
     private var photoNote: String {
+        if model.dualPhotoOn {
+            return "同時のあいだは、後ろのカメラの画に前のカメラの小窓を重ねた 1 枚を、プレビューのコマから作って保存します。前のカメラの小窓は縦横比の枠の内側に入ります。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。上の「同時」を切ると使えます。"
+        }
         if model.panoramaOn {
             return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。"
         }

@@ -36,6 +36,8 @@ enum PiPCorner: String, CaseIterable, Identifiable {
 /// 前と後ろのカメラで同時に録る（F16）。AVCaptureMultiCamSession で 2 つのカメラのコマを受け取り、
 /// 大きい画面に小窓を重ねた 1 本のビデオにする（Core Image で合成し、AVAssetWriter で記録）。
 /// 記録は 1080p・30fps・SDR の HEVC、縦向き。LUT を当てているときは合成した画面に当てる。
+/// 写真（F48）でも使う。写真では後ろのカメラを大きい形式（1200 万画素まで）にし、シャッターで合成のコマを 1 枚の HEIF にする
+/// （写真の出力は使わないので、シャッターの音の決まりに関わらない）。
 /// 無音かどうかは実機で未確認（F16 の確かめること）。
 final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     static var isSupported: Bool {
@@ -59,6 +61,9 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private let frontOut = AVCaptureVideoDataOutput()
     private let audioOut = AVCaptureAudioDataOutput()
     private var configured = false
+    /// いまの後ろのカメラの形式が写真用（F48）か。形式を当てられなかったら nil（次に動かすときに当て直す）。sessionQueue の上で触る
+    private var configuredPhoto: Bool?
+    private var backDevice: AVCaptureDevice?
     private var micInput: AVCaptureDeviceInput?
     /// 風の音を減らす（F52）。内蔵マイクのときだけ true
     private var windNoise = false
@@ -76,6 +81,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var date = false
     /// 端末が熱いあいだ、写りの重い効果（輪郭）を外す
     private var light = false
+    /// 写真（F48）の縦横比。ビデオでは nil（lock で守る）
+    private var photoAspect: AspectRatio?
     private var pressureObservation: NSKeyValueObservation?
     // F37（sessionQueue の上で触る）
     /// つないだ 2 つのカメラと、前のカメラのつながり
@@ -94,6 +101,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var latestBack: CIImage?
     private var latestFront: CIImage?
     private var latestComposite: CIImage?
+    /// 後ろのカメラの最後のコマの時刻（写真の保存で年代の写りの時計に使う。F48）
+    private var latestBackSeconds: Double = 0
     private var writer: LUTMovieWriter?
     private var recording = false
     /// 録画を始めたときの「軽くする」。録画中は写りを変えない
@@ -112,6 +121,9 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             o.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             o.setSampleBufferDelegate(self, queue: queue)
         }
+        // 後ろのカメラは形式の大きさのまま受け取る（写真（F48）の大きい形式が、画面の大きさに縮めて届かないように。夜と同じ）
+        backOut.automaticallyConfiguresOutputBufferDimensions = false
+        backOut.deliversPreviewSizedOutputBuffers = false
         audioOut.setSampleBufferDelegate(self, queue: queue)
         state.mode = .video
         state.dual = true
@@ -136,11 +148,13 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lock.unlock()
     }
 
-    func setLook(body: BodyLook?, strength: Double, date: Bool) {
+    /// aspect は写真（F48）の縦横比。ビデオでは nil（コマの全体に掛ける）
+    func setLook(body: BodyLook?, strength: Double, date: Bool, aspect: AspectRatio?) {
         lock.lock()
         self.body = body
         bodyStrength = strength
         self.date = date
+        photoAspect = aspect
         lock.unlock()
     }
 
@@ -223,15 +237,29 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     // MARK: - 開始・停止
 
-    /// 動かす。失敗したら理由の文を返す（メインスレッド）
-    func start(withAudio: Bool, manualAudio: Bool, mixAudio: Bool, windNoise: Bool, failed: @escaping @MainActor (String) -> Void) {
+    /// 動かす。photo は写真（F48）で使うか。動いているときに写真とビデオを切り替えると、後ろのカメラの形式だけ当て直す。
+    /// 失敗したら理由の文を返す（メインスレッド）
+    func start(photo: Bool, withAudio: Bool, manualAudio: Bool, mixAudio: Bool, windNoise: Bool,
+               failed: @escaping @MainActor (String) -> Void) {
         sessionQueue.async {
             if !self.configured {
-                if let why = self.configure() {
+                if let why = self.configure(photo: photo) {
                     Task { @MainActor in failed(why) }
                     return
                 }
                 self.configured = true
+            } else if self.configuredPhoto != photo {
+                guard let back = self.backDevice else {
+                    Task { @MainActor in failed("カメラをつなげませんでした") }
+                    return
+                }
+                self.session.beginConfiguration()
+                let fitted = self.fitBackFormat(back, photo: photo)
+                self.session.commitConfiguration()
+                if !fitted {
+                    Task { @MainActor in failed(Self.costNote(photo: photo)) }
+                    return
+                }
             }
             self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
             // 音楽を止めずに録画（F50）。ふつうのカメラと同じ（CaptureEngine）
@@ -242,6 +270,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
             self.state.audio = self.micInput != nil
+            self.state.mode = photo ? .photo : .video
             self.publish()
             if !self.session.isRunning {
                 Task { @MainActor in failed("前と後ろのカメラを同時に動かせませんでした") }
@@ -263,7 +292,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     /// 2 つのカメラと出力をつなぐ（sessionQueue の上で）。できなければ理由を返す
-    private func configure() -> String? {
+    private func configure(photo: Bool) -> String? {
         guard Self.isSupported,
               let back = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
@@ -281,6 +310,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             for i in addedInputs { session.removeInput(i) }
             devices = []
             frontConnection = nil
+            backDevice = nil
+            configuredPhoto = nil
             return why
         }
         devices = []
@@ -322,9 +353,11 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if mirror { frontConnection = conn }
             devices.append(dev)
         }
-        // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）
-        if session.hardwareCost > 1 {
-            return fail("この機種では、この画質で前と後ろを同時に録れません")
+        backDevice = back
+        // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）。
+        // 後ろのカメラの形式を候補の順に当てて、上限に収まるものを使う（写真では大きい順。ビデオは 1080p だけ）
+        if !fitBackFormat(back, photo: photo) {
+            return fail(Self.costNote(photo: photo))
         }
         for d in devices where d.isGeometricDistortionCorrectionSupported && d.isGeometricDistortionCorrectionEnabled != distortionCorrection {
             do {
@@ -361,6 +394,85 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.publish()
             }
         }
+    }
+
+    private static func costNote(photo: Bool) -> String {
+        photo ? "この機種では、前と後ろを同時に撮れません" : "この機種では、この画質で前と後ろを同時に録れません"
+    }
+
+    /// 後ろのカメラに形式を当てる（sessionQueue の上で、構成の変更のあいだに呼ぶ）。候補を順に試し、
+    /// 2 つのカメラの負荷（hardwareCost）が 1 以下に収まった形式で止める。収まらなければ false
+    /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost
+    private func fitBackFormat(_ dev: AVCaptureDevice, photo: Bool) -> Bool {
+        configuredPhoto = nil
+        let candidates = photo ? Self.photoFormats(dev) : (Self.format(dev).map { [$0] } ?? [])
+        // 写真は 4:2:0 で受け取る（1200 万画素を BGRA で 30 コマ受け取ると、メモリの行き来が倍近くになる）。
+        // ビデオはいままでどおり BGRA
+        let pixel = photo ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_32BGRA
+        backOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: pixel]
+        for f in candidates {
+            do {
+                try dev.lockForConfiguration()
+                dev.activeFormat = f
+                let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
+                dev.activeVideoMinFrameDuration = d
+                dev.activeVideoMaxFrameDuration = d
+                dev.unlockForConfiguration()
+            } catch {
+                notice("カメラを設定できませんでした（\(error.localizedDescription)）")
+                return false
+            }
+            if session.hardwareCost <= 1 {
+                configuredPhoto = photo
+                // 縦向きで受け取るので、形式の幅と高さを入れ替えた大きさの中央 3:4 が保存の土台
+                let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+                let size = Self.photoBase(CGRect(x: 0, y: 0, width: Int(dim.height), height: Int(dim.width))).size
+                state.photoWidth = Int32(size.width)
+                state.photoHeight = Int32(size.height)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 写真（F48）で受け取るコマの大きさの上限（1200 万画素。夜・ベストショットと同じくらい）
+    static let maxPhotoPixels = 12_200_000
+
+    /// 写真（F48）で後ろのカメラに使う形式の候補。同時撮影に使えて 30fps を出せる 8bit の形式で、受け取るコマが 1200 万画素まで。
+    /// 縦長 3:4 に切り抜いたあとの大きさの大きい順（同じなら受け取るコマの小さい順。余計に受け取らない）
+    private static func photoFormats(_ d: AVCaptureDevice) -> [AVCaptureDevice.Format] {
+        let ok = d.formats.filter { f in
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let t = CMFormatDescriptionGetMediaSubType(f.formatDescription)
+            return f.isMultiCamSupported
+                && (t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+                && Int(dim.width) * Int(dim.height) <= maxPhotoPixels
+                && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
+        }
+        func pixels(_ f: AVCaptureDevice.Format) -> (base: CGFloat, full: Int) {
+            let dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let b = photoBase(CGRect(x: 0, y: 0, width: Int(dim.width), height: Int(dim.height))).size
+            return (b.width * b.height, Int(dim.width) * Int(dim.height))
+        }
+        return ok.sorted { a, b in
+            let (pa, pb) = (pixels(a), pixels(b))
+            return pa.base != pb.base ? pa.base > pb.base : pa.full < pb.full
+        }
+    }
+
+    /// 写真（F48）の土台：コマの中央を 4:3（縦のコマなら 3:4）に切り抜いた枠。ふつうの写真と同じ形にそろえる
+    static func photoBase(_ ext: CGRect) -> CGRect {
+        guard let c = PhotoCrop.cropRect(width: Int(ext.width), height: Int(ext.height), aspect: .r4x3) else { return ext }
+        return c.offsetBy(dx: ext.minX, dy: ext.minY)
+    }
+
+    /// 縦横比の枠：ext の中央を aspect（短い辺 ÷ 長い辺）に切り抜いた枠。画面の切り抜きの枠（AspectMask）と同じ形
+    static func aspectArea(_ ext: CGRect, aspect: AspectRatio) -> CGRect {
+        let w = ext.width, h = ext.height
+        guard w > 0, h > 0 else { return ext }
+        let r = CGFloat(aspect.shortOverLong)
+        let size = (w / h) <= r ? CGSize(width: w, height: w / r) : CGSize(width: h * r, height: h)
+        return CGRect(x: ext.minX + (w - size.width) / 2, y: ext.minY + (h - size.height) / 2, width: size.width, height: size.height)
     }
 
     /// 1080p・30fps を出せて、同時撮影に使えるフォーマット（8bit を優先）
@@ -449,6 +561,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         // 後ろのカメラのコマを時計にして合成する
         latestBack = image
+        latestBackSeconds = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         guard let front = latestFront else {
             presenter.present(image)
             return
@@ -456,6 +569,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lock.lock()
         let (swap, corner, cube, strength) = (self.swap, self.corner, self.cube, self.strength)
         let (body, bodyStrength, liveLight, date) = (self.body, self.bodyStrength, self.light, self.date)
+        let photoAspect = self.photoAspect
         lock.unlock()
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         // 年代の写り（F20）の時刻：録画は始めからの秒、プレビューはコマの時刻
@@ -463,6 +577,16 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         let seconds = writer != nil ? (pts - (eraStart ?? pts)).seconds : pts.seconds
         let clock = EraClock(seconds: seconds.isFinite ? seconds : 0, frame: eraFrame, seed: eraSeed)
         eraFrame += 1
+        if let photoAspect {
+            // 写真（F48）：画面の大きさまで縮めてから合成する（1200 万画素のまま毎コマ合成すると重い）。保存は snapshotPhoto で元の大きさから作る
+            let scale = min(1, presenter.fillScale(for: Self.photoBase(image.extent)))
+            let fx = PhotoEffects(body: body, bodyStrength: bodyStrength, light: liveLight, cube: cube, strength: strength,
+                                  dateText: date ? EraDate.text(for: Date()) : nil)
+            let out = Self.photoComposite(back: image, front: front, swap: swap, corner: corner, aspect: photoAspect,
+                                          scale: scale, effects: fx, clock: clock)
+            presenter.present(out.image)
+            return
+        }
         // ガラケー風は同じコマを 2 回ずつ出して 15fps 相当に見せる
         let halfRate = body?.era?.halfRate == true
         if !halfRate { heldFrame = nil }
@@ -506,13 +630,15 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         return turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX, y: -turned.extent.minY))
     }
 
-    /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す
-    static func compose(big: CIImage, small: CIImage, corner: PiPCorner) -> CIImage {
+    /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す。
+    /// area を渡すと、小窓をその枠（写真の縦横比の枠。F48）の角に、枠の大きさに対する比率で置く
+    static func compose(big: CIImage, small: CIImage, corner: PiPCorner, area: CGRect? = nil) -> CIImage {
         let ext = big.extent
-        let w = ext.width, h = ext.height
+        let box = area ?? ext
+        let w = box.width, h = box.height
         // 画面の座標（左上が原点）から Core Image の座標（左下が原点）へ
         let r = corner.rect(width: w, height: h)
-        let rect = CGRect(x: ext.minX + r.minX, y: ext.minY + h - r.maxY, width: r.width, height: r.height)
+        let rect = CGRect(x: box.minX + r.minX, y: box.minY + h - r.maxY, width: r.width, height: r.height)
         let se = small.extent
         let scale = max(rect.width / se.width, rect.height / se.height)
         let tx = rect.midX - (se.midX * scale)
@@ -536,6 +662,79 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         stroke.width = Float(rect.width * 2 / 128)
         if let s = stroke.outputImage { out = s.composited(over: out) }
         return out.cropped(to: ext)
+    }
+
+    // MARK: - 写真（F48）
+
+    /// 写真の合成に当てる効果（写り・LUT・日付）。lock の中で読んだ値
+    struct PhotoEffects {
+        let body: BodyLook?
+        let bodyStrength: Double
+        let light: Bool
+        let cube: LUTCube?
+        let strength: Double
+        let dateText: String?
+    }
+
+    /// 写真の合成。後ろのコマの中央 3:4 を土台に、縦横比の枠の内側に小窓を置き、写り（本体）→ LUT → 日付の順に当てる（ビデオの同時撮影と同じ順）。
+    /// scale は土台に掛ける倍率（プレビューは画面の大きさ、保存は 1）。前を大きい画面にしたときは、前のコマを土台の大きさに広げる
+    /// （保存の大きさを、どちらが大きい画面でも同じにするため）。image は土台の全体、area はその中の縦横比の枠
+    static func photoComposite(back: CIImage, front: CIImage, swap: Bool, corner: PiPCorner, aspect: AspectRatio,
+                               scale: CGFloat, effects fx: PhotoEffects, clock: EraClock) -> (image: CIImage, area: CGRect) {
+        let baseRect = photoBase(back.extent)
+        let base = back.cropped(to: baseRect)
+            .transformed(by: CGAffineTransform(translationX: -baseRect.minX, y: -baseRect.minY)
+                .concatenating(CGAffineTransform(scaleX: scale, y: scale)))
+        let ext = CGRect(x: 0, y: 0, width: baseRect.width * scale, height: baseRect.height * scale)
+        let area = aspectArea(ext, aspect: aspect)
+        let big = swap ? fill(front, to: ext) : base
+        var out = compose(big: big, small: swap ? base : front, corner: corner, area: area)
+        if let body = fx.body, let k = LookKernels.shared,
+           let looked = LookRender.body(out, look: body, strength: fx.bodyStrength, frame: LookRender.Frame(rect: area),
+                                        light: fx.light, era: .video(clock), k: k) {
+            out = looked
+        }
+        if let cube = fx.cube { out = LUTApply.apply(cube, strength: fx.strength, to: out) }
+        // 日付は保存する枠（縦横比の枠）の右下に入れる
+        if let text = fx.dateText, let stamped = EraDate.stamp(out, text: text, frame: area) {
+            out = stamped
+        }
+        return (out.cropped(to: ext), area)
+    }
+
+    /// 画像を rect の枠いっぱいに（はみ出す分は中央で切って）広げる
+    private static func fill(_ image: CIImage, to rect: CGRect) -> CIImage {
+        let e = image.extent
+        guard e.width > 0, e.height > 0 else { return image }
+        let s = max(rect.width / e.width, rect.height / e.height)
+        let tx = rect.midX - e.midX * s
+        let ty = rect.midY - e.midY * s
+        return image.transformed(by: CGAffineTransform(scaleX: s, y: s).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+            .cropped(to: rect)
+    }
+
+    /// シャッター：最後に届いた 2 つのコマを元の大きさで合成し、縦横比の枠で切り抜いて 1 枚の HEIF にする。
+    /// カメラの写真の出力は使わない（コマから作るので、シャッターの音の決まりに関わらない）
+    func snapshotPhoto(_ done: @escaping @MainActor (Data?) -> Void) {
+        queue.async {
+            self.lock.lock()
+            let (swap, corner, aspect) = (self.swap, self.corner, self.photoAspect)
+            let fx = PhotoEffects(body: self.body, bodyStrength: self.bodyStrength, light: self.light, cube: self.cube,
+                                  strength: self.strength, dateText: self.date ? EraDate.text(for: Date()) : nil)
+            self.lock.unlock()
+            var data: Data?
+            if let back = self.latestBack, let front = self.latestFront, let aspect {
+                let seconds = self.latestBackSeconds.isFinite ? self.latestBackSeconds : 0
+                let clock = EraClock(seconds: seconds, frame: self.eraFrame, seed: self.eraSeed)
+                let out = Self.photoComposite(back: back, front: front, swap: swap, corner: corner, aspect: aspect,
+                                              scale: 1, effects: fx, clock: clock)
+                let area = out.area.integral.intersection(out.image.extent)
+                let cropped = out.image.cropped(to: area)
+                    .transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
+                data = self.presenter.context.heifRepresentation(of: cropped, format: .RGBA8, colorSpace: LUTApply.colorSpace)
+            }
+            Task { @MainActor in done(data) }
+        }
     }
 
     // MARK: - 録画

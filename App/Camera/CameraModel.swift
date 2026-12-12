@@ -18,6 +18,8 @@ final class CameraModel {
     private(set) var dualRunning = false
     /// 同時撮影で、前のカメラを大きい画面にしているか（オンにするたびに後ろが大きい画面で始まる）
     private(set) var dualSwapped = false
+    /// 同時撮影を写真（F48）の形式で動かしているか
+    @ObservationIgnored private var dualPhotoRunning = false
     let library = PhotoLibrary()
     /// 水準器と、端末が止まっているか（F43 長時間露光・F46 星空）。CMMotionManager はアプリに 1 つにするので、ここで持つ
     let level = LevelMonitor()
@@ -353,7 +355,8 @@ final class CameraModel {
 
     /// 平成デジカメ風・ガラケー風の写真の保存の大きさ（記録形式のボタンとシート）。そのほかは nil
     var eraPhotoSize: (label: String, width: Int, height: Int)? {
-        guard settings.mode == .photo, let spec = lookSelection.body?.era, let label = spec.photoLabel, let long = spec.saveLong else { return nil }
+        // 写真の同時撮影（F48）は合成したコマの大きさで保存する（当時の画素数に縮めない）
+        guard settings.mode == .photo, !dualPhotoOn, let spec = lookSelection.body?.era, let label = spec.photoLabel, let long = spec.saveLong else { return nil }
         // 4:3 の横長の寸法から、縦横比で切り抜いた寸法（縦持ちでは縦横が入れ替わる）
         let size = EraRender.saveSize(full: CGSize(width: long * 4, height: long * 3), aspect: settings.aspect, long: long)
         return (label, Int(size.width), Int(size.height))
@@ -378,7 +381,7 @@ final class CameraModel {
         let look = lookSelection
         // ビデオはコマの全体に掛ける（写真の縦横比の枠は使わない）
         engine.setLook(look, aspect: settings.mode == .photo ? settings.aspect : nil)
-        dual.setLook(body: look.body, strength: look.bodyStrength, date: look.date)
+        dual.setLook(body: look.body, strength: look.bodyStrength, date: look.date, aspect: settings.mode == .photo ? settings.aspect : nil)
         engine.setCinematicAperture(cinematicFNumber)
     }
 
@@ -490,17 +493,41 @@ final class CameraModel {
 
     // MARK: - 前後同時撮影（F16）
 
-    /// 「同時」のボタンを出すか：ふつうのビデオで、機種が対応するとき。録画中は出さない
+    /// 「同時」のボタンを出すか：ふつうのビデオ、または写真（F48。ポートレート・パノラマ以外）で、機種が対応するとき。録画中は出さない。
+    /// 写真の同時撮影はロック中の拡張では出さない（1200 万画素のコマを 2 つのカメラから受け取るので、拡張のメモリでは重い。夜と同じ判断）
     var dualAvailable: Bool {
-        settings.mode == .video && settings.videoKind == .normal && DualCamera.isSupported
+        guard DualCamera.isSupported else { return false }
+        switch settings.mode {
+        case .video: return settings.videoKind == .normal
+        case .photo: return !portraitOn && !panoramaOn && !host.locked
+        case .document: return false
+        }
     }
 
-    /// 同時撮影にするか（設定と今のモードから）
-    private var wantsDual: Bool { dualAvailable && settings.dual }
+    /// 同時撮影にするか（設定と今のモードから）。写真とビデオで別に覚える
+    private var wantsDual: Bool { dualAvailable && (settings.mode == .photo ? settings.dualPhoto : settings.dual) }
+
+    /// 写真で同時撮影にしているか（F48）
+    var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
 
     func toggleDual() {
         guard dualAvailable, !cam.recording else { return }
-        settings.dual.toggle()
+        if settings.mode == .photo {
+            settings.dualPhoto.toggle()
+            if settings.dualPhoto {
+                // 写真の同時撮影（F48）は合成したコマから HEIF を作るので、いっしょに使えない撮り方・形式を外す
+                // （解像度の設定は変えずに覚えておき、同時をやめると元に戻る）
+                settings.raw = false
+                settings.proBayer = false
+                settings.burst = false
+                settings.bracket = false
+                settings.night = false
+                settings.longExposure = false
+                settings.bestShot = false
+            }
+        } else {
+            settings.dual.toggle()
+        }
         dualSwapped = false
         syncBackend()
     }
@@ -518,27 +545,22 @@ final class CameraModel {
         dual.set(swap: dualSwapped, corner: corner)
     }
 
-    /// 設定に合わせて、ふつうのカメラと同時撮影を入れ替える
+    /// 設定に合わせて、ふつうのカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
-        if wantsDual && !dualRunning {
+        if wantsDual && dualRunning && dualPhotoRunning != (settings.mode == .photo) {
+            startDual()
+        } else if wantsDual && !dualRunning {
             dualRunning = true
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
             pushLUT()
             pushLook()
-            let mic = currentMic
             // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             engine.stop { [weak self] in
                 guard let self, self.dualRunning else { return }
-                self.dual.start(withAudio: mic != .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: self.settings.mixAudio,
-                                windNoise: self.settings.windNoise && MicRouter.isBuiltIn(mic)) { [weak self] why in
-                    guard let self else { return }
-                    self.show(notice: why)
-                    self.settings.dual = false
-                    self.syncBackend()
-                }
+                self.startDual()
             }
         } else if !wantsDual && dualRunning {
             dualRunning = false
@@ -547,6 +569,21 @@ final class CameraModel {
                 self.pushLook()
                 self.engine.start(config: self.config, zoom: self.settings.zoom, torch: self.settings.torch)
             }
+        }
+    }
+
+    /// 同時撮影を動かす（動いていれば、写真とビデオの切り替えだけ当てる）。写真では音を録らないので、マイクをつながない
+    private func startDual() {
+        let photo = settings.mode == .photo
+        dualPhotoRunning = photo
+        pushLook()
+        let mic = currentMic
+        dual.start(photo: photo, withAudio: !photo && mic != .silent, manualAudio: !photo && MicRouter.needsManualSession(mic),
+                   mixAudio: settings.mixAudio, windNoise: settings.windNoise && MicRouter.isBuiltIn(mic)) { [weak self] why in
+            guard let self else { return }
+            self.show(notice: why)
+            if photo { self.settings.dualPhoto = false } else { self.settings.dual = false }
+            self.syncBackend()
         }
     }
 
@@ -961,7 +998,7 @@ final class CameraModel {
     /// シャッターを押し続けたとき（連写がオンのとき）
     func burstBegin() {
         // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
-        guard settings.mode == .photo, !portraitOn, !framePhotoOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        guard settings.mode == .photo, !portraitOn, !framePhotoOn, !dualRunning, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1014,6 +1051,10 @@ final class CameraModel {
     }
 
     private func takePhoto() {
+        if dualRunning {
+            takeDualPhoto()
+            return
+        }
         if nightOn {
             // 星空（F46）：押す前の 1 秒、三脚に載せたように止まっていれば、15 秒まで集める
             let tripod = level.stillSeconds >= Self.stillForAstro
@@ -1050,6 +1091,25 @@ final class CameraModel {
         })
     }
 
+    /// 写真の前後同時撮影（F48）：いま画面に出している合成を、元の大きさで作り直して 1 枚の HEIF にする。
+    /// 写り（本体）・LUT・日付・縦横比の切り抜きは合成のときに済ませてある
+    private func takeDualPhoto() {
+        inFlight += 1
+        signalCaptured()
+        let style = currentStyle()
+        dual.snapshotPhoto { [weak self] data in
+            guard let self else { return }
+            guard let data else {
+                self.inFlight -= 1
+                self.show(notice: "写真を撮れませんでした")
+                return
+            }
+            var photo = CapturedPhoto(data: data, isProxy: false)
+            photo.finished = true
+            Task { await self.finish(photo, style) }
+        }
+    }
+
     /// ブラケット（F27）：3 枚続けて撮り、1 枚ずつ仕上げて保存する
     private func takeBracket() {
         let n = CaptureEngine.bracketStops.count
@@ -1075,7 +1135,7 @@ final class CameraModel {
     var nightAllowed: Bool { nightChoice && !rawOn && !bayerWanted }
 
     /// 記録形式のシートに夜の切り替えを出すか（ProRAW・RAW（合成なし）を選んでいても出し、オンにしたらそれを外す）
-    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !panoramaOn && !host.locked }
+    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !panoramaOn && !dualPhotoOn && !host.locked }
 
     /// いま夜で撮るか
     var nightOn: Bool { nightAllowed && settings.night }

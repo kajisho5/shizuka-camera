@@ -460,7 +460,9 @@ struct CameraScreen: View {
                 }
                 if model.dualAvailable && !model.cam.recording {
                     // 前後同時撮影（F16）。オンのあいだ白地に黒
-                    roundButton(symbol: "pip", on: settings.dual, label: "同時", value: settings.dual ? "オン" : "オフ") {
+                    // 写真（F48）とビデオで別に覚える
+                    let on = isVideo ? settings.dual : settings.dualPhoto
+                    roundButton(symbol: "pip", on: on, label: "同時", value: on ? "オン" : "オフ") {
                         model.toggleDual()
                     }
                 }
@@ -632,7 +634,10 @@ struct CameraScreen: View {
                     .allowsHitTesting(false)
                 }
                 if model.dualRunning {
-                    PiPHandle(corner: settings.dualCorner, size: size, swapped: model.dualSwapped) { model.moveDual(to: $0) }
+                    // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
+                    let area = model.dualPhotoOn && settings.aspect != .r4x3
+                        ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
+                    PiPHandle(corner: settings.dualCorner, area: area, swapped: model.dualSwapped) { model.moveDual(to: $0) }
                 }
                 if let r = model.trackedRect, model.cam.tracking {
                     TrackBox()
@@ -1754,13 +1759,18 @@ private struct AspectMask: View {
 /// 押すと置き場所のメニュー、ドラッグして離すといちばん近い角へ寄せる。録画中も動かせる
 private struct PiPHandle: View {
     let corner: PiPCorner
-    let size: CGSize
+    /// 小窓を置く枠（プレビューの全体か、写真の縦横比の枠）
+    let area: CGRect
     let swapped: Bool
     let move: (PiPCorner) -> Void
     @State private var drag: CGSize = .zero
 
+    private func place(_ c: PiPCorner) -> CGRect {
+        c.rect(width: area.width, height: area.height).offsetBy(dx: area.minX, dy: area.minY)
+    }
+
     var body: some View {
-        let r = corner.rect(width: size.width, height: size.height)
+        let r = place(corner)
         Menu {
             ForEach(PiPCorner.allCases) { c in
                 Button(c.name) { move(c) }
@@ -1779,8 +1789,8 @@ private struct PiPHandle: View {
                     let y = r.midY + v.translation.height
                     drag = .zero
                     move(PiPCorner.allCases.min { a, b in
-                        let ra = a.rect(width: size.width, height: size.height)
-                        let rb = b.rect(width: size.width, height: size.height)
+                        let ra = place(a)
+                        let rb = place(b)
                         return hypot(ra.midX - x, ra.midY - y) < hypot(rb.midX - x, rb.midY - y)
                     } ?? corner)
                 }

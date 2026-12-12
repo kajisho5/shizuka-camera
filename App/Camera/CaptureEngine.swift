@@ -155,6 +155,8 @@ struct CameraState: Equatable {
             return ""
         case .photo:
             let mp = Double(PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight))
+            // 写真の前後同時撮影（F48）：合成の土台（後ろのカメラのコマの中央 3:4）の大きさ
+            if dual { return photoWidth > 0 ? "HEIF \(Int(mp))MP 同時" : "同時" }
             if raw { return photoWidth > 0 ? "RAW \(rawMegapixels)MP" : "RAW" }
             if portrait48 { return PhotoResolution.mp48.label }
             if let photoResolution { return photoResolution.label }

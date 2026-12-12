@@ -1493,3 +1493,30 @@ VNDetectFaceRectanglesRequest、AVCaptureVideoDataOutput.deliversPreviewSizedOut
 - P77 うるささ：同じ場面で待っていて、同じ助言が何度も出ないか（12 秒あける）、2 つ同時に出ないか、撮る・タイマー・夜・パノラマのあいだに出ないか。
 - P78 重さ：オンにして 5 分使って、熱くならないか、プレビューが遅れないか、シャッターの反応が変わらないか。
 
+
+## F48 写真でも前後同時（2026-12-12。実装した。実機での確認待ち）
+
+作り（利用者の決定 2026-12-12。docs/02 F16 の「写真（F48）」）：
+
+- 設定は AppSettings.dualPhoto（"camera.dualPhoto"、既定オフ。「設定を最初に戻す」で戻る。拡張には渡さない）。ビデオの dual とは別に覚える。
+- CameraModel.dualAvailable：写真ではポートレート・パノラマ・ロック中の拡張以外。wantsDual は写真なら dualPhoto、ビデオなら dual。
+  toggleDual で写真の同時をオンにすると、ProRAW・RAW（合成なし）・連写・ブラケット・夜・長時間露光・ベストショットを外す。夜の選択（nightChoice）も同時のあいだは出さない。
+- 同時のまま写真とビデオを行き来すると、syncBackend → startDual → DualCamera.start(photo:) が後ろのカメラの形式だけ当て直す（セッションは止めない）。写真ではマイクをつながない。
+- DualCamera.fitBackFormat：写真は photoFormats（isMultiCamSupported・8bit の 4:2:0・30fps・1200 万画素まで）を、縦長 3:4 に切り抜いたあとの大きさの大きい順に当て、
+  hardwareCost が 1 以下になった形式で止める（https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost ）。
+  ビデオは今までどおり 1080p だけ。後ろの出力は写真では 420f（BGRA の半分ほどの行き来）、ビデオは BGRA。
+  後ろの出力は automaticallyConfiguresOutputBufferDimensions = false・deliversPreviewSizedOutputBuffers = false（形式の大きさのまま受け取る。夜と同じ）。
+- プレビュー：photoComposite を画面の大きさに縮めた土台（presenter.fillScale）で毎コマ作る。土台は後ろのコマの中央 3:4、小窓は aspectArea（AspectMask と同じ中央の枠）の角に、
+  枠に対する比率で置く（compose に area を足した。ビデオは area なしで今までどおり）。画面の PiPHandle も同じ枠で置く。
+- シャッター：takePhoto → takeDualPhoto → DualCamera.snapshotPhoto。最後に届いた 2 つのコマを元の大きさで合成し直し、写り（本体）→ LUT → 日付（枠の右下）を当て、
+  縦横比の枠で切り抜いて HEIF（CIContext.heifRepresentation）。CapturedPhoto.finished なので finish では写り・LUT・切り抜きをしない（撮影場所は付く）。
+- 記録形式のボタンは CameraState.formatLabel の写真で dual のとき「HEIF nMP 同時」（土台の画素数）。
+
+確かめること（iPhone で）：
+
+- P95 無音：写真で「同時」をオンにして、オン・オフ・シャッター・入れ替え・小窓を動かすで音が鳴らないか。
+- P96 大きさ：記録形式のボタンの画素数（例「HEIF 8MP 同時」）と、保存した写真の寸法が合うか（4:3・4:5・1:1・16:9 それぞれ）。機種ごとの値を記録する。
+- P97 小窓：縦横比を 1:1・16:9 にして小窓を 4 つの角に動かし、画面の枠の中の位置と、保存した写真の小窓の位置が同じか。前後を入れ替えて撮っても同じか。
+- P98 写り：写り（本体）・日付・LUT（プロ）が保存した写真に入っているか。日付が切り抜いた写真の右下にあるか。
+- P99 行き来：同時のまま写真とビデオを行き来して、ビデオは今までどおり 1080p で録れ、写真に戻ると大きい形式に戻るか。ポートレート・パノラマへ移ると同時が切れ、戻ると戻るか。
+- P100 重さ：同時の写真のプレビューが遅れないか、続けて 10 枚撮って落ちないか、熱くならないか。

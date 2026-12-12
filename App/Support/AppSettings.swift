@@ -39,6 +39,7 @@ final class AppSettings {
         static let lutStrengths = "camera.lutStrengths"
         static let dual = "camera.dual"
         static let dualCorner = "camera.dualCorner"
+        static let dualPhoto = "camera.dualPhoto"
         static let lookBody = "camera.lookBody"
         static let lookLens = "camera.lookLens"
         static let lookStrengths = "camera.lookStrengths"
@@ -116,7 +117,7 @@ final class AppSettings {
         static let all: [String] = [
             onboarded, grid, level, haptic, dim, timer, torch, front, zoom, mode, photoResolution,
             videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
-            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner,
+            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, mixAudio, windNoise, lut, lutStrengths, dual, dualCorner, dualPhoto,
             lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
             numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
             peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
@@ -373,6 +374,8 @@ final class AppSettings {
 
     /// 前後同時撮影（F16）のオン／オフ。ビデオのモードだけで効く
     var dual: Bool { didSet { defaults.set(dual, forKey: Key.dual) } }
+    /// 写真の前後同時撮影（F48）のオン／オフ。写真のモードだけで効く（ビデオの同時とは別に覚える）。既定はオフ
+    var dualPhoto: Bool { didSet { defaults.set(dualPhoto, forKey: Key.dualPhoto) } }
     /// 小窓の置き場所。既定は左上（design-spec §2）
     var dualCorner: PiPCorner { didSet { defaults.set(dualCorner.rawValue, forKey: Key.dualCorner) } }
 
@@ -486,6 +489,7 @@ final class AppSettings {
         lut = defaults.string(forKey: Key.lut)
         lutStrengths = (defaults.dictionary(forKey: Key.lutStrengths) as? [String: Double]) ?? [:]
         dual = defaults.bool(forKey: Key.dual)
+        dualPhoto = defaults.bool(forKey: Key.dualPhoto)
         dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
         lookBody = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
         lookLens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
@@ -555,7 +559,7 @@ final class AppSettings {
         brightnessMeter = d.brightnessMeter; peakingColor = d.peakingColor; zebraLevel = d.zebraLevel
         videoMeter = d.videoMeter; lutLogMode = d.lutLogMode; proBayer = d.proBayer; bracket = d.bracket
         recordExternal = d.recordExternal; controlAssignment = d.controlAssignment
-        dual = d.dual; dualCorner = d.dualCorner
+        dual = d.dual; dualCorner = d.dualCorner; dualPhoto = d.dualPhoto
         lockWBOnRecord = d.lockWBOnRecord; autoStill = d.autoStill; dropAction = d.dropAction; mirrorFront = d.mirrorFront
         distortionCorrection = d.distortionCorrection; smudgeNotice = d.smudgeNotice
     }
