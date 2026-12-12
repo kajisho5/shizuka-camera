@@ -108,7 +108,7 @@ enum BuiltinLUT: String, CaseIterable {
 
     var name: String {
         switch self {
-        case .shizuka: return "Shizuka"
+        case .shizuka: return "Sotto"
         case .warm: return "Warm"
         case .cool: return "Cool"
         case .film: return "Film"

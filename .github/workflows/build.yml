@@ -5,6 +5,11 @@ on:
   push:
     paths: [App/**, Shared/**, Capture/**, Widgets/**, project.yml, .github/workflows/build.yml]
   workflow_dispatch:
+    inputs:
+      for_store:
+        description: "提出用（Experimental.enabled を false にしてビルドできるか確かめる）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +31,11 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_27*.app | grep -vi beta | sort -V | tail -n 1)
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
+      - name: Hide experimental (for store)
+        if: ${{ inputs.for_store }}
+        run: |
+          perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift
+          grep -q "static let enabled = false" App/Support/Experimental.swift
       - name: Generate project
         run: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
       - name: Build (generic iOS, no signing)

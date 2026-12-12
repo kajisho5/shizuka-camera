@@ -5,6 +5,11 @@ name: testflight
 
 on:
   workflow_dispatch:
+    inputs:
+      for_store:
+        description: "提出用（試験中の機能を隠す。Experimental.enabled を false にしてビルドする）"
+        type: boolean
+        default: false
   # testflight-request.txt に 1 行足して送ると TestFlight に出す（Claude の作業用）
   push:
     branches: [main, "claude/**"]
@@ -24,7 +29,9 @@ jobs:
       runner: xcode-27
       # 拡張 2 つの Bundle ID を登録し（登録済みなら何もしない）、署名用の設定ファイルを先に置く
       # （scripts/preload-profiles.py の説明を参照）
+      # 「提出用」を選んだときは、試験中の機能を隠してからビルドする（書き換えに失敗したら止める）
       pre_build: >-
+        ${{ inputs.for_store && 'perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift && grep -q "static let enabled = false" App/Support/Experimental.swift && ' || '' }}
         scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate &&
         "$RUNNER_TEMP/runway/venv/bin/python" scripts/preload-profiles.py
         com.seventhwell.ShizukaCamera com.seventhwell.ShizukaCamera.Capture com.seventhwell.ShizukaCamera.Controls

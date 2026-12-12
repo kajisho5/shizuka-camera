@@ -221,3 +221,4 @@ such as recitals and meetings without disturbing others.
   - 文面には、提出で隠す試験中の機能（Experimental）を書いていない。§2 の古い案より store/metadata.json を正とする。
   - 入れていないもの：審査の連絡先（名前・電話・メール。個人の情報なので持ち主が入れる）、App のプライバシー（「データを収集しない」。API に項目が無い）、スクリーンショット（実機で撮る）。
 - アプリのバージョンを 0.0.1 から 1.0 にした（App Store のバージョン 1.0 にそろえるため。ビルドの番号は続きから）。
+- 提出用のビルド（2026-12-12）：Actions の testflight を手で動かすとき「提出用」にチェックを入れると、App/Support/Experimental.swift の enabled を false にしてからビルドする（コードは書き換えない）。ビルドできるかだけ見るときは、Actions の build を「提出用」にチェックを入れて動かす。§9 の「false にしてビルドし直す」はこれで済む。
