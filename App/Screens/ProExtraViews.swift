@@ -67,6 +67,7 @@ struct DimButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("画面を暗くする")
         .accessibilityHint("録画は続きます")
+        .accessibilityShowsLargeContentViewer { Label("画面を暗くする", systemImage: "moon.fill") }
     }
 }
 
@@ -457,6 +458,7 @@ struct AssignButtonsColumn: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("ボタン \(i + 1)、\(a.name)")
                     .accessibilityValue(on ? "オン" : "オフ")
+                    .accessibilityShowsLargeContentViewer { Text(a.name) }
                 }
             }
         }

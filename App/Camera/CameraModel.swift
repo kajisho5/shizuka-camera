@@ -2105,7 +2105,8 @@ final class CameraModel {
         // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる。
         // 外部ストレージ・ファイルアプリに入れるときは写真アプリを使わないので確かめない（T7）
         let toPhotos = !recordsExternal && !(proVideo && !dualRunning && settings.videoDestination == .files)
-        guard !toPhotos || (await library.canStore()) else {
+        let canStore = toPhotos ? await library.canStore() : true
+        guard canStore else {
             recordBusy = false
             refreshSaveStatus()
             show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")

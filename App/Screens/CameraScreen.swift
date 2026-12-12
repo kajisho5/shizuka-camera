@@ -80,7 +80,7 @@ struct CameraScreen: View {
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: 0) {
-                    topBar
+                    topBar(compact: width < Self.compactTopWidth)
                         .frame(height: Self.topBarHeight)
                     Spacer(minLength: 0)
                     VStack(spacing: 0) {
@@ -373,12 +373,16 @@ struct CameraScreen: View {
 
     // MARK: - 上の行
 
-    private var topBar: some View {
+    /// この幅より狭い画面（393pt・402pt など）では、上の行を詰める（U1）
+    static let compactTopWidth: CGFloat = 420
+
+    private func topBar(compact: Bool) -> some View {
         ZStack {
-            HStack(spacing: 12) {
+            HStack(spacing: compact ? 8 : 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.slash.fill")
-                    Text("無音")
+                    // 狭い画面では記号だけ（読み上げは下のラベルのまま。U1）
+                    if !compact { Text("無音") }
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
@@ -399,11 +403,13 @@ struct CameraScreen: View {
                     if showsAspect { aspectChip }
                     if isTimelapse { TimelapseIntervalChip(settings: settings) }
                 }
-                Spacer()
-                topButtons
-            }
-            if let start = model.recordStart {
-                ElapsedTime(start: start, pausedAt: model.recordPausedAt)
+                // 録画中の時間は同じ行に並べる（重ねると「無音・マイクなし」と重なる。U2）
+                if let start = model.recordStart {
+                    Spacer(minLength: 4)
+                    ElapsedTime(start: start, pausedAt: model.recordPausedAt)
+                }
+                Spacer(minLength: 4)
+                topButtons(compact: compact)
             }
             if isDocument && model.permission == .allowed {
                 Picker("撮り方", selection: $settings.docAuto) {
@@ -486,6 +492,8 @@ struct CameraScreen: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
+                // 切れずに読めるよう、文字の幅を保つ（U1）
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
@@ -493,6 +501,7 @@ struct CameraScreen: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
         .accessibilityLabel("記録形式")
         .accessibilityValue(formatText)
         .accessibilityShowsLargeContentViewer { Text(formatText) }
@@ -515,10 +524,17 @@ struct CameraScreen: View {
         return isVideo && model.recordsExternal ? label + "・外部" : label
     }
 
-    @ViewBuilder
-    private var topButtons: some View {
-        HStack(spacing: 12) {
-            if model.permission != .denied && !isDocument {
+    /// タイマー・同時・ライトのうち、いま出すもの
+    private var showsTimerButton: Bool { model.permission != .denied && !isDocument && !isVideo && !model.panoramaOn }
+    private var showsDualButton: Bool { model.permission != .denied && !isDocument && model.dualAvailable && !model.cam.recording }
+    private var showsTorchButton: Bool { model.permission != .denied && !isDocument && model.cam.torchAvailable }
+
+    private func topButtons(compact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 12) {
+            if compact && [showsTimerButton, showsDualButton, showsTorchButton].filter({ $0 }).count >= 2 {
+                // 狭い画面では、タイマー・同時・ライトを 1 つのメニューにまとめる（U1）
+                quickMenu
+            } else if model.permission != .denied && !isDocument {
                 // パノラマ（F45）は押してから動かして撮るので、タイマーを使わない
                 if !isVideo && !model.panoramaOn {
                     roundButton(symbol: "timer", on: settings.timer > 0,
@@ -550,6 +566,54 @@ struct CameraScreen: View {
                 .accessibilityHint(model.host.locked ? "ロックを外して、アプリで設定を開きます" : "")
             }
         }
+    }
+
+    /// タイマー・同時・ライトをまとめたメニュー（狭い画面だけ。U1）。どれかがオンなら白地に黒
+    private var quickMenu: some View {
+        let dualOn = isVideo ? settings.dual : settings.dualPhoto
+        let anyOn = (showsTimerButton && settings.timer > 0) || (showsDualButton && dualOn) || (showsTorchButton && model.cam.torchOn)
+        var values: [String] = []
+        if showsTimerButton { values.append("タイマー " + (settings.timer > 0 ? "\(settings.timer) 秒" : "オフ")) }
+        if showsDualButton { values.append("同時 " + (dualOn ? "オン" : "オフ")) }
+        if showsTorchButton { values.append("ライト " + (model.cam.torchOn ? "オン" : "オフ")) }
+        return Menu {
+            if showsTimerButton {
+                Picker(selection: Binding(get: { settings.timer }, set: { new in
+                    settings.timer = new
+                    model.show(notice: new > 0 ? "タイマー \(new) 秒" : "タイマー オフ")
+                })) {
+                    Text("オフ").tag(0)
+                    Text("3 秒").tag(3)
+                    Text("10 秒").tag(10)
+                } label: {
+                    Label("タイマー", systemImage: "timer")
+                }
+                .pickerStyle(.menu)
+            }
+            if showsDualButton {
+                Toggle(isOn: Binding(get: { dualOn }, set: { _ in model.toggleDual() })) {
+                    Label("同時", systemImage: "pip")
+                }
+            }
+            if showsTorchButton {
+                Toggle(isOn: Binding(get: { model.cam.torchOn }, set: { _ in model.toggleTorch() })) {
+                    Label("ライト", systemImage: "flashlight.on.fill")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(anyOn ? Color.black : Theme.ink)
+                .rotatesWithDevice()
+                .frame(width: 40, height: 40)
+                .camGlass(Circle(), fill: anyOn ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("タイマー・同時・ライト")
+        .accessibilityValue(values.joined(separator: "、"))
+        .accessibilityShowsLargeContentViewer { Label("タイマー・同時・ライト", systemImage: "ellipsis") }
     }
 
     private func roundButton(symbol: String, on: Bool, label: String, value: String?, action: @escaping () -> Void) -> some View {
@@ -840,6 +904,12 @@ struct CameraScreen: View {
                         }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
+                    // 少しのあいだで消えるので、VoiceOver でも読む（録画中は声が入るので読まない。U9）
+                    .onChange(of: model.coachHint) { _, h in
+                        if let h, !isVideo, !model.cam.recording, UIAccessibility.isVoiceOverRunning {
+                            UIAccessibility.post(notification: .announcement, argument: "構図のアドバイス、\(h)")
+                        }
+                    }
                     if model.spatialNeedsLandscape && !model.cam.recording && model.cam.running && model.notice == nil {
                         // 空間ビデオは横向きでだけ録る（B9）
                         chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
@@ -1207,7 +1277,8 @@ struct CameraScreen: View {
             VStack(spacing: 3) {
                 Text(title)
                     .font(.subheadline.weight(on ? .bold : .medium))
-                    .foregroundStyle(on ? Theme.ink : Theme.dim)
+                    // 選んでいない名前もプレビューの上で読める濃さに（U3）
+                    .foregroundStyle(on ? Theme.ink : Theme.ink.opacity(0.75))
                 Circle().fill(on ? Theme.ink : Color.clear).frame(width: 4, height: 4)
             }
             .padding(.horizontal, 14)
@@ -1297,6 +1368,7 @@ struct CameraScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("前後を入れ替え")
                 .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
+                .accessibilityShowsLargeContentViewer { Label("前後を入れ替え", systemImage: "rectangle.2.swap") }
             } else if model.cam.recording {
                 // 録画中は「画面を暗くする」（F33。カメラ切替の場所）
                 DimButton { model.dimScreen() }
@@ -1318,6 +1390,7 @@ struct CameraScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("カメラを切り替え")
                 .accessibilityValue(model.cam.front ? "前面" : "背面")
+                .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }
             } else {
                 Color.clear.frame(width: 48, height: 48)
             }
@@ -1379,7 +1452,10 @@ private struct PanoramaGuide: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .shadow(color: .black.opacity(0.6), radius: 4)
+                // 明るい景色の上でも読めるよう、黒 50% の地を敷く（U7）
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.black.opacity(0.5)))
                 .frame(width: hintWidth)
                 .offset(y: h + 12)
                 .accessibilityHidden(true)
@@ -1512,7 +1588,18 @@ private struct ZoomPill: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(caption.map { "\($0)のレンズ、\(p.zoomLabel) 倍" } ?? "倍率 \(p.zoomLabel)")
+                // 選んでいるボタンは、いまの本当の倍率を読む（ピンチで変えた値も。U8）
+                .accessibilityValue(on ? "いま \(current.zoomLabel) 倍" : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
+                // 上下のスワイプで、となりの倍率へ移る（U8）
+                .accessibilityAdjustableAction { dir in
+                    let idx = presets.firstIndex(of: active) ?? i
+                    switch dir {
+                    case .increment: if idx + 1 < presets.count { select(presets[idx + 1]) }
+                    case .decrement: if idx > 0 { select(presets[idx - 1]) }
+                    @unknown default: break
+                    }
+                }
                 .accessibilityShowsLargeContentViewer {
                     Text((on ? "\(current.zoomLabel)×" : "\(p.zoomLabel)×") + (caption.map { " \($0)" } ?? ""))
                 }
@@ -1560,6 +1647,9 @@ private struct SafeZoneOverlay: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Theme.ink.opacity(0.85))
                     .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    // 明るい景色の上でも読めるよう、黒 50% の地を敷く（U7）
+                    .background(Capsule().fill(Color.black.opacity(0.5)))
                     .position(x: left + 50, y: max(top - 10, 10))
             }
         }
@@ -1679,6 +1769,7 @@ private struct PauseButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(paused ? "録画を再開" : "録画を一時停止")
+        .accessibilityShowsLargeContentViewer { Label(paused ? "録画を再開" : "録画を一時停止", systemImage: paused ? "record.circle" : "pause.fill") }
     }
 }
 
@@ -1764,6 +1855,8 @@ private struct NumbersBottomBand: View {
 /// 注意の帯（琥珀＋三角＋文）。時間では消さない
 private struct WarnBand: View {
     let text: String
+    /// 録画中か（読み上げの声が録画に入るので、録画中は読まない。U9）
+    @Environment(\.hapticsMuted) private var recording
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
@@ -1773,6 +1866,14 @@ private struct WarnBand: View {
             .frame(minHeight: 32)
             .background(Capsule().fill(Theme.warn))
             .padding(.horizontal, 16)
+            // 出たとき・文が変わったときに VoiceOver で読む（U9）
+            .onAppear { announce(text) }
+            .onChange(of: text) { _, t in announce(t) }
+    }
+
+    private func announce(_ t: String) {
+        guard !recording, UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(notification: .announcement, argument: t)
     }
 }
 
@@ -1883,6 +1984,7 @@ private struct StillButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel("静止画を撮る")
+        .accessibilityShowsLargeContentViewer { Label("静止画を撮る", systemImage: "circle") }
     }
 }
 

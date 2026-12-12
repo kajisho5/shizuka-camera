@@ -155,7 +155,7 @@ private struct RateChip: View {
         Button(action: action) {
             Text(text)
                 .font(.callout.monospacedDigit().weight(selected ? .semibold : .regular))
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(selected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 8))
                 .overlay {

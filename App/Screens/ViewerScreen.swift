@@ -170,7 +170,7 @@ struct ViewerScreen: View {
             } label: {
                 ZStack {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 19))
+                        .font(.title3)
                         .opacity(sharing ? 0 : 1)
                     if sharing { ProgressView() }
                 }
@@ -185,11 +185,13 @@ struct ViewerScreen: View {
                     highlightText.toggle()
                 } label: {
                     Image(systemName: "text.viewfinder")
-                        .font(.system(size: 19))
+                        .font(.title3)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(current?.mediaType != .image)
                 .accessibilityLabel("文字を選ぶ")
+                // 押すたびにオン・オフが替わるボタン（U11）
+                .accessibilityAddTraits(.isToggle)
                 .accessibilityValue(highlightText ? "オン" : "オフ")
             }
             toolButton("trash", "削除") { Task { await deleteCurrent() } }
@@ -203,7 +205,7 @@ struct ViewerScreen: View {
     private func toolButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 19))
+                .font(.title3)
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .accessibilityLabel(label)

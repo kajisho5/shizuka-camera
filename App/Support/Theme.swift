@@ -66,14 +66,14 @@ private struct CamGlass<S: Shape>: ViewModifier {
     }
 }
 
-/// 数値の帯の地。ふだんは黒 72%、透明度を下げる・コントラストを上げる設定では不透明の黒（D3）
+/// 数値の帯の地。ふだんは黒 85%（Theme.dim の文字が 4.5:1 を保てる濃さ。U3）、透明度を下げる・コントラストを上げる設定では不透明の黒（D3）
 private struct NumbersBandBackground: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let opaque = reduceTransparency || contrast == .increased
-        content.background(Capsule().fill(Color.black.opacity(opaque ? 1 : 0.72)))
+        content.background(Capsule().fill(Color.black.opacity(opaque ? 1 : 0.85)))
     }
 }
 

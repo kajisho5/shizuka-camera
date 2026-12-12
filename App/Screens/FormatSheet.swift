@@ -75,23 +75,21 @@ struct FormatSheet: View {
             Section {
                 if model.dualPhotoOn {
                     // 前後同時（F48）：後ろのカメラのコマの中央 3:4 を土台にした合成を、縦横比で切り抜いて保存する
-                    row(title: cam.formatLabel, detail: cam.photoWidth > 0 ? "\(cam.photoWidth) × \(cam.photoHeight)" : "準備中", selected: true) {}
+                    fixedRow(title: cam.formatLabel, detail: cam.photoWidth > 0 ? "\(cam.photoWidth) × \(cam.photoHeight)" : "準備中")
                 } else if model.panoramaOn {
                     // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
-                    row(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで", selected: true) {}
+                    fixedRow(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで")
                 } else if model.allLensesWanted {
                     // 全レンズ（F55）：まとめたカメラの機種の標準の大きさで、レンズごとに 1 枚ずつ
-                    row(title: "HEIF 全レンズ",
-                        detail: cam.allLenses ? "\(cam.allLensesCount) 枚・\(cam.photoWidth) × \(cam.photoHeight) まで" : "準備中",
-                        selected: true) {}
+                    fixedRow(title: "HEIF 全レンズ",
+                        detail: cam.allLenses ? "\(cam.allLensesCount) 枚・\(cam.photoWidth) × \(cam.photoHeight) まで" : "準備中")
                 } else if model.framePhotoOn {
                     // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
-                    row(title: "\(model.framePhotoName ?? "") HEIF",
-                        detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中",
-                        selected: true) {}
+                    fixedRow(title: "\(model.framePhotoName ?? "") HEIF",
+                        detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中")
                 } else if let era = model.eraPhotoSize {
                     // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
-                    row(title: era.label, detail: "\(era.width) × \(era.height)", selected: true) {}
+                    fixedRow(title: era.label, detail: "\(era.width) × \(era.height)")
                 } else if cam.portrait && cam.portrait48Available {
                     // ポートレート：奥行きつきで 48MP を撮れるカメラでは、標準の大きさと 48MP を選べる（F19）
                     row(title: "HEIF 標準", detail: cam.portrait48 ? "奥行きを確実に取れる大きさ" : "\(cam.photoWidth) × \(cam.photoHeight)",
@@ -120,7 +118,7 @@ struct FormatSheet: View {
                     }
                 } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
                     // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
-                    row(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)", selected: true) {}
+                    fixedRow(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)")
                 } else {
                     ForEach(cam.photoOptions) { r in
                         if r == .mp24 && model.rawOn {
@@ -323,11 +321,11 @@ struct FormatSheet: View {
         }
         if model.bayerWanted {
             return cam.pro.bayer
-                ? "Bayer RAWは、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
+                ? "Bayer RAW は、何枚も重ねる処理を通さずにセンサーの値を DNG で保存します。機種の標準の大きさで、縦横比は 4:3 だけです。LUT と写りは当てません。"
                 : "このレンズでは Bayer RAWを撮れません。HEIF で撮ります。"
         }
         return bayerChoice
-            ? "ProRAW と Bayer RAWは、色を後で整えられる DNG で保存します。Bayer RAWは重ねる処理を通しません。"
+            ? "ProRAW と Bayer RAW は、色を後で整えられる DNG で保存します。Bayer RAW は重ねる処理を通しません。"
             : "ProRAW にすると、色を後で整えられる DNG で保存します。"
     }
 
@@ -453,28 +451,39 @@ struct FormatSheet: View {
 
     func row(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.body)
-                        .foregroundStyle(Color.primary)
-                    Text(detail)
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
+            rowContent(title: title, detail: detail, selected: selected)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// 選べるものが 1 つだけの行（押しても何も起きないので、ボタンにしない。U10）
+    func fixedRow(title: String, detail: String) -> some View {
+        rowContent(title: title, detail: detail, selected: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isSelected)
+    }
+
+    private func rowContent(title: String, detail: String, selected: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color.primary)
+                Text(detail)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Spacer()
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     // MARK: - ビデオ
@@ -516,8 +525,7 @@ struct FormatSheet: View {
         case .slow, .spatial:
             List {
                 Section {
-                    row(title: current.label, detail: "\(current.resolution.width) × \(current.resolution.height)・\(current.fps)fps",
-                        selected: true) {}
+                    fixedRow(title: current.label, detail: "\(current.resolution.width) × \(current.resolution.height)・\(current.fps)fps")
                 } footer: {
                     Text(settings.videoKind == .slow
                          ? "スローは 1080p・240fps で、背面のカメラで録ります。"

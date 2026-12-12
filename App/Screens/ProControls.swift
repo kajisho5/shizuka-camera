@@ -20,6 +20,7 @@ struct ProToggle: View {
         .accessibilityLabel("プロ")
         .accessibilityValue(on ? "オン" : "オフ")
         .accessibilityHint(on ? "おまかせに戻します" : "明るさ・ピント・色を自分で決められるようにします")
+        .accessibilityShowsLargeContentViewer { Text(on ? "プロ オン" : "プロ オフ") }
     }
 }
 
@@ -51,7 +52,8 @@ struct ProValueCell: View {
             .frame(minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 4).fill(manual ? Theme.ink : Color.clear))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink, lineWidth: open ? 1.5 : 0).padding(-2))
-            .frame(minHeight: 44)
+            // 短い値（「AF」など）でも押せる広さを 44pt 四方にする（U4）
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         Group {
             if let action {
@@ -72,6 +74,7 @@ struct ProValueCell: View {
         .accessibilityLabel(title)
         .accessibilityValue(spoken + (speaksMode ? (manual ? "、手動" : "、自動") : ""))
         .accessibilityAddTraits(open ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Text(value) }
         .accessibilityActions {
             if let reset {
                 Button(reset.title) { reset.run() }
@@ -135,23 +138,39 @@ struct ProTopBand: View {
                     Spacer(minLength: 0)
                     viewButton
                 }
-                HStack(spacing: 10) {
-                    if let a = angleText {
-                        Text(a)
-                            .font(ProTopBand.font)
-                            .foregroundStyle(Theme.dim)
-                            .accessibilityHidden(true)
+                secondRow
+            }
+            // それでも入りきらない幅（大きな文字など）：値の並びを横に送れるようにし、「表示」は右端に残す（U5）
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        controls(angleInline: false)
                     }
-                    clipItem
-                    Spacer(minLength: 8)
-                    silentItem
+                    viewButton
                 }
-                .padding(.horizontal, 5)
-                .padding(.bottom, 6)
+                secondRow
             }
         }
         .padding(.horizontal, 6)
-        .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.62)))
+        // 帯の灰色の文字（Theme.dim）が明るい被写体の上でも読めるよう、黒 85% 以上（U3）
+        .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.85)))
+    }
+
+    /// 2 行に分けたときの 2 行目（シャッター角度・白とび・SILENT）
+    private var secondRow: some View {
+        HStack(spacing: 10) {
+            if let a = angleText {
+                Text(a)
+                    .font(ProTopBand.font)
+                    .foregroundStyle(Theme.dim)
+                    .accessibilityHidden(true)
+            }
+            clipItem
+            Spacer(minLength: 8)
+            silentItem
+        }
+        .padding(.horizontal, 5)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder private func controls(angleInline: Bool) -> some View {
@@ -559,6 +578,7 @@ struct ProStripButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Text(title) }
     }
 }
 
@@ -1055,6 +1075,6 @@ struct AudioMeter: View {
 }
 
 extension EnvironmentValues {
-    /// 録画中など、振動を出さないとき（S3）
+    /// 録画中（振動と読み上げを出さない。マイクに入るため。S3・U9）
     @Entry var hapticsMuted = false
 }
