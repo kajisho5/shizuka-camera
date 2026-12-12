@@ -2260,7 +2260,7 @@ LUT・写り・年代・自前の書き込み（A）：
 - 報告：プロで LUT（Sotto）、1080p 30 SDR、ピーキング・ゼブラ・偽色のボタン、ヒストグラム・波形、グリッドを出して約 35 秒録ると「LUT を当てる処理が追いつかず、250 コマを落としました」（約 24%）。1080p 30 の 3D LUT は GPU には軽いので、重さではなく作りが原因。
 - 原因の見立て（コードから。実機では測っていない）：
   - いちばん大きいと見るもの：LUTMovieWriter.appendVideo が `context.render(image, to: pb)` を**カメラのキューの上で GPU が終わるまで待っていた**。同じ GPU には画面の描画（FramePresenter）・画面用の写し（detach）・確認の表示（AssistAnalyzer の輪郭・ゼブラ・偽色・測る処理）が積まれるので、待ちが 1 コマの時間（33 ms）を超えることがある。そのあいだカメラのキューは止まり、alwaysDiscardsLateVideoFrames によってカメラが次のコマを捨てる（カメラ側の落ち。同じキューの音も遅れる）。
-  - ありうるもの：書き手の入力に expectsMediaDataInRealTime を付けていなかった。付けないと、書き手は音と映像を交互にそろえるために片方の受け口を「詰まっている」にすることがあり、appendImmediately が false になってコマを落とす（書き込み側の落ち）。
+  - 受け口が詰まる（appendImmediately が false。書き込み側の落ち）：起こりうるが、どれだけ起きているかは分からない。iOS 27 では expectsMediaDataInRealTime は非推奨で、受け口の appendImmediately がその代わり（Xcode の知らせ）なので、付け足すものは無い。今回から数を分けて知らせる。
   - ありうるもの（小）：書くバッファの置き場（CVPixelBufferPool）に最小の数を決めていなかった。足りなければ作るので「無くて落ちる」ことはまず無いが、1 秒使わないバッファは捨てられ、録画の最中に作り直す（4K で 1 枚 30MB ほど）。
   - ありうるもの（小）：カメラのバッファの持ちすぎ（OutOfBuffers）。当てている途中のコマ・画面の写し・出し直すコマ（ガラケー風）がカメラのバッファを持つ。
   - 確認の表示は別のキュー（shizuka.assist）なので、カメラのキューは止めない。GPU を取り合うだけ。
@@ -2268,7 +2268,6 @@ LUT・写り・年代・自前の書き込み（A）：
   - GPU で当てる処理は始めるだけにした（`CIContext.startTask(toRender:from:to:at:)` と `CIRenderDestination(pixelBuffer:)`）。待つ・書く・閉じるは書き手の書き込みのキュー（`shizuka.lut.write`、順番どおり）で行う（`CIRenderTask.waitUntilCompleted()`）。当てている途中のコマは 3 つまで（超えたら落として数える）。カメラのバッファは当て終わるまでだけ持つ。
   - 記録の始まり（startSession）・音・コマはどれも書き込みのキューに積むので順番が保たれる。始まる前に届いた音（pendingAudio）は、始まりを積んだあとに積む。止めるときは、積んであるコマ・音を書き終えてから入力を閉じる。
   - 書いたコマを画面に出す・録画中の静止画（lastWritten）・ガラケー風の出し直すコマ（heldFrame）は、書けたときに書き込みのキューから受け取る（次の録画が始まっていたら使わない）。
-  - 書き手の映像と音の入力に expectsMediaDataInRealTime = true。
   - 書くバッファの置き場に最小 6 枚（当てている途中 3＋静止画 1＋出し直し 1＋画面の写し 1）を決め、録画の準備のあいだに作っておく。
   - 確認の表示は、GPU の順番を低くし（`.priorityRequestLow`）、LUT・写りの録画中は 0.25 秒ごと（ふだんは 0.12 秒ごと）、録画のコマを当てている途中は測らない。
   - 前後同時の録画（DualCamera）も同じ書き手なので、同じく待たなくなった。タイムラプスは GPU で当てずにカメラのコマをそのまま書くので変えていない。
@@ -2277,7 +2276,6 @@ LUT・写り・年代・自前の書き込み（A）：
   - https://developer.apple.com/documentation/coreimage/cicontext/starttask(torender:from:to:at:)
   - https://developer.apple.com/documentation/coreimage/cirendertask/waituntilcompleted()
   - https://developer.apple.com/documentation/coreimage/cicontextoption/priorityrequestlow
-  - https://developer.apple.com/documentation/avfoundation/avassetwriterinput/expectsmediadatainrealtime
   - https://developer.apple.com/documentation/corevideo/kcvpixelbufferpoolminimumbuffercountkey
   - https://developer.apple.com/documentation/coremedia/kcmsamplebufferattachmentkey_droppedframereason
   - https://developer.apple.com/documentation/avfoundation/avcapturevideodataoutput/alwaysdiscardslatevideoframes

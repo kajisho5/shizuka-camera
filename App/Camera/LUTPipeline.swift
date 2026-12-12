@@ -564,15 +564,11 @@ final class LUTMovieWriter: @unchecked Sendable {
             ]
             let v = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             v.transform = CGAffineTransform(rotationAngle: rotation * .pi / 180)
-            // カメラから届く順にそのまま書く。false のままだと、書き手は音と映像を交互にそろえるために
-            // 片方の受け口を「詰まっている」にして待たせることがある（appendImmediately が false になり、コマが落ちる）
-            // https://developer.apple.com/documentation/avfoundation/avassetwriterinput/expectsmediadatainrealtime
-            v.expectsMediaDataInRealTime = true
+            // 実時間の書き込みは、受け口の appendImmediately で行う（iOS 27 では expectsMediaDataInRealTime の代わり）
             guard w.canAdd(v) else { return fail("録画の準備ができませんでした") }
             video = w.inputPixelBufferReceiver(for: v, pixelBufferAttributes: nil)
             if let audioSettings {
                 let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-                ai.expectsMediaDataInRealTime = true
                 if w.canAdd(ai) { audio = w.inputReceiver(for: ai) }
             }
             let attrs: [String: Any] = [
