@@ -211,8 +211,10 @@ def place_arc(txt, font_path, radius, size_, center_deg, track=0.0, flip=False, 
         t.data.materials.append(letter_m)
         t.location = (math.cos(ang) * radius, math.sin(ang) * radius, z)
         t.rotation_euler = (0, 0, ang - math.pi / 2 + (math.pi if flip else 0))
-place_arc('Sotto', FONT, 0.772, 0.24, 90, track=0.006)
-place_arc('SILENT', SANS, 0.782, 0.075, 270, track=0.022, flip=True)
+# NOTEXT=1 のときは刻印を入れない（アプリのアイコン用。アイコンに文字は入れない）
+if os.environ.get('NOTEXT') != '1':
+    place_arc('Sotto', FONT, 0.772, 0.24, 90, track=0.006)
+    place_arc('SILENT', SANS, 0.782, 0.075, 270, track=0.022, flip=True)
 
 # ---- 置き台（紙）と影 ----
 bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 0, -0.6))
@@ -221,6 +223,9 @@ pm, pb = pmat('paper', (236, 234, 230) if not dark else (14, 14, 16), rough=0.9)
 paper.data.materials.append(pm)
 # TRANSPARENT=1 のときは背景を抜き、置き台は影だけを残す（アプリと LP に重ねるため）
 TRANSPARENT = os.environ.get('TRANSPARENT') == '1'
+# NOPAPER=1 のときは置き台も影も描かない（アイコンの影は iOS が付ける）
+if os.environ.get('NOPAPER') == '1':
+    paper.hide_render = True
 if TRANSPARENT:
     paper.is_shadow_catcher = True
     sc.render.film_transparent = True
