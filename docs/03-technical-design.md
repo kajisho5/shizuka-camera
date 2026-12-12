@@ -1367,6 +1367,31 @@ CVPixelBufferPoolCreatePixelBufferWithAuxAttributes と kCVPixelBufferPoolAlloca
 - P80 無音：オンのまま写真・録画の開始と終了で、音が鳴らないか（写真の撮り方は変えていないが念のため）。
 - P81 そのほか：音楽を流したまま録った音の大きさ（音楽に合わせて小さくなっていないか）、ロック中の拡張でも止まらないか。
 
+## F51 AirPods を高音質のマイクに（2026-12-12。実装した。実機での確認待ち）
+
+作り（App/Camera/MicRouter.swift だけ）：
+
+- AVAudioSession のカテゴリの選択肢 bluetoothHighQualityRecording（iOS 26）を使う。Apple の説明では、高音質は既定のモード（.default）でだけ求められ、
+  allowBluetoothHFP と組み合わせると、高音質にできない機器では HFP になる。
+  https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/bluetoothhighqualityrecording
+- 入力の一覧（prepare）は .default ＋ HFP ＋高音質で読む（高音質の機器が高音質の入力として出るように）。
+  対応するかは入力の bluetoothMicrophoneExtension の highQualityRecording.isSupported で見る。
+- 高音質に対応する Bluetooth のマイクを選んだときだけ、.default ＋ HFP ＋高音質で設定する。それ以外（内蔵の画面側・カメラ側、USB、有線、高音質にできない Bluetooth）は
+  いままでどおり .videoRecording ＋ HFP（音楽を止めずに録画 F50 なら mixWithOthers も）。
+- 高音質にすると同じ機器でも入力の uid が変わるかは資料に無い。変わっていたら、同じ名前の高音質の入力を使う。前に HFP の uid で選んでいた AirPods は、
+  見つからずに内蔵に戻ることがある（知らせが出る。選び直せばよい）。
+- 使わなかったもの：AVCaptureSession.configuresApplicationAudioSessionForBluetoothHighQualityRecording（iOS 26）。カメラが音声の設定をする「内蔵（自動）」のときに
+  AirPods を選べるようにするものだが、「内蔵（自動）」の意味（内蔵マイク）が変わるので使わない。マイクを選んだときはアプリが音声の設定をするので、この設定は効かない。
+  https://developer.apple.com/documentation/avfoundation/avcapturesession/configuresapplicationaudiosessionforbluetoothhighqualityrecording
+- Apple は高音質の録音中に着信音で止まらないよう setPrefersNoInterruptionsFromSystemAlerts を勧めているが、着信に気づけなくなるので入れていない。
+
+確かめること（iPhone で）：
+
+- P82 一覧：高音質に対応する AirPods をつなぐと「Bluetooth（高音質）：名前」が出るか。対応しないイヤホンは「Bluetooth：名前」か。
+- P83 音：AirPods（高音質）で録った音が、前のビルド（通話用の音質）よりこもっていないか。録画が始められるか、映像と音がずれていないか。
+- P84 無音：AirPods を選んだまま写真・録画の開始と終了で、端末からも AirPods からも音が鳴らないか。
+- P85 外す：録画していないときに AirPods を外すと内蔵に戻って知らせが出るか。前のビルドで AirPods を選んでいた人が、このビルドで内蔵に戻ったら知らせが出るか。
+
 ## F45 パノラマ（2026-12-12。実装した。実機での確認待ち）
 
 作り（ほかのカメラの機能を参考に、考え方だけ。コードは使っていない）：
