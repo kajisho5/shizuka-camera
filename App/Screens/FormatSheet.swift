@@ -42,7 +42,12 @@ struct FormatSheet: View {
     private var photoForm: some View {
         List {
             Section {
-                if let era = model.eraPhotoSize {
+                if model.nightOn {
+                    // 夜（重ね撮り。F41）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
+                    row(title: "夜（重ね撮り）HEIF",
+                        detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中",
+                        selected: true) {}
+                } else if let era = model.eraPhotoSize {
                     // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
                     row(title: era.label, detail: "\(era.width) × \(era.height)", selected: true) {}
                 } else if cam.portrait && cam.portrait48Available {
@@ -86,6 +91,14 @@ struct FormatSheet: View {
                 Text(photoNote)
                     .foregroundStyle(Theme.secondaryText)
             }
+            if model.nightChoice {
+                Section {
+                    Toggle("夜（重ね撮り）", isOn: nightBinding)
+                } footer: {
+                    Text(nightNote)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
             if (cam.rawAvailable || settings.raw || bayerChoice) && !cam.portrait {
                 Section {
                     Picker("形式", selection: formatBinding) {
@@ -120,7 +133,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !cam.portrait {
+            if !cam.portrait && !model.nightOn {
             Section {
                 Picker("撮り方", selection: shootBinding) {
                     Text("1 枚").tag(ShootKind.single)
@@ -170,6 +183,8 @@ struct FormatSheet: View {
         } set: { kind in
             settings.raw = kind == .proRAW
             settings.proBayer = kind == .bayer
+            // 夜（重ね撮り）は HEIF だけ
+            if kind != .heif { settings.night = false }
         }
     }
 
@@ -181,6 +196,34 @@ struct FormatSheet: View {
             settings.burst = kind == .burst
             settings.bracket = kind == .bracket
         }
+    }
+
+    // MARK: - 夜（重ね撮り。F41）
+
+    /// オンにしたら、いっしょに使えないもの（ProRAW・RAW（合成なし）・連写・ブラケット）を外す
+    private var nightBinding: Binding<Bool> {
+        Binding {
+            settings.night && model.nightAllowed
+        } set: { on in
+            if on {
+                settings.raw = false
+                settings.proBayer = false
+                settings.burst = false
+                settings.bracket = false
+            }
+            settings.night = on
+        }
+    }
+
+    private var nightNote: String {
+        guard model.nightOn else {
+            return "暗い所で、シャッターを押すとプレビューのコマを何枚か重ねて、ざらつきを減らした 1 枚にします。"
+        }
+        return """
+        押すと約 1〜3 秒のあいだに最大 \(NightStacker.targetFrames) コマを受け取り、位置を合わせて重ねます。そのあいだは端末を動かさないでください。もう一度押すとやめます。
+        1 コマの明るさは変わらないので、明るくなるより、ざらつきが減る写りです。暗い場面では少し持ち上げます。動いている物は重ねません。
+        大きさはプレビューのコマと同じで、24MP・48MP は使いません。写り・LUT・連写は使えません。
+        """
     }
 
     private var formatNote: String {
@@ -214,13 +257,16 @@ struct FormatSheet: View {
         var lines = ["中央を \(settings.aspect.rawValue) に切り抜いて保存します。縦に持てば縦長、横に持てば横長になります。"]
         if model.lockedStandard {
             lines.append("ロック画面から開いたときは、\(megapixels)MP で撮って切り抜きます。")
-        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil {
+        } else if settings.photoResolution == .mp24 && model.eraPhotoSize == nil && !model.nightOn {
             lines.append("24MP は切り抜けないので、4:3 以外のあいだは 48MP で撮ります。")
         }
         return lines.joined(separator: "\n")
     }
 
     private var photoNote: String {
+        if model.nightOn {
+            return "夜（重ね撮り）のあいだは、プレビューのコマの大きさで保存します。設定の解像度は変えずに覚えておき、夜をオフにすると元に戻ります。"
+        }
         if let era = model.eraPhotoSize, let name = model.lookSelection.body?.name {
             return "\(name)のあいだは、\(era.width) × \(era.height) で保存します（縦に持てば縦長）。設定の解像度は変えずに覚えておき、ほかの写りにすると元に戻ります。"
         }

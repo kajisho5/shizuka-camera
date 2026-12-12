@@ -117,6 +117,11 @@ struct CameraState: Equatable {
     var lutMonitor = false
     /// 表示だけの LUT をこの構成ではつなげなかった
     var lutMonitorFailed = false
+    /// 夜（重ね撮り。F41）のコマを受け取れる（出力をつないだ）
+    var nightReady = false
+    /// 夜で保存する大きさ（受け取るコマの大きさ。縦横比の切り抜きの前）
+    var nightWidth = 0
+    var nightHeight = 0
 
     // ビデオ（F2）
     /// このカメラで録れる記録形式（機種が対応するものだけ）
@@ -196,6 +201,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     let timelapse = TimelapseRecorder()
     /// タイムラプスを撮っている（キューの上で触る）
     private var timelapseRecording = false
+    /// 夜（重ね撮り。F41）
+    let night = NightStacker()
+    /// 夜でコマを集めているあいだに固定した明るさ・色・ピント（終わったら自動に戻す。キューの上で触る）
+    private var nightLocks: (exposure: Bool, whiteBalance: Bool, focus: Bool)?
     /// どれかの経路で録画中
     private var isRecording: Bool { movieOutput.isRecording || lutRecording || timelapseRecording }
     /// 撮る向きの固定（F33）。固定しているあいだの記録の角度。nil は持ち方に合わせる
@@ -385,6 +394,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+            self.night.cancel(reason: "カメラが止まったので、夜（重ね撮り）をやめました")
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -558,7 +568,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
     private func applyMirroring(front mirrored: Bool) {
-        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output]
+        let outputs: [AVCaptureOutput] = [photoOutput, movieOutput, lut.videoOutput, timelapse.output, night.output]
         for o in outputs where session.outputs.contains(o) {
             guard let conn = o.connection(with: .video), conn.isVideoMirroringSupported else { continue }
             conn.automaticallyAdjustsVideoMirroring = false
@@ -907,6 +917,27 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         } else if session.outputs.contains(timelapse.output) {
             session.removeOutput(timelapse.output)
+        }
+        // 夜（重ね撮り。F41）：写真のあいだ、コマを受け取る出力をつなぐ（写真の出力は使わない）
+        let wantNight = c.night && c.mode == .photo && !portrait
+        if wantNight {
+            if !session.outputs.contains(night.output), session.canAddOutput(night.output) {
+                session.addOutput(night.output)
+            }
+            if session.outputs.contains(night.output) {
+                night.configureFormat()
+                if let conn = night.output.connection(with: .video) {
+                    if conn.isVideoStabilizationSupported, conn.preferredVideoStabilizationMode != .off {
+                        // 位置はこちらで合わせる（手ぶれ補正の切り抜きで画角を変えない）
+                        conn.preferredVideoStabilizationMode = .off
+                    }
+                    // 集めていないあいだはコマを流さない（大きいコマを使わずに作り続けて、電池と熱を使わないように）
+                    if !night.collecting { conn.isEnabled = false }
+                }
+            }
+        } else if session.outputs.contains(night.output) {
+            night.cancel(reason: "撮り方が変わったので、夜（重ね撮り）をやめました")
+            session.removeOutput(night.output)
         }
         if wantsLUT {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
@@ -1322,6 +1353,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             detector.frameIsUpright = upright
         }
 
+        state.nightReady = wantNight && session.outputs.contains(night.output) && night.output.connection(with: .video) != nil
+        // 受け取るコマの大きさ。出力の設定に出ていなければフォーマットの寸法（元の大きさで受け取る設定にしているため）
+        if state.nightReady {
+            let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            let size = night.frameSize ?? NightStacker.capped(width: Int(dims.width), height: Int(dims.height))
+            state.nightWidth = max(size.width, size.height)
+            state.nightHeight = min(size.width, size.height)
+        } else {
+            state.nightWidth = 0
+            state.nightHeight = 0
+        }
         let actual = photoOutput.maxPhotoDimensions
         state.photoWidth = actual.width
         state.photoHeight = actual.height
@@ -2414,6 +2456,98 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.processors[id] = processor
             self.photoOutput.capturePhoto(with: settings, delegate: processor)
         }
+    }
+
+    // MARK: - 夜（重ね撮り。F41）
+
+    /// コマを集めて重ねる。写真の出力は使わない（シャッターの音の経路を通らない）。
+    /// progress は 1 枚重ねるごと（重ねた数・目標の数）、done は終わったとき（どちらもメインスレッド）
+    func captureNight(progress: @escaping @MainActor (Int, Int) -> Void, done: @escaping @MainActor (NightResult) -> Void) {
+        queue.async {
+            guard self.state.nightReady, self.session.isRunning, let conn = self.night.output.connection(with: .video) else {
+                Task { @MainActor in done(.failure("夜（重ね撮り）の準備ができていません")) }
+                return
+            }
+            guard !self.state.hot else {
+                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてから夜（重ね撮り）を使ってください")) }
+                return
+            }
+            // 記録の向き（写真と同じ）でコマを受け取る。回せないときは、受け取ったままの向き
+            var portrait: Bool?
+            if let angle = self.recordAngle(), conn.isVideoRotationAngleSupported(angle) {
+                if conn.videoRotationAngle != angle { conn.videoRotationAngle = angle }
+                let a = Int(angle.rounded()) % 180
+                portrait = a == 90
+            }
+            self.lockForNight()
+            conn.isEnabled = true
+            self.night.start(portrait: portrait, progress: { n, total in
+                Task { @MainActor in progress(n, total) }
+            }, finished: { [weak self] result in
+                self?.queue.async {
+                    guard let self else { return }
+                    self.unlockAfterNight()
+                    if !self.night.collecting, let c = self.night.output.connection(with: .video) { c.isEnabled = false }
+                }
+                Task { @MainActor in done(result) }
+            })
+        }
+    }
+
+    /// 夜（重ね撮り）をやめる（保存しない）
+    func cancelNight() {
+        night.cancel()
+    }
+
+    /// 集めるあいだ、明るさ・色・ピントを今のまま固定する（コマごとに変わると、違う所として重ねられなくなる）。
+    /// 自動で動いているものだけを固定し、手動・ロック中のものには触らない
+    private func lockForNight() {
+        nightLocks = nil
+        guard let d = device else { return }
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            // 固定できなくても重ねられる（明るさが変わったコマは、違う所として重ねない）ので、そのまま続ける
+            return
+        }
+        var locks = (exposure: false, whiteBalance: false, focus: false)
+        if !exposureHeld, d.exposureMode == .continuousAutoExposure, d.isExposureModeSupported(.locked) {
+            d.exposureMode = .locked
+            locks.exposure = true
+        }
+        if d.whiteBalanceMode == .continuousAutoWhiteBalance, d.isWhiteBalanceModeSupported(.locked) {
+            d.whiteBalanceMode = .locked
+            locks.whiteBalance = true
+        }
+        if !state.tracking, d.focusMode == .continuousAutoFocus, d.isFocusModeSupported(.locked) {
+            d.focusMode = .locked
+            locks.focus = true
+        }
+        d.unlockForConfiguration()
+        nightLocks = locks
+    }
+
+    /// 集め終わったら、固定したものを自動に戻す（そのあいだに手で変えられたものはそのまま）
+    private func unlockAfterNight() {
+        guard let locks = nightLocks, let d = device else { return }
+        nightLocks = nil
+        do {
+            try d.lockForConfiguration()
+        } catch {
+            announce("明るさ・ピントを自動に戻せませんでした（\(error.localizedDescription)）")
+            publish()
+            return
+        }
+        if locks.exposure, d.exposureMode == .locked, d.isExposureModeSupported(.continuousAutoExposure) {
+            d.exposureMode = .continuousAutoExposure
+        }
+        if locks.whiteBalance, d.whiteBalanceMode == .locked, d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            d.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+        if locks.focus, d.focusMode == .locked, d.isFocusModeSupported(.continuousAutoFocus) {
+            d.focusMode = .continuousAutoFocus
+        }
+        d.unlockForConfiguration()
     }
 
     private func publish() {

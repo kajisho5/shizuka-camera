@@ -29,6 +29,7 @@ final class AppSettings {
         static let aspect = "camera.aspect"
         static let raw = "camera.raw"
         static let burst = "camera.burst"
+        static let night = "camera.night"
         static let videoLog = "camera.videoLog"
         static let videoKind = "camera.videoKind"
         static let mic = "camera.mic"
@@ -107,7 +108,7 @@ final class AppSettings {
         static let all: [String] = [
             onboarded, grid, level, haptic, dim, timer, torch, front, zoom, mode, photoResolution,
             videoResolution, videoFps, videoHDR, safeZone, guideLine, guideFrame, triangleTurn, spiralTurn,
-            docAuto, aspect, raw, burst, videoLog, videoKind, mic, lut, lutStrengths, dual, dualCorner,
+            docAuto, aspect, raw, burst, night, videoLog, videoKind, mic, lut, lutStrengths, dual, dualCorner,
             lookBody, lookLens, lookStrengths, lookSide, eraDate, portrait, portrait48, cinematic4K,
             numbers, location, pro, autoGuide, proLens, proPhoto48, peaking, zebra, brightnessMeter,
             peakingColor, zebraLevel, videoMeter, lutLogMode, proBayer, bracket, recordExternal,
@@ -180,6 +181,8 @@ final class AppSettings {
     var raw: Bool { didSet { defaults.set(raw, forKey: Key.raw) } }
     /// シャッターを押し続けると連写する（F13）。既定はオフ（押し続けても 1 枚）
     var burst: Bool { didSet { defaults.set(burst, forKey: Key.burst) } }
+    /// 夜（重ね撮り。F41）：シャッターで、コマを何枚か重ねて 1 枚にする。既定はオフ
+    var night: Bool { didSet { defaults.set(night, forKey: Key.night) } }
     /// ビデオの記録形式（F2）。既定は 4K・60fps・HDR（モックの S-02。機種が録れなければ近いもの）
     var video: VideoSpec {
         didSet {
@@ -354,7 +357,7 @@ final class AppSettings {
             Key.mode: CaptureMode.photo.rawValue, Key.photoResolution: PhotoResolution.mp48.rawValue,
             Key.videoResolution: VideoResolution.uhd.rawValue, Key.videoFps: 60, Key.videoHDR: true,
             Key.guideLine: GuideLine.thirds.rawValue, Key.triangleTurn: 0, Key.spiralTurn: 0, Key.docAuto: true, Key.numbers: false, Key.location: false,
-            Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false,
+            Key.aspect: AspectRatio.r4x3.rawValue, Key.raw: false, Key.burst: false, Key.night: false,
             Key.videoLog: false, Key.videoKind: VideoKind.normal.rawValue, Key.mic: MicChoice.auto.id,
             Key.pro: false, Key.proLens: CameraLens.wide.rawValue, Key.proPhoto48: true,
             Key.peaking: false, Key.proTracking: false, Key.zebra: false, Key.brightnessMeter: false, Key.peakingColor: PeakingColor.yellow.rawValue,
@@ -393,6 +396,7 @@ final class AppSettings {
         aspect = AspectRatio(rawValue: defaults.string(forKey: Key.aspect) ?? "") ?? .r4x3
         raw = defaults.bool(forKey: Key.raw)
         burst = defaults.bool(forKey: Key.burst)
+        night = defaults.bool(forKey: Key.night)
         guideLine = GuideLine(rawValue: defaults.string(forKey: Key.guideLine) ?? "") ?? .thirds
         triangleTurn = defaults.integer(forKey: Key.triangleTurn) & 1
         spiralTurn = defaults.integer(forKey: Key.spiralTurn) & 3
@@ -493,7 +497,7 @@ final class AppSettings {
         triangleTurn = d.triangleTurn; spiralTurn = d.spiralTurn
         level = d.level; numbers = d.numbers; location = d.location; haptic = d.haptic; dim = d.dim
         timer = d.timer; torch = d.torch; front = d.front; zoom = d.zoom; mode = d.mode
-        photoResolution = d.photoResolution; docAuto = d.docAuto; aspect = d.aspect; raw = d.raw; burst = d.burst
+        photoResolution = d.photoResolution; docAuto = d.docAuto; aspect = d.aspect; raw = d.raw; burst = d.burst; night = d.night
         video = d.video; videoCodec = d.videoCodec; proResKind = d.proResKind; bitrate = d.bitrate
         stabilization = d.stabilization; flicker = d.flicker
         timelapseInterval = d.timelapseInterval; timelapseLength = d.timelapseLength

@@ -247,6 +247,8 @@ struct CaptureConfig: Equatable {
     var smudgeDetection = true
     /// 被写体の追従（F40。プロの写真とビデオ。対応するフォーマットだけで効く）
     var tracking = false
+    /// 夜（重ね撮り。F41）：写真で、プレビューと同じ流れのコマを受け取る出力をつなぐ
+    var night = false
 }
 
 /// LUT・写り・前後同時の録画（1 コマずつ加工して書く録画）で、コマが落ちたときの動き（F37）

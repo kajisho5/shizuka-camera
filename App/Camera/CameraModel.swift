@@ -134,8 +134,8 @@ final class CameraModel {
                              lut: lutActive, portrait: portraitOn, look: lookActive,
                              previewDepth: portraitOn && lookSelection.lens != nil,
                              portrait48: portraitOn && settings.portrait48,
-                             standardPhoto: lockedStandard || eraSmallPhoto,
-                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48,
+                             standardPhoto: lockedStandard || eraSmallPhoto || nightOn,
+                             pro: proActive, proLens: settings.proLens, pro48: settings.proPhoto48 && !nightOn,
                              assist: proActive && assistOptions.any, lutMonitor: lutMonitorOnly,
                              bayer: bayerWanted, control: settings.controlAssignment,
                              codec: settings.videoCodec, proRes: settings.proResKind,
@@ -144,7 +144,8 @@ final class CameraModel {
                              flicker: proVideo ? settings.flicker : .off,
                              audio: proVideo ? settings.audioRecord : nil,
                              mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection,
-                             smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking)
+                             smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
+                             night: nightOn)
     }
 
     /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
@@ -281,7 +282,8 @@ final class CameraModel {
         guard LookKernels.shared != nil else { return false }
         switch settings.mode {
         case .photo:
-            return portraitOn || (!settings.raw && !bayerOn)
+            // 夜（重ね撮り。F41）のあいだは使わない（重ねた画に当てる作りにしていない）
+            return portraitOn || (!settings.raw && !bayerOn && !nightOn)
         case .video:
             // シネマティックビデオは 30fps の SDR なので、写りを当てられる
             if cinematicOn { return true }
@@ -443,7 +445,7 @@ final class CameraModel {
         // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
         guard proActive else { return false }
         switch settings.mode {
-        case .photo: return !settings.raw && !bayerOn
+        case .photo: return !settings.raw && !bayerOn && !nightOn
         case .video: return settings.videoKind == .normal || cinematicOn
         case .document: return false
         }
@@ -895,6 +897,11 @@ final class CameraModel {
             cancelCountdown()
             return
         }
+        // 夜（重ね撮り）でコマを集めているあいだにもう一度押したら、やめる
+        if nightProgress != nil {
+            cancelNight()
+            return
+        }
         guard shutterEnabled else { return }
         if settings.timer > 0 {
             startCountdown(settings.timer)
@@ -936,7 +943,7 @@ final class CameraModel {
     /// シャッターを押し続けたとき（連写がオンのとき）
     func burstBegin() {
         // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
-        guard settings.mode == .photo, !portraitOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
+        guard settings.mode == .photo, !portraitOn, !nightOn, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -988,6 +995,10 @@ final class CameraModel {
     }
 
     private func takePhoto() {
+        if nightOn {
+            takeNight()
+            return
+        }
         if bracketOn {
             takeBracket()
             return
@@ -1024,6 +1035,58 @@ final class CameraModel {
             self.inFlight -= max(0, n - got)
             if let error { self.show(notice: got > 0 ? "ブラケットの一部を撮れませんでした（\(error)）" : error) }
         })
+    }
+
+    // MARK: - 夜（重ね撮り。F41）
+
+    /// 夜を選べるか：写真（ポートレート・ProRAW・RAW（合成なし）以外）。ロック中の拡張では使わない（重ねるのに大きなメモリを使うため）。
+    /// 計算のもと（カーネル）を読めない機種では出さない
+    var nightAllowed: Bool { nightChoice && !settings.raw && !bayerWanted }
+
+    /// 記録形式のシートに夜の切り替えを出すか（ProRAW・RAW（合成なし）を選んでいても出し、オンにしたらそれを外す）
+    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !host.locked }
+
+    /// いま夜で撮るか
+    var nightOn: Bool { nightAllowed && settings.night }
+
+    /// コマを集めているあいだの、重ねた数と目標の数（集めていなければ nil）
+    private(set) var nightProgress: (done: Int, total: Int)?
+
+    private func takeNight() {
+        guard nightProgress == nil else { return }
+        guard cam.nightReady else {
+            show(notice: "夜（重ね撮り）の準備ができていません")
+            return
+        }
+        inFlight += 1
+        nightProgress = (0, NightStacker.targetFrames)
+        let style = currentStyle()
+        engine.captureNight(progress: { [weak self] n, total in
+            guard let self, self.nightProgress != nil else { return }
+            self.nightProgress = (n, total)
+        }, done: { [weak self] result in
+            guard let self else { return }
+            self.nightProgress = nil
+            switch result {
+            case .done(let photo, let frames, let skipped):
+                self.signalCaptured()
+                let extra = skipped > 0 ? "（揺れで \(skipped) 枚は使いませんでした）" : ""
+                self.show(notice: "\(frames) 枚を重ねました\(extra)")
+                Task { await self.finish(photo, style) }
+            case .failure(let text):
+                self.inFlight -= 1
+                self.show(notice: text)
+            case .cancelled:
+                self.inFlight -= 1
+                self.show(notice: "夜（重ね撮り）をやめました")
+            }
+        })
+    }
+
+    /// 夜（重ね撮り）をやめる（保存しない）
+    func cancelNight() {
+        guard nightProgress != nil else { return }
+        engine.cancelNight()
     }
 
     // MARK: - QR（F8）

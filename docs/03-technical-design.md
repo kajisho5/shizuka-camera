@@ -1184,3 +1184,45 @@ AVMetadataObject.ObjectType.focusTrackedObject・AVMetadataFocusTrackedObject。
   もう一度タップ・長押しでやめられるか。物が画面から出ると枠が消えるか。ボタンが出る機種・カメラ・倍率・形式はどれか。
 - P43 追従とほかの操作：ピントを手動にすると追従がやめになり、ボタンが押せなくなるか。ピント送りのあと戻るか。前後の切り替え・モードの切り替えで枠が残らないか。
   ビデオで追従したまま録画できるか（録画中のタップ）。追従を使っても写真・録画の開始と停止で音が鳴らないか。
+
+## F41 夜（重ね撮り）（2026-12-12。実装した。実機での確認待ち）
+
+作り（ほかのアプリの考え方「計画 → N コマ → 位置合わせ → 重ね → 明るさ」だけを参考にし、コードは使っていない。Apple の資料から自分で書いた）：
+
+- 設定は AppSettings.night（"camera.night"、既定オフ。「設定を最初に戻す」で戻る）→ CameraModel.nightOn（写真・ポートレート以外・ProRAW と RAW（合成なし）以外・ロック中の拡張以外）
+  → CaptureConfig.night。nightOn のあいだは standardPhoto（まとめたカメラ・.photo のプリセット）で組み、プロでも 48MP にしない。lookAllowed・lutAllowed は false。
+- CaptureEngine.reconfigure：写真で night のとき NightStacker.output（AVCaptureVideoDataOutput）をつなぐ。automaticallyConfiguresOutputBufferDimensions = false・
+  deliversPreviewSizedOutputBuffers = false（既定のままだと画面の大きさに縮めて届くことがある、と Apple の説明）、形式は 420f（無ければ 420v）、
+  手ぶれ補正は off、前のカメラの左右は applyMirroring で写真と同じ。集めていないあいだは connection.isEnabled = false（大きいコマを流し続けない）。
+- captureNight：熱い（state.hot）ときは断る。コマの向きを写真と同じ recordAngle() にし（縦長のコマを待ち、向きを変えた直後の 2 コマは捨てる）、
+  明るさ・色・ピントが自動なら locked にして（終わったら自動に戻す）、connection を有効にして NightStacker.start。
+- NightStacker（App/Camera/NightStack.swift）：コマが届いたら自分のプールのバッファに memcpy で写し（色の情報は CVBufferPropagateAttachments）、すぐ返す。
+  重ねる計算は同じキューの次の順番で行う（alwaysDiscardsLateVideoFrames = true なので、計算中に届いたコマは捨てられ、積み上がらない）。
+  1 枚目＝基準：RGBAh の重ねるバッファ（元の大きさ）に「色、1」×1/12 を描き、長い辺 640 の小さい画・明るさの対数平均・Vision 用の 8bit の画を作る。
+  2 枚目から：Vision の VNHomographicImageRegistrationRequest（handler＝基準、targeted＝このコマ）→ warpTransform を 16 通りの読み方（逆行列・転置・上下の向き・0〜1 の単位）で
+  「基準の点 → このコマの点」に直し、自作の CIWarpKernel（nightWarp）で合わせて、中央 80% の違いの平均（nightDiff → CIAreaAverage）がいちばん小さいものを選ぶ。
+  動かさない場合より 2 割以上小さければ、その読み方に固定する（以後は 1 通りだけ試す）。違いの平均が 0.12 以上か、写る所が 85% 未満のコマは使わない。
+  重み：違いをぼかして（ガウス 1.5px）、lo＝違いの平均×3（0.02〜0.06）、hi＝lo×3 の間で 1 → 0。小さい画で作って元の大きさへ伸ばす。
+  nightMerge で acc + (色×重み, 重み)/12 を、もう 1 枚の RGBAh に描いて入れ替える（同じバッファを読みながら書かない）。
+  12 枚か 3 秒で終わり、4 枚未満なら保存しない。nightTone（重みで割る → 明るさの曲線）→ Display P3 の 8bit → CGImageDestination で HEIC（Exif の撮影日時つき）。
+- 保存は CameraModel.finish（ふつうの写真と同じ）：縦横比の切り抜き（PhotoCrop）・サムネイル・撮影場所つきで写真アプリへ。写りと LUT は空なので当たらない。
+- メモリ：4032×3024 のとき、重ねるバッファ 2 枚で約 195MB、写したコマ（420f）約 18MB×最大 2、小さい画は数 MB。仕上げの CGImage は約 49MB で、そのときは重ねるバッファを手放してから HEIC に書く。
+
+Apple の資料で確かめたこと（JSON を読んだ）：VNHomographicImageRegistrationRequest・VNTranslationalImageRegistrationRequest（iOS 11〜、非推奨の印なし。
+Swift の新しい TrackHomographicImageRegistrationRequest は「続けて追う」もので、基準との直接の合わせには使わなかった）、VNImageHomographicAlignmentObservation.warpTransform
+（「floating の画を reference に合わせる行列」とだけあり、座標の取り方は書かれていない → 上の 16 通りで確かめる）、VNImageRequestHandler(cvPixelBuffer:options:)、
+VNTargetedImageRequest(targetedCVPixelBuffer:options:completionHandler:)、AVCaptureVideoDataOutput の alwaysDiscardsLateVideoFrames・automaticallyConfiguresOutputBufferDimensions・
+deliversPreviewSizedOutputBuffers・videoSettings・availableVideoPixelFormatTypes、CVBufferPropagateAttachments、CIImageAccumulator（「保留中の更新」を持つため、
+カメラのバッファを長く握らないよう使わず、自分のバッファ 2 枚で入れ替える形にした）。
+
+確かめること（iPhone で）：
+
+- P44 無音：夜で撮るとき（押した・集めている・保存した）、音が鳴らないか。消音スイッチのオン・オフの両方、イヤホンなしで。ふつうの写真に戻して撮っても今までどおり無音か。
+- P45 位置合わせ：手持ちで、明かりのある夜の街・室内の暗い所を撮る。二重の像（輪郭が 2 本）になっていないか。四隅もずれていないか。
+  歩く人・車を入れたとき、ぶれた半透明の像（ゴースト）が出ないか（その所はざらついたままでよい）。縦持ち・横持ち・前のカメラ（左右の向き）も。
+- P46 ざらつき：三脚か置いた状態で、同じ場面をふつうの写真（12MP）と夜で撮り比べ、暗い所のざらつき・色のまだら・細かさ・明るさを見る。
+  夜のほうが柔らかすぎないか、持ち上げすぎて不自然でないか。知らせの「◯ 枚を重ねました」の数がおおむね 12 か。
+- P47 メモリと熱：続けて 10 回撮って落ちないか・遅くならないか。熱くなったときに断る知らせが出るか。夜をオンにして待っているだけで熱くならないか（コマを流していないか）。
+- P48 時間：押してから「動かさないでください」が消えるまでと、サムネイルが出るまでの秒数。保存の寸法（記録形式のボタン・シートの寸法と同じか）と縦横比の切り抜き。
+- P49 そのほか：シャッターの 2 回目と「やめる」でやめられ、何も保存されないか。タイマー・音量ボタンで撮れるか。ProRAW を選ぶと夜が外れ、夜をオンにすると ProRAW・連写が外れるか。
+  集め終わったあと、明るさ・ピントが自動に戻っているか（タップで固定していたときは固定のままか）。

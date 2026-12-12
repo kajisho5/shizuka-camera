@@ -82,6 +82,9 @@ struct CameraScreen: View {
                                 .frame(minHeight: 44)
                                 .padding(.vertical, 8)
                                 .accessibilityLabel("連写中、\(n) 枚")
+                        } else if let p = model.nightProgress {
+                            nightRow(p)
+                                .padding(.vertical, 8)
                         } else if !model.cam.recording {
                             modeRow
                                 .padding(.vertical, 8)
@@ -144,6 +147,7 @@ struct CameraScreen: View {
         .onChange(of: settings.cinematic4K) { _, _ in model.applyConfig() }
         .onChange(of: settings.video) { _, _ in model.applyConfig() }
         .onChange(of: settings.raw) { _, _ in model.applyConfig() }
+        .onChange(of: settings.night) { _, _ in model.applyConfig() }
         .onChange(of: settings.aspect) { _, _ in model.applyConfig() }
         // 前のカメラの左右とレンズの歪み補正（F37）
         .onChange(of: settings.mirrorFront) { _, _ in model.applyConfig() }
@@ -413,6 +417,12 @@ struct CameraScreen: View {
     /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
     private var formatText: String {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
+        // 夜（重ね撮り。F41）：受け取るコマの大きさで保存する
+        if !isVideo && model.nightOn {
+            let w = model.cam.nightWidth, h = model.cam.nightHeight
+            guard w > 0, h > 0 else { return "夜" }
+            return "夜 \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"
+        }
         // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
         let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
         // 外部ストレージに録るとき（F29）
@@ -824,6 +834,29 @@ struct CameraScreen: View {
         }
     }
 
+    /// 夜（重ね撮り。F41）でコマを集めているあいだ、モードの列の代わりに出す。シャッターをもう一度押してもやめられる
+    private func nightRow(_ p: (done: Int, total: Int)) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("動かさないでください")
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
+                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                    .tint(Theme.ink)
+                    .frame(width: 160)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("夜（重ね撮り）。動かさないでください")
+            .accessibilityValue("\(p.done) / \(p.total) 枚")
+            Button("やめる") { model.cancelNight() }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(.plain)
+        }
+        .frame(minHeight: 44)
+    }
+
     /// 日付の写し込み（F20）がオンのあいだ、下の行（LUT・倍率・写り）を上げる量。
     /// 縦横比で切り抜くときは、切り抜いた枠の右下に日付が出るので、枠の下の帯の分も上げる（枠の内側で同じだけ上げる）
     private func dateLift(size: CGSize) -> CGFloat {
@@ -1003,7 +1036,7 @@ struct CameraScreen: View {
                 }
             } else {
                 ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
-                              burst: settings.burst && settings.timer == 0 && !model.portraitOn,
+                              burst: settings.burst && settings.timer == 0 && !model.portraitOn && !model.nightOn,
                               burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() }) {
                     model.shutterPressed()
                 }
