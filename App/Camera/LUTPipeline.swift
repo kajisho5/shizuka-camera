@@ -464,18 +464,23 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 final class LUTMovieWriter: @unchecked Sendable {
     /// GPU で当てている途中のコマの上限。超えたコマは落として数える（当て終わるまでカメラのバッファを持つので、持ちすぎない）
     static let maxInFlight = 3
-    /// 書く順番を待てるコマの時間（最も古いものから新しいものまで。秒）。受け口がしばらく受け取らないときの揺れを吸う
-    static let maxPendingSeconds = 0.35
-    /// 書く順番を待つコマに使ってよいメモリ（バイト）。4K（1 枚 33MB ほど）で 7 枚、1080p で上限の 12 枚
-    static let pendingBudget = 256 * 1024 * 1024
+    /// 書く順番を待てるコマの時間（最も古いものから新しいものまで。秒）。受け口がしばらく受け取らないとき
+    /// （2 秒ごとの断片の書き出しなど）の揺れを吸う。0.35 秒ではビルド 73 の 4K 30 で 294 コマが「順番待ち」で落ちた
+    static let maxPendingSeconds = 0.8
+    /// 書く順番を待つコマに使ってよいメモリ（バイト）。コマは YUV 4:2:0（1 画素 1.5 バイト）なので、4K（1 枚 12MB ほど）で 24 枚
+    static let pendingBudget = 320 * 1024 * 1024
     /// 書く順番を待てる音のかたまりの数（1 つが 20 ミリ秒ほどなので 2〜3 秒分）。超えたら落として数える（黙って捨てない）
     static let maxPendingAudio = 128
 
-    /// コマの大きさから決める、書く順番を待てるコマの数（GPU で当てている途中の分を含む。4〜12）
+    /// コマの大きさから決める、書く順番を待てるコマの数（GPU で当てている途中の分を含む。4〜24）
     static func maxPending(width: Int, height: Int) -> Int {
-        let bytes = max(1, width * height * 4)
-        return min(12, max(4, pendingBudget / bytes))
+        let bytes = max(1, width * height * 3 / 2)
+        return min(24, max(4, pendingBudget / bytes))
     }
+
+    /// 書くコマの画素の形式。HEVC の符号化器がそのまま受け取れる YUV 4:2:0（ビデオの範囲）にする。
+    /// BGRA で渡すと、4K では符号化の前の色の変換が重く、書き込みが 30fps に追いつかないことがあった（ビルド 73）
+    static let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
     private let url: URL
     private let rotation: CGFloat
@@ -614,8 +619,15 @@ final class LUTMovieWriter: @unchecked Sendable {
                 let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
                 if w.canAdd(ai) { audio = w.inputReceiver(for: ai) }
             }
+            // YUV にするときの式（BT.709）をバッファに付けておく。Core Image はこの印に合わせて描き、読み戻す
+            // https://developer.apple.com/documentation/corevideo/kcvbufferpropagatedattachmentskey
             let attrs: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey as String: Self.pixelFormat,
+                kCVBufferPropagatedAttachmentsKey as String: [
+                    kCVImageBufferYCbCrMatrixKey as String: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                    kCVImageBufferColorPrimariesKey as String: kCVImageBufferColorPrimaries_ITU_R_709_2,
+                    kCVImageBufferTransferFunctionKey as String: kCVImageBufferTransferFunction_ITU_R_709_2,
+                ] as [String: Any],
                 kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
                 kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
