@@ -21,6 +21,11 @@ struct ViewerScreen: View {
     @State private var showInfo = false
     /// 写真の中の文字を目立たせる（F9）。長押しでの選択は、これがオフでも使える
     @State private var highlightText = false
+    /// 共有のために書き出しているあいだ（ビデオは数秒かかる）
+    @State private var sharing = false
+    /// 書き出せずに共有できなかった
+    @State private var shareFailed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var current: PHAsset? {
         assets.first { $0.localIdentifier == selection } ?? assets.first
@@ -62,6 +67,11 @@ struct ViewerScreen: View {
         }
         .sheet(isPresented: $showInfo) {
             if let a = current { InfoSheet(asset: a) }
+        }
+        .alert("共有できませんでした", isPresented: $shareFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("この写真・ビデオを書き出せませんでした（iCloud にだけある、空き容量が足りないなど）。写真アプリからも共有できます。")
         }
     }
 
@@ -135,14 +145,29 @@ struct ViewerScreen: View {
             }
             .frame(height: 52)
             .onChange(of: selection) { _, id in
-                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                // 視差効果を減らす設定では動かさずに移る
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
 
     private var actionBar: some View {
         HStack {
-            toolButton("square.and.arrow.up", "共有") { Task { await share() } }
+            // 書き出しのあいだは回る印にして、2 回押せないようにする
+            Button {
+                Task { await share() }
+            } label: {
+                ZStack {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 19))
+                        .opacity(sharing ? 0 : 1)
+                    if sharing { ProgressView() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .disabled(sharing)
+            .accessibilityLabel("共有")
+            .accessibilityValue(sharing ? "書き出し中" : "")
             toolButton("info.circle", "情報") { showInfo = true }
             if ImageAnalyzer.isSupported {
                 Button {
@@ -219,15 +244,22 @@ struct ViewerScreen: View {
     }
 
     private func share() async {
-        guard let a = current else { return }
+        guard let a = current, !sharing else { return }
+        sharing = true
+        defer { sharing = false }
         if a.mediaType == .video {
             if let url = await library.exportVideo(a) {
                 sharedFile = url
                 shareItem = ShareFile(url: url)
+            } else {
+                shareFailed = true
             }
             return
         }
-        guard let original = await library.originalData(for: a) else { return }
+        guard let original = await library.originalData(for: a) else {
+            shareFailed = true
+            return
+        }
         // 拡張子は読めたデータの形式に合わせる（編集した写真は元のファイルが HEIF でも JPEG で届くことがある）
         let file = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
         var url = FileManager.default.temporaryDirectory.appendingPathComponent(file)
@@ -239,7 +271,8 @@ struct ViewerScreen: View {
             sharedFile = url
             shareItem = ShareFile(url: url)
         } catch {
-            // 書き出せないときは共有しない（一時ファイルの容量不足など）
+            // 書き出せないときは共有せずに知らせる（一時ファイルの容量不足など）
+            shareFailed = true
         }
     }
 
