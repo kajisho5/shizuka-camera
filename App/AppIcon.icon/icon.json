@@ -4,30 +4,11 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "glass.png",
-          "name" : "Glass"
+          "image-name" : "lens.png",
+          "name" : "Lens"
         }
       ],
-      "name" : "Glass",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "specular" : true,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
-    },
-    {
-      "layers" : [
-        {
-          "glass" : false,
-          "image-name" : "ring.png",
-          "name" : "Ring"
-        }
-      ],
-      "name" : "Body",
+      "name" : "Lens",
       "shadow" : {
         "kind" : "neutral",
         "opacity" : 0.5
