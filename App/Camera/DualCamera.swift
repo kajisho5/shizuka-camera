@@ -791,6 +791,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if halfRate { heldFrame = out }
         }
         latestComposite = out
+        // GPU で当てる処理を始めるだけで、このキューは待たない（書くのは書き手の書き込みのキュー。P241〜）
         writer?.appendVideo(out, width: Int(out.extent.width), height: Int(out.extent.height), at: pts, context: presenter.context)
         // 録画中は、カメラのバッファをすぐ返せるように写しを作ってから描く（A6）
         presenter.present(out, detach: writer != nil)
@@ -799,7 +800,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// カメラの出力が、合成が遅れたコマを捨てたとき。後ろのカメラ（記録の時計）のコマなら、記録から抜けたコマとして数える（F37）
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === backOut else { return }
-        writer?.frameDropped(at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        writer?.cameraDropped(sampleBuffer)
     }
 
     /// 写真（F48）で動いているか（lock の中で読む）

@@ -442,6 +442,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard let cb = self?.onCoach else { return }
             Task { @MainActor in cb(o) }
         }
+        // 確認の表示は、LUT・写りの録画中は回数を減らし、GPU で当てている途中のコマがあるあいだは測らない（P241〜）
+        assist.recordingLoad = { [lut] in lut.recordingLoad }
         lut.onBokehPreview = { [weak self] s in
             guard let self else { return }
             self.queue.async { self.bokehPreviewChanged(s) }

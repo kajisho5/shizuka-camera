@@ -117,17 +117,27 @@ enum FalseColorBand: CaseIterable {
 }
 
 /// プレビュー用のコマを受け取り、Core Image で確認の表示を描く（F25。docs/06 §3.3）。
-/// 重さを抑えるため、コマは画面ほどの大きさで受け取り（deliversPreviewSizedOutputBuffers）、0.12 秒ごとに間引く
+/// 重さを抑えるため、コマは画面ほどの大きさで受け取り（deliversPreviewSizedOutputBuffers）、0.12 秒ごと（LUT・写りの録画中は 0.25 秒ごと）に間引く
 final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.assist", qos: .userInitiated)
-    /// 色の管理はしない（記録の値そのもの＝白とびを、そのまま測るため）
-    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
+    /// 色の管理はしない（記録の値そのもの＝白とびを、そのまま測るため）。
+    /// GPU の順番は低くする（録画のコマを当てる処理より後に回す。P241〜）
+    /// https://developer.apple.com/documentation/coreimage/cicontextoption/priorityrequestlow
+    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false,
+                                              .priorityRequestLow: true])
     private let lock = NSLock()
     private var options = AssistOptions()
     private var rotate = false
     private var running = false
     private var last = Date.distantPast
+
+    /// LUT・写りの録画中か、GPU で当てている途中の録画のコマがあるか（どのスレッドからでもよい）。
+    /// 録画中は 0.25 秒ごとに減らし、当てている途中のコマがあるあいだは測らない（次のコマで測る）。録画のコマを先に通すため
+    var recordingLoad: (@Sendable () -> (recording: Bool, busy: Bool))?
+    /// 測る間隔（秒）：ふだんと、LUT・写りの録画中
+    static let interval = 0.12
+    static let recordingInterval = 0.25
 
     /// 結果（メインスレッドで呼ぶ）。nil は「出すものがない」
     var onFrame: (@MainActor (AssistFrame?) -> Void)?
@@ -162,7 +172,8 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = Date()
-        guard now.timeIntervalSince(last) >= 0.12 else { return }
+        let load = recordingLoad?() ?? (recording: false, busy: false)
+        guard now.timeIntervalSince(last) >= (load.recording ? Self.recordingInterval : Self.interval), !load.busy else { return }
         last = now
         let (o, rot, on) = lock.withLock { (options, rotate, running) }
         guard on, o.any, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
