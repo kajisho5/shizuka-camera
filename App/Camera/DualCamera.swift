@@ -324,8 +324,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                             front.activeFormat = fmt
                             if front.isAutoVideoFrameRateEnabled { front.isAutoVideoFrameRateEnabled = false }
                             let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
-                            front.activeVideoMinFrameDuration = d
-                            front.activeVideoMaxFrameDuration = d
+                            front.setFixedFrameDuration(d)
                             front.unlockForConfiguration()
                         } catch {
                             self.notice("前のカメラを設定できませんでした（\(error.localizedDescription)）")
@@ -433,8 +432,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
                 if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
                 let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
-                dev.activeVideoMinFrameDuration = d
-                dev.activeVideoMaxFrameDuration = d
+                dev.setFixedFrameDuration(d)
                 dev.unlockForConfiguration()
             } catch {
                 return fail("カメラを設定できませんでした")
@@ -525,14 +523,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             do {
                 try d.lockForConfiguration()
                 if d.isAutoVideoFrameRateEnabled { d.isAutoVideoFrameRateEnabled = false }
-                // 遅くするときは最長から、速くするときは最短から
-                if dur > d.activeVideoMaxFrameDuration {
-                    d.activeVideoMaxFrameDuration = dur
-                    d.activeVideoMinFrameDuration = dur
-                } else {
-                    d.activeVideoMinFrameDuration = dur
-                    d.activeVideoMaxFrameDuration = dur
-                }
+                d.setFixedFrameDuration(dur)
                 d.unlockForConfiguration()
             } catch {
                 notice("フレームレートを変えられませんでした（\(error.localizedDescription)）")
@@ -584,8 +575,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
             if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
             let d = CMTime(value: 1, timescale: CMTimeScale(fps))
-            dev.activeVideoMinFrameDuration = d
-            dev.activeVideoMaxFrameDuration = d
+            dev.setFixedFrameDuration(d)
             dev.unlockForConfiguration()
             return true
         } catch {
@@ -1018,6 +1008,20 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 let data = OpaqueImage.heif(img, context: context, colorSpace: space)
                 Task { @MainActor in done(data) }
             }
+        }
+    }
+}
+
+extension AVCaptureDevice {
+    /// 1 コマの長さを固定する（lockForConfiguration の中で呼ぶ）。いまの範囲の外へ動かすと例外になるので、
+    /// 遅くするとき（いまの最長より長い）は最長から、速くするときは最短から当てる（C1）
+    func setFixedFrameDuration(_ d: CMTime) {
+        if CMTimeCompare(d, activeVideoMaxFrameDuration) > 0 {
+            activeVideoMaxFrameDuration = d
+            activeVideoMinFrameDuration = d
+        } else {
+            activeVideoMinFrameDuration = d
+            activeVideoMaxFrameDuration = d
         }
     }
 }

@@ -532,8 +532,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 // 単独のカメラで付けたフレームレートの自動（F59）が残っていると、間隔を当てるときに例外になるので外す
                 if dev.isAutoVideoFrameRateEnabled { dev.isAutoVideoFrameRateEnabled = false }
                 let d = CMTime(value: 1, timescale: CMTimeScale(fps))
-                dev.activeVideoMinFrameDuration = d
-                dev.activeVideoMaxFrameDuration = d
+                dev.setFixedFrameDuration(d)
                 dev.unlockForConfiguration()
             } catch {
                 return false

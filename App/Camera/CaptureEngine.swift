@@ -182,6 +182,8 @@ struct CameraState: Equatable {
     var videoWidth: Int32 = 0
     var videoHeight: Int32 = 0
     var recording = false
+    /// LUT・写りを当てて AVAssetWriter で録っている（録画中の静止画は記録しているコマから作る。S1）
+    var writerRecording = false
     /// いまの録画を一時停止できるか（F58。MovieFileOutput で録るふつうのビデオだけ）
     var recordPausable = false
     /// 録画を一時停止しているか（F58）
@@ -520,6 +522,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.wantTorch { self.applyTorch(true) }
             self.publish()
         }
+    }
+
+    /// 同時撮影（別のセッション）がカメラのフォーマット・フレームレートを変えた。次の組み直しで当て直す（C3）
+    private var deviceTouched = false
+    func deviceTouchedElsewhere() {
+        queue.async { self.deviceTouched = true }
     }
 
     func stop(then: (@MainActor () -> Void)? = nil) {
@@ -1038,7 +1046,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if !portrait, photoOutput.isDepthDataDeliveryEnabled {
             photoOutput.isDepthDataDeliveryEnabled = false
         }
-        if device != dev {
+        // 同時撮影（別のセッション）が同じカメラのフォーマット・フレームレートを変えたあとは、入力をつなぎ直して
+        // セッションのプリセットとこちらのフォーマットを当て直す（同じカメラのままだと前の形式が残る。C3）
+        let reattach = deviceTouched && device == dev
+        deviceTouched = false
+        if device != dev || reattach {
             let old = input
             if let old { session.removeInput(old) }
             if let newInput = try? AVCaptureDeviceInput(device: dev), session.canAddInput(newInput) {
@@ -2808,6 +2820,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }, started: {
             self.queue.async {
                 self.state.recording = true
+                self.state.writerRecording = true
                 self.publish()
             }
             Task { @MainActor in started() }
@@ -2815,6 +2828,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.queue.async {
                 self.lutRecording = false
                 self.state.recording = false
+                self.state.writerRecording = false
                 self.publish()
             }
             Task { @MainActor in finished(result) }
@@ -3544,7 +3558,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             duration = current * iso / minISO
         }
         guard duration > current * 1.05 else { return nil }
-        return (CMTime(seconds: duration, preferredTimescale: 1_000_000), Float(min(max(newISO, minISO), maxISO)))
+        // 秒から CMTime に直すと丸めで範囲をわずかに出ることがある（範囲の外を渡すと例外）。端はフォーマットの値そのものにする（C2）
+        let f = d.activeFormat
+        var time = CMTime(seconds: duration, preferredTimescale: 1_000_000)
+        if CMTimeCompare(time, f.minExposureDuration) < 0 { time = f.minExposureDuration }
+        if CMTimeCompare(time, f.maxExposureDuration) > 0 { time = f.maxExposureDuration }
+        return (time, Float(min(max(newISO, minISO), maxISO)))
     }
 
     /// 集め終わったら、固定したものを自動に戻す（そのあいだに手で変えられたものはそのまま）

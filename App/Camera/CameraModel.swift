@@ -722,6 +722,8 @@ final class CameraModel {
             let next: @MainActor () -> Void = { [weak self] in
                 guard let self, !self.dualRunning else { return }
                 self.pushLook()
+                // 同時撮影が同じカメラの形式・フレームレートを変えたので、エンジンの形式を当て直させる（C3）
+                self.engine.deviceTouchedElsewhere()
                 // 書類は 1 倍で始める（同時撮影から書類へ移ったときも。setMode と同じ。B13）
                 self.engine.start(config: self.config, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch)
             }
@@ -1909,7 +1911,8 @@ final class CameraModel {
 
     /// 撮れたときの合図（音の代わり）：軽い振動と画面を一瞬暗くする。どちらも設定で切れる。
     private func signalCaptured() {
-        if settings.haptic {
+        // 録画中は震わせない（振動の音がマイクに入るため。録画中の静止画。S3）
+        if settings.haptic && !cam.recording {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
         if settings.dim { flashCount += 1 }
@@ -2067,8 +2070,8 @@ final class CameraModel {
     /// 録画の一時停止・再開（F58）。止められる録画（MovieFileOutput のふつうのビデオ）のときだけ
     func toggleRecordPause() {
         guard cam.recording, cam.recordPausable, !dualRunning else { return }
+        // 再開する側では録画が動き出すので震わせない。止める側も、止まりきる前の音が入りうるので震わせない（S3）
         engine.setRecordingPaused(!cam.recordingPaused)
-        if settings.haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     }
 
     /// 録画中に写真を自動で撮る（F42）。録画中の白い丸のボタンと同じ道を通るので、音は鳴らない
@@ -2316,7 +2319,24 @@ final class CameraModel {
         if cam.video?.kind == .slow { return false }
         // 写り・LUT を当てないシネマティックは MovieFileOutput で録る（D1）。写真の出力もコマの出力もつながないので出さない
         if plainCinematicRecording { return false }
-        return !SilentFallback.framesOnly || dualRunning || lookActive || cam.cinematic || cam.frameStill
+        // 記録しているコマから作る（写真の出力を使わない）
+        if dualRunning || framePathRecording { return true }
+        // 無音の備え（F69）：写真もコマの出力から作る
+        if SilentFallback.framesOnly { return cam.frameStill }
+        // 写真の出力で撮るのは、無音を確かめた録り方（MovieFileOutput の SDR・60fps まで・ProRes でない・ふつうのビデオ）のときだけ（S1）
+        return photoOutputStillSafe
+    }
+
+    /// 録画中の静止画を、記録しているコマから作る録り方（写り・LUT を当てた AVAssetWriter の録画、シネマティック。S1）
+    private var framePathRecording: Bool {
+        cam.writerRecording || lookActive || (lutActive && !lutMonitorOnly) || cam.cinematic
+    }
+
+    /// 録画中に写真の出力で撮ってよい録り方か。Phase 0 で無音を確かめたのは MovieFileOutput の 4K30 SDR だけなので、
+    /// HDR・Log（ProRes）・ProRes・100fps 以上・スロー・空間ビデオでは撮らない（S1）
+    private var photoOutputStillSafe: Bool {
+        guard let v = cam.video else { return false }
+        return v.kind == .normal && !v.hdr && !v.log && v.fps <= 60 && cam.pro.codec != .prores
     }
 
     /// 写り・LUT を当てずにシネマティックで録っている（MovieFileOutput で録る。D1）
@@ -2345,8 +2365,8 @@ final class CameraModel {
             }
             return
         }
-        if lookActive || cam.cinematic {
-            // 写りを当てて録っているあいだは、記録しているコマを画面のまま撮る（docs/02 F19。写真の出力は使わない）
+        if framePathRecording {
+            // 写り・LUT を当てて録っているあいだは、記録しているコマを画面のまま撮る（docs/02 F19。写真の出力は使わない）
             // シネマティックビデオも同じ（背景のボケが付いたコマをそのまま撮る）
             inFlight += 1
             signalCaptured()

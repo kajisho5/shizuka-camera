@@ -124,6 +124,8 @@ struct CameraScreen: View {
         .environment(\.colorScheme, .dark)
         // 横に持ったとき、小さな部品だけを持ち方に合わせて回す（RotatesWithDevice）
         .environment(\.deviceTurn, deviceTurn)
+        // 録画中は目盛りの振動を出さない（S3）
+        .environment(\.hapticsMuted, model.cam.recording)
         .statusBarHidden(true)
         // プロ（F21〜F30）の変化を受ける（本体の式が長くなりすぎないよう、見えない部品にまとめた）
         .background(proObservers)
@@ -164,7 +166,10 @@ struct CameraScreen: View {
         // 音量ボタン・カメラコントロール（F10）。押し終えたときに撮る。
         // primary と secondary を分けて受ける（F65）：secondary（音量を上げるボタン。Apple の説明にはどのボタンかが書かれていないので実機で確かめる P127）は設定の役
         // https://developer.apple.com/documentation/swiftui/view/oncameracaptureevent(isenabled:primaryaction:secondaryaction:)
-        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs || showSlate), primaryAction: { event in
+        // 録画中はシステムの既定の音（AirPods の軸を押したときなどに鳴る）を消す。マイクに入らないように（S2）
+        // https://developer.apple.com/documentation/swiftui/view/oncameracaptureevent(isenabled:defaultsounddisabled:primaryaction:secondaryaction:)
+        .onCameraCaptureEvent(isEnabled: !(showSettings || showFormat || showViewer || showDocs || showSlate),
+                              defaultSoundDisabled: model.cam.recording, primaryAction: { event in
             if event.phase == .ended { model.hardwareShutter() }
         }, secondaryAction: { event in
             if event.phase == .ended { model.hardwareSecondary() }
@@ -277,7 +282,8 @@ struct CameraScreen: View {
         // 長時間露光（F43）は、端末が止まっているかを見る（水準器を出していなくても）
         .onChange(of: model.motionWanted, initial: true) { _, on in level.setMotion(on) }
         .onChange(of: level.isLevel) { _, now in
-            if now && settings.haptic { UISelectionFeedbackGenerator().selectionChanged() }
+            // 録画中は震わせない（マイクに振動の音が入らないように。S3）
+            if now && settings.haptic && !model.cam.recording { UISelectionFeedbackGenerator().selectionChanged() }
         }
     }
 

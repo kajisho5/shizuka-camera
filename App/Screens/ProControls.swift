@@ -343,6 +343,8 @@ struct ProRuler: View {
     @State private var dragStart: Int?
     /// 指・ボタンで動かした回数（振動の合図。自動のあいだ値が揺れて針が動いても震えないように、手で動かしたときだけ数える）
     @State private var moves = 0
+    /// 録画中は震わせない（S3）
+    @Environment(\.hapticsMuted) private var hapticsMuted
     private let spacing: CGFloat = 14
 
     var body: some View {
@@ -409,8 +411,8 @@ struct ProRuler: View {
             }
             stepButton(symbol: "plus", caption: plusCaption, delta: 1)
         }
-        // 1 目盛り動くごとに軽く震える（被写体を見たまま段数を数えられる）
-        .sensoryFeedback(.selection, trigger: moves)
+        // 1 目盛り動くごとに軽く震える（被写体を見たまま段数を数えられる）。録画中は震わせない（振動の音がマイクに入るため。S3）
+        .sensoryFeedback(trigger: moves) { _, _ in hapticsMuted ? nil : .selection }
     }
 
     private func step(_ delta: Int) {
@@ -1050,4 +1052,9 @@ struct AudioMeter: View {
         guard db.isFinite else { return 0 }
         return CGFloat(min(max((db + 60) / 60, 0), 1))
     }
+}
+
+extension EnvironmentValues {
+    /// 録画中など、振動を出さないとき（S3）
+    @Entry var hapticsMuted = false
 }
