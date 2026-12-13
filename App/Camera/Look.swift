@@ -302,9 +302,9 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return "光をふわっとにじませ、背景をぼかす"
         case .vintage: return "四隅を暗く、光のにじみと色のずれ"
         case .cinema: return "縦長の楕円のボケと、横に伸びる光"
-        case .calcGauss50: return "ダブルガウス型 50mm F1.4。開放はやわらかく、四隅のボケがレモン形"
+        case .calcGauss50: return "ダブルガウス型 50mm F2。素直な写りと、四隅のレモン形のボケ"
         case .calcTriplet50: return "三枚玉 50mm F2.8。中央は硬く、四隅が流れる"
-        case .calcPetzval85: return "ペッツバール型 85mm F2。中央は鋭く、まわりのボケが回る"
+        case .calcPetzval85: return "ペッツバール型 85mm F2。開放はやわらかく、まわりのボケが回る"
         case .calcTele85: return "中望遠型 85mm F1.8。大きく素直なボケ"
         case .calcRetro28: return "レトロフォーカス型 28mm F2.8。たる形のゆがみと周辺の落ち"
         }
