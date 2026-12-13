@@ -16,7 +16,7 @@ float2 lensWarp(float2 center, float halfDiag, float k0, float a, float b, desti
 // 点の広がりで集める。radius は表のます目の端（H ます）が何画素か。
 // 出力の点 p の光は、元の点 p − o から o だけずれて届いた光の和（o の重みは p の像の高さの表。隣の 2 段を混ぜる）。
 // 色ごとに重みが違う（色のにじみ・色ごとのピントのずれ）。透明度（層の重み）は緑の重みで集める
-float4 lensPSF(sampler src, sampler atlas, float radius, float half, float fields, float2 center, float halfDiag, destination dest) {
+float4 lensPSF(sampler src, sampler atlas, float radius, float hcells, float fields, float2 center, float halfDiag, destination dest) {
     float2 p = dest.coord();
     float2 d = p - center;
     float len = length(d);
@@ -26,16 +26,16 @@ float4 lensPSF(sampler src, sampler atlas, float radius, float half, float field
     float f0 = floor(ff);
     float f1 = min(f0 + 1.0, fields - 1.0);
     float t = ff - f0;
-    float G = 2.0 * half + 1.0;
-    float step = max(radius / half, 1.0e-3);
-    int H = int(half);
+    float G = 2.0 * hcells + 1.0;
+    float step = max(radius / hcells, 1.0e-3);
+    int H = int(hcells);
     float4 sum = float4(0.0);
     float3 wsum = float3(0.0);
     for (int j = -H; j <= H; j++) {
         for (int i = -H; i <= H; i++) {
             float2 o = float2(float(i), float(j)) * step;
-            float lu = dot(o, tang) / step + half;
-            float lv = dot(o, dir) / step + half;
+            float lu = dot(o, tang) / step + hcells;
+            float lv = dot(o, dir) / step + hcells;
             if (lu < 0.0 || lv < 0.0 || lu > G - 1.0 || lv > G - 1.0) continue;
             float3 w0 = atlas.sample(atlas.transform(float2(f0 * G + lu + 0.5, lv + 0.5))).rgb;
             float3 w1 = atlas.sample(atlas.transform(float2(f1 * G + lu + 0.5, lv + 0.5))).rgb;
