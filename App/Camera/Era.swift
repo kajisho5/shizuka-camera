@@ -60,6 +60,8 @@ struct EraSpec: Sendable, Equatable {
         switch b {
         case .skin, .press, .sky, .deep, .grain:
             return nil
+        case .filmNatural, .filmWarm, .filmFast, .filmCinema, .slideVivid, .slideNatural, .monoClassic, .monoHard:
+            return nil
         case .era60:
             return EraSpec(edge: -0.4, softRadius: 0.0015, vignetteStops: 1.0, grain: 0.06, grainDivisor: 1200, motion: .film8)
         case .era70:

@@ -55,6 +55,10 @@ struct LookStrip: View {
     var lensBlocked: String?
     /// 年代の写りの 1 つを、いまの撮り方で使えない理由（ポートレート・シネマティックでの平成デジカメ風・ガラケー風。F20）
     let eraBlocked: (BodyLook) -> String?
+    /// フィルム（F70）の並びを出すか（Experimental.enabled のときだけ）
+    var showsFilms = false
+    /// フィルムの 1 つを、いまの撮り方で使えない理由（ビデオ・ポートレート・ProRAW を撮れない機種など）
+    var filmBlocked: (BodyLook) -> String? = { _ in nil }
     /// 日付を写し込むスイッチ（F20。80年代風・90年代風・平成デジカメ風で 1 つ）
     let dateOn: Bool
     let chooseBody: (BodyLook?) -> Void
@@ -77,6 +81,7 @@ struct LookStrip: View {
     /// 見出しの列の中の位置（見本の図の左端）
     private static let nowHeaderX = inset + (sampleWidth - 52) / 2
     private static let eraHeaderX = inset + CGFloat(BodyLook.current.count + 1) * (sampleWidth + spacing) + 1 + spacing + (sampleWidth - 52) / 2
+    private static let filmHeaderX = eraHeaderX + CGFloat(BodyLook.eras.count) * (sampleWidth + spacing) + 1 + spacing
 
     private var strength: Double? {
         lensSide ? (look.lens != nil ? look.lensStrength : nil) : (look.body != nil ? look.bodyStrength : nil)
@@ -96,6 +101,8 @@ struct LookStrip: View {
             return look.lens.map(detail) ?? "レンズの写りを当てません"
         }
         if let note { return note }
+        // フィルム（F70）のプレビューは、撮ったあとの現像の目安（画面のコマから計算するため）
+        if let b = look.body, b.film != nil { return b.detail + "。プレビューは目安です" }
         return look.body?.detail ?? "本体の写りを当てません"
     }
 
@@ -207,6 +214,27 @@ struct LookStrip: View {
                             figure.id(b.rawValue)
                         }
                     }
+                    if showsFilms {
+                        Rectangle().fill(Theme.faint)
+                            .frame(width: 1, height: 64)
+                            .padding(.bottom, 6)
+                            .accessibilityHidden(true)
+                        // フィルム（F70）：写真だけ。使えない撮り方では薄くし、押すと説明の行に理由を出す
+                        ForEach(BodyLook.films) { b in
+                            let off = sideBlocked ?? filmBlocked(b)
+                            let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
+                                                explain: off != nil, action: { pick(b) }) { BodyFigure(look: b) }
+                            if b == BodyLook.films.first {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    header("フィルム", shift: filmShift) { scroll(proxy, to: b.rawValue) }
+                                    figure
+                                }
+                                .id(b.rawValue)
+                            } else {
+                                figure.id(b.rawValue)
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, Self.inset)
             }
@@ -235,8 +263,17 @@ struct LookStrip: View {
         }
     }
 
-    /// 「年代」の見出しをずらす量（帯の左端より左へ送られたら、左端に残す）
-    private var eraShift: CGFloat { max(0, Self.stickyX - (Self.eraHeaderX - scrolled)) }
+    /// 「年代」の見出しをずらす量（帯の左端より左へ送られたら、左端に残す。「フィルム」の見出しが来たら押し出される）
+    private var eraShift: CGFloat {
+        let era = Self.eraHeaderX - scrolled
+        let stay = max(0, Self.stickyX - era)
+        guard showsFilms else { return stay }
+        let film = Self.filmHeaderX - scrolled + filmShift
+        return max(0, min(Self.stickyX - era, film - Self.headerWidth - 4 - era))
+    }
+
+    /// 「フィルム」の見出しをずらす量（左端に残す）
+    private var filmShift: CGFloat { max(0, Self.stickyX - (Self.filmHeaderX - scrolled)) }
 
     /// 「いま」の見出しをずらす量（左端に残す。「年代」の見出しが来たら押し出される）
     private var nowShift: CGFloat {
@@ -370,7 +407,7 @@ struct BodyFigure: View {
                     Gradient(colors: [.white.opacity(0.55), .white.opacity(0)]),
                     center: CGPoint(x: w / 2, y: h / 2), startRadius: 0, endRadius: w * 0.3))
             }
-            let grain = era?.grain ?? look.grain
+            let grain = era?.grain ?? look.film.map { $0.grain } ?? look.grain
             if grain > 0 {
                 // 決まった並びの点（描くたびに変わらないよう、乱数は使わない）。粒が強いほど多く
                 var seed: UInt32 = 12345
@@ -395,6 +432,19 @@ struct BodyFigure: View {
                 var y = cell
                 while y < h { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: w, y: y)); y += cell }
                 ctx.stroke(grid, with: .color(.black.opacity(0.22)), lineWidth: 1)
+            }
+            if look.film != nil {
+                // フィルム（F70）：上下にフィルムの送り穴の列
+                for top in [true, false] {
+                    let y = top ? 0 : h - h * 0.16
+                    ctx.fill(Path(CGRect(x: 0, y: y, width: w, height: h * 0.16)), with: .color(.black.opacity(0.75)))
+                    var x = w * 0.06
+                    while x < w {
+                        ctx.fill(Path(roundedRect: CGRect(x: x, y: y + h * 0.04, width: w * 0.08, height: h * 0.08), cornerRadius: 1),
+                                 with: .color(.white.opacity(0.7)))
+                        x += w * 0.17
+                    }
+                }
             }
             if let era, era.vignetteStops > 0 {
                 let dark = min(era.vignetteStops / 1.5, 1) * 0.75
@@ -484,6 +534,19 @@ struct LookListScreen: View {
             } footer: {
                 Text("年代の写りは「本体」の 1 つです。いまの本体とは同時に選べません。レンズと LUT とは重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
                     .foregroundStyle(Theme.secondaryText)
+            }
+            // フィルム（F70）。見るだけ。実機で確かめるまで Experimental.enabled のときだけ出す
+            if Experimental.enabled {
+                Section {
+                    ForEach(BodyLook.films) { b in
+                        row(name: b.name, detail: b.detail) { BodyFigure(look: b) }
+                    }
+                } header: {
+                    Text("フィルム（ProRAW から現像）")
+                } footer: {
+                    Text("撮った ProRAW の光をフィルムに当てたとして、ネガ（またはリバーサル）を計算で作り、スキャナーのように読んで HEIF で保存します。数値はフィルムの種類の性質に似せた近似で、実在のフィルムと同じ写りにはなりません。\n写真だけで使えます。ProRAW を撮れる機種の背面のカメラだけです。ポートレート・同時撮影・LUT・連写とは組めません。レンズの写り（ボケ以外）は重ねられます。プレビューは目安です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
         }
         .navigationTitle("写り")

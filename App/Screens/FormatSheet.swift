@@ -87,6 +87,17 @@ struct FormatSheet: View {
                     // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
                     fixedRow(title: "\(model.framePhotoName ?? "") HEIF",
                         detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中")
+                } else if model.filmActive {
+                    // フィルム（F70）：ProRAW で撮って現像し、HEIF（Display P3）で保存する。48MP は選んでいて撮れる機種だけ
+                    row(title: "フィルム 標準", detail: "ProRAW 12MP から現像", selected: settings.photoResolution != .mp48) {
+                        settings.photoResolution = .mp24
+                    }
+                    if cam.photoOptions.contains(.mp48) {
+                        let d = PhotoResolution.mp48.dimensions
+                        row(title: "フィルム 48MP", detail: "\(d.width) × \(d.height)・現像に時間がかかります", selected: settings.photoResolution == .mp48) {
+                            settings.photoResolution = .mp48
+                        }
+                    }
                 } else if let era = model.eraPhotoSize {
                     // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
                     fixedRow(title: era.label, detail: "\(era.width) × \(era.height)")
@@ -372,6 +383,9 @@ struct FormatSheet: View {
     }
 
     private var photoNote: String {
+        if model.filmActive {
+            return "フィルムのあいだは ProRAW で撮り、撮ったあとに現像して HEIF で保存します（ProRAW のファイルは残しません）。現像には数秒かかり、そのあいだも撮れます。連写は使えません。"
+        }
         if model.quadOn {
             return "カメラごとのあいだは、それぞれのカメラのコマの中央 3:4 で 1 枚ずつ保存します（上の大きさは広角の値。広角を使わないときは最初のカメラの値で、ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
         }

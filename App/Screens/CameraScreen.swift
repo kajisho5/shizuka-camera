@@ -512,6 +512,8 @@ struct CameraScreen: View {
     /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
     private var formatText: String {
         if !isVideo, let era = model.eraPhotoSize { return era.label }
+        // フィルム（F70）：ProRAW で撮って現像し、HEIF で保存する
+        if !isVideo, let film = model.filmPhotoLabel { return film }
         // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する
         if !isVideo && model.framePhotoOn {
             let name = model.nightOn ? "夜" : model.framePhotoName ?? ""
@@ -1005,6 +1007,8 @@ struct CameraScreen: View {
                                   lensNote: lensNote, bokeh: model.cam.portrait && model.cam.depth,
                                   blocked: model.lookLimitNote, lensBlocked: model.lensBlockedNote,
                                   eraBlocked: { model.eraBlockedNote($0) },
+                                  showsFilms: model.filmShown,
+                                  filmBlocked: { model.filmBlockedNote($0) },
                                   dateOn: settings.eraDate,
                                   chooseBody: { model.chooseBody($0) },
                                   chooseLens: { model.chooseLens($0) },
@@ -1310,7 +1314,7 @@ struct CameraScreen: View {
                     showDocs = true
                 }
             } else {
-                ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0) {
+                ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0, developing: model.developing > 0) {
                     showViewer = true
                 }
             }
@@ -1992,6 +1996,8 @@ private struct StillButton: View {
 private struct ThumbnailButton: View {
     let image: UIImage?
     let busy: Bool
+    /// フィルム（F70）を現像している（「現像中」を添える）
+    var developing = false
     let action: () -> Void
 
     var body: some View {
@@ -2007,9 +2013,18 @@ private struct ThumbnailButton: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink.opacity(0.85), lineWidth: 1.5))
             .overlay {
                 if busy {
-                    ProgressView().tint(Theme.ink)
-                        .frame(width: 48, height: 48)
-                        .background(Color.black.opacity(0.45).clipShape(RoundedRectangle(cornerRadius: 10)))
+                    VStack(spacing: 1) {
+                        ProgressView().tint(Theme.ink)
+                        if developing {
+                            Text("現像中")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .frame(width: 48, height: 48)
+                    .background(Color.black.opacity(0.45).clipShape(RoundedRectangle(cornerRadius: 10)))
                 }
             }
             // 正方形なので、回しても枠は変わらない
@@ -2017,7 +2032,7 @@ private struct ThumbnailButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("撮った写真とビデオ")
-        .accessibilityValue(busy ? "仕上げ中" : (image == nil ? "まだありません" : ""))
+        .accessibilityValue(developing ? "現像中" : busy ? "仕上げ中" : (image == nil ? "まだありません" : ""))
         .accessibilityHint("撮った写真とビデオを見ます")
     }
 }

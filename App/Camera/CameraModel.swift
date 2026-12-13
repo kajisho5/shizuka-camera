@@ -65,6 +65,10 @@ final class CameraModel {
     private(set) var permission: Permission = .unknown
     /// 直近の写真のサムネイル（無ければ空の枠）
     private(set) var thumbnail: UIImage?
+    /// フィルム（F70）で現像している枚数（サムネイルに「現像中」を出す）
+    private(set) var developing = 0
+    /// この機種の背面のカメラで ProRAW を撮れると分かった（フィルム（F70）を使えるか。起動して写真で動いたときに確かめる）
+    private(set) var proRAWDevice = false
     /// 仕上げ中（撮ってから保存が終わるまで）の枚数。0 から 1 になったら裏で動き続ける仕事を始め、0 に戻ったら終える
     /// （仕上げの途中でアプリが裏へ回っても、保存まで終える。L8）
     private(set) var inFlight = 0 {
@@ -213,10 +217,13 @@ final class CameraModel {
         // LUT（F15）も同じ理由（仮の画像には当てられない）で 48MP にする
         // 写り（F19）も同じ
         let needsPixels = settings.aspect != .r4x3 || lutActive || lookActive
-        let res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
+        var res: PhotoResolution = (needsPixels && !settings.raw && settings.photoResolution == .mp24) ? .mp48 : settings.photoResolution
+        // フィルム（F70）は ProRAW で撮る：48MP を選んでいれば 48MP、それ以外は機種の標準（12MP。ProRAW は 24MP と組めない）
+        let film = filmActive
+        if film { res = settings.photoResolution }
         let mic = currentMic
         return CaptureConfig(mode: settings.mode, front: settings.front, photoResolution: res, video: videoSpec,
-                             raw: settings.raw && settings.mode == .photo && !portraitOn && !panoramaOn && !SilentFallback.framesOnly,
+                             raw: (settings.raw || film) && settings.mode == .photo && !portraitOn && !panoramaOn && !SilentFallback.framesOnly,
                              noAudio: mic == .silent, manualAudio: MicRouter.needsManualSession(mic), mixAudio: settings.mixAudio,
                              windNoise: settings.windNoise && MicRouter.isBuiltIn(mic),
                              lut: lutActive, portrait: portraitOn, look: lookActive,
@@ -238,7 +245,7 @@ final class CameraModel {
                              smudgeDetection: settings.smudgeNotice, tracking: proActive && settings.proTracking,
                              night: nightOn, longExposure: longExposureOn, bestShot: bestShotOn, panorama: panoramaOn,
                              coach: coachWanted, allLenses: allLensesWanted,
-                             fastBurst: Experimental.enabled && !SilentFallback.framesOnly && settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn,
+                             fastBurst: Experimental.enabled && !SilentFallback.framesOnly && settings.burst && settings.mode == .photo && !portraitOn && !framePhotoOn && !dualPhotoOn && !film,
                              contentAwareDistortion: settings.contentAwareDistortion,
                              lowLightNR: settings.lowLightVideoNR, autoFrameRate: settings.autoVideoFrameRate && !proActive,
                              cinematicRefocus: cinematicRefocusOn,
@@ -453,11 +460,39 @@ final class CameraModel {
         return nil
     }
 
+    /// フィルム（F70）の帯を出すか（実機で無音を確かめるまで Experimental.enabled のときだけ）
+    var filmShown: Bool { Experimental.enabled && FilmKernels.shared != nil }
+
+    /// フィルム（F70）を、いまの撮り方で使えない理由。使えるときは nil。
+    /// ProRAW で撮って現像するので、写真（ふつうの 1 枚）の背面のカメラで、ProRAW を撮れる機種だけ
+    func filmBlockedNote(_ b: BodyLook) -> String? {
+        guard b.film != nil else { return nil }
+        if !filmShown { return "この写りは使えません。" }
+        if settings.mode != .photo { return "写真だけで使えます。" }
+        if host.locked { return "ロック中は使えません。" }
+        if portraitOn { return "ポートレートでは使えません。" }
+        if wantsDual { return "同時撮影では使えません。" }
+        if settings.front { return "前のカメラでは使えません（ProRAW が要ります）。" }
+        if !proRAWDevice { return "この機種では使えません（ProRAW が要ります）。" }
+        if rawOn { return "ProRAW を選んでいるあいだは使えません。" }
+        if lutActive { return "LUT を使っているあいだは使えません。" }
+        return nil
+    }
+
+    /// フィルム（F70）を当てている（写真を ProRAW で撮って現像する）
+    var filmActive: Bool { lookSelection.body?.film != nil }
+
+    /// フィルムのあいだの記録形式の文字（「フィルム 12MP」）。そのほかは nil
+    var filmPhotoLabel: String? {
+        guard settings.mode == .photo, filmActive else { return nil }
+        return cam.raw && cam.photoWidth > 0 ? "フィルム \(cam.rawMegapixels)MP" : "フィルム"
+    }
+
     /// いま当てる写り（使えない撮り方では空。選んでいた写りと強さ・日付のオン／オフは設定に覚えたまま）
     var lookSelection: LookSelection {
         guard lookAllowed, lookLimitNote == nil else { return LookSelection() }
         let lens = lensBlockedNote == nil ? settings.lookLens : nil
-        let body = settings.lookBody.flatMap { eraBlockedNote($0) == nil ? $0 : nil }
+        let body = settings.lookBody.flatMap { eraBlockedNote($0) == nil && filmBlockedNote($0) == nil ? $0 : nil }
         return LookSelection(body: body, bodyStrength: body.map(settings.lookStrength) ?? 1,
                              lens: lens, lensStrength: lens.map(settings.lookStrength) ?? 1,
                              date: settings.eraDate && body?.era?.allowsDate == true)
@@ -516,7 +551,7 @@ final class CameraModel {
     /// 年代の写り（F20）の平成デジカメ風・ガラケー風は撮る大きさ・記録形式が変わるので、構成が変わるときは組み直す
     func chooseBody(_ b: BodyLook?) {
         guard !cam.recording else { return }
-        if let b, eraBlockedNote(b) != nil { return }
+        if let b, eraBlockedNote(b) != nil || filmBlockedNote(b) != nil { return }
         let before = config
         settings.lookBody = b
         pushLook()
@@ -1077,6 +1112,11 @@ final class CameraModel {
         }
         // 起動して最初に背面のカメラで写真を動かしたとき、ProRAW を撮れない機種（別の機種から設定を移したときなど）なら
         // 覚えている ProRAW を外す（ProRAW のつもりで 24MP の切り抜き・RAW（合成なし）が止まらないように。B9）
+        // フィルム（F70）：背面の写真で ProRAW を撮れると分かったら使えるようにする。選んであれば ProRAW の構成に組み直す
+        if !proRAWDevice, s.running, s.mode == .photo, !s.front, s.rawAvailable {
+            proRAWDevice = true
+            if settings.lookBody?.film != nil, filmActive { applyConfig() }
+        }
         if !rawChecked, s.running, s.mode == .photo, !s.front, !proActive, !portraitOn, !panoramaOn, !wantsDual, !host.locked {
             rawChecked = true
             if settings.raw && !s.rawAvailable { settings.raw = false }
@@ -1435,6 +1475,11 @@ final class CameraModel {
         // ポートレートは 1 枚ずつ（奥行きつきの写真は続けて撮らない）
         guard settings.mode == .photo, !portraitOn, !framePhotoOn, !dualRunning, settings.burst, burstTask == nil, countdown == nil, shutterEnabled else { return }
         guard !photoStoreBlocked() else { return }
+        // フィルム（F70）は 1 枚ずつ ProRAW から現像するので、連写しない（押し続けても 1 枚）
+        if filmActive {
+            show(notice: "フィルムでは連写を使えません")
+            return
+        }
         burstCount = 0
         burstTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -2039,7 +2084,25 @@ final class CameraModel {
         // 写り（F19）：レンズ → 本体 → LUT の順に当て、縦横比の切り抜きも一緒に行う。ProRAW と仮の画像（24MP）には当てない。
         // 当てられなかったら、当てずに下の LUT・切り抜きへ進む（撮った写真は必ず残す）
         let look = style.look
-        if !look.isEmpty && !photo.isRAW && !photo.isProxy && !photo.finished {
+        if let body = look.body, let stock = body.film {
+            // フィルム（F70）：ProRAW を現像して HEIF だけを保存する（DNG は保存しない）。縦横比の切り抜きとレンズも現像の中で行う
+            if photo.isRAW {
+                developing += 1
+                let job = FilmJob(dng: photo.data, stock: stock, strength: look.bodyStrength, lens: look.lens,
+                                  lensStrength: look.lensStrength, aspect: style.aspect)
+                let result = await FilmWorker.shared.develop(job)
+                developing -= 1
+                switch result {
+                case .success(let out):
+                    photo = CapturedPhoto(data: out, isProxy: false, finished: true)
+                case .failure(let error):
+                    // 撮ったものは失わない：DNG のまま保存して、理由を知らせる
+                    show(notice: error.message + "ProRAW（DNG）のまま保存します")
+                }
+            } else {
+                show(notice: "ProRAW で撮れなかったので、フィルムを当てずに保存します")
+            }
+        } else if !look.isEmpty && !photo.isRAW && !photo.isProxy && !photo.finished {
             let cube = style.lutID.flatMap { LUTStore.shared.cube($0) }
             let job = LookJob(data: photo.data, look: look, aspect: style.aspect, lut: cube, lutStrength: style.lutStrength,
                               depth: photo.depth, wantsBokeh: style.bokeh, focus: photo.focus,

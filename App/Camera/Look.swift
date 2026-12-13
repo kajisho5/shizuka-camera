@@ -10,6 +10,8 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
     case skin, press, sky, deep, grain
     // 年代（F20）。年代の特徴をまねた疑似の効果（docs/02 F20）
     case era60, era70, era80, era90, heisei, keitai
+    // フィルム（F70）。RAW を光としてフィルムに当て、ネガを作ってからスキャンする（写真だけ。App/Camera/Film.swift）
+    case filmNatural, filmWarm, filmFast, filmCinema, slideVivid, slideNatural, monoClassic, monoHard
 
     var id: String { rawValue }
 
@@ -17,6 +19,11 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
     static let current: [BodyLook] = [.skin, .press, .sky, .deep, .grain]
     /// 帯の「年代」の並び（F20）
     static let eras: [BodyLook] = [.era60, .era70, .era80, .era90, .heisei, .keitai]
+    /// 帯の「フィルム」の並び（F70）
+    static let films: [BodyLook] = [.filmNatural, .filmWarm, .filmFast, .filmCinema, .slideVivid, .slideNatural, .monoClassic, .monoHard]
+
+    /// フィルムの数値（F70）。フィルムでない本体では nil
+    var film: FilmStock? { FilmStock.of(self) }
 
     /// 年代の写りの数値。「いま」の本体では nil
     var era: EraSpec? { EraSpec.of(self) }
@@ -34,6 +41,14 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .era90: return "90年代風"
         case .heisei: return "平成デジカメ風"
         case .keitai: return "ガラケー風"
+        case .filmNatural: return "自然ネガ"
+        case .filmWarm: return "暖色ネガ"
+        case .filmFast: return "高感度ネガ"
+        case .filmCinema: return "映画ネガ"
+        case .slideVivid: return "鮮やかポジ"
+        case .slideNatural: return "自然ポジ"
+        case .monoClassic: return "白黒"
+        case .monoHard: return "硬調白黒"
         }
     }
 
@@ -50,6 +65,14 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .era90: return "使い捨てカメラ風。緑のかぶり、硬い明暗"
         case .heisei: return "約 3MP で保存。輪郭が強く、青寄り"
         case .keitai: return "0.3MP で保存。ざらつき、浅い色"
+        case .filmNatural: return "カラーネガ。やわらかい階調、明るい所が粘る"
+        case .filmWarm: return "カラーネガ。暖かい色、少し濃い色"
+        case .filmFast: return "カラーネガ。大きい粒、浮いた黒、浅い色"
+        case .filmCinema: return "映画用ネガ。強い光のまわりに赤いにじみ"
+        case .slideVivid: return "リバーサル。鮮やかな色と深い影"
+        case .slideNatural: return "リバーサル。見たままに近い色、硬めの明暗"
+        case .monoClassic: return "白黒ネガ。なめらかな灰色と、目立つ粒"
+        case .monoHard: return "白黒ネガ。強い明暗と、粗い粒"
         }
     }
 
@@ -67,6 +90,14 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .era90: return [0.45, 0.56, 0.42]
         case .heisei: return [0.55, 0.66, 0.80]
         case .keitai: return [0.55, 0.57, 0.52]
+        case .filmNatural: return [0.78, 0.66, 0.58]
+        case .filmWarm: return [0.85, 0.62, 0.35]
+        case .filmFast: return [0.55, 0.50, 0.45]
+        case .filmCinema: return [0.55, 0.38, 0.34]
+        case .slideVivid: return [0.20, 0.45, 0.75]
+        case .slideNatural: return [0.45, 0.55, 0.60]
+        case .monoClassic: return [0.55, 0.55, 0.55]
+        case .monoHard: return [0.22, 0.22, 0.22]
         }
     }
 
@@ -78,6 +109,7 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
         case .grain: return -0.2
         case .sky, .deep: return 0
         case .era60, .era70, .era80, .era90, .heisei, .keitai: return 0
+        case .filmNatural, .filmWarm, .filmFast, .filmCinema, .slideVivid, .slideNatural, .monoClassic, .monoHard: return 0
         }
     }
 
@@ -198,6 +230,9 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
             (r, g, b) = Self.saturate(r, g, b, 0.55)
             // 黒を浮かせる（+8%）、明暗の差 −15%
             each { 0.08 + Self.contrast($0, -0.15) * 0.92 }
+        case .filmNatural, .filmWarm, .filmFast, .filmCinema, .slideVivid, .slideNatural, .monoClassic, .monoHard:
+            // フィルム（F70）は格子を使わない（FilmRender が光の量から計算する）
+            break
         }
         return (min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
     }

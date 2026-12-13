@@ -150,6 +150,10 @@ enum LookRender {
 
     /// 色・明暗（格子）→ 輪郭 → 粒。年代の写り（F20）は EraRender で当てる（era はその当て先：写真の保存・プレビュー・ビデオ）
     static func body(_ input: CIImage, look: BodyLook, strength s: Double, frame: Frame, light: Bool, era: EraTarget, k: LookKernels) -> CIImage? {
+        // フィルム（F70）。ここを通るのはプレビュー（撮った写真は ProRAW から FilmDevelop で現像する）
+        if let stock = look.film {
+            return FilmRender.preview(input, stock: stock, strength: s, frame: frame, light: light)
+        }
         if let spec = look.era {
             return EraRender.apply(input, look: look, spec: spec, strength: s, frame: frame, light: light, target: era, k: k)
         }
