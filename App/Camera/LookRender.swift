@@ -222,7 +222,8 @@ enum LookRender {
         let frame = Frame(rect: rect)
         var bokehFailed = false
         if let lens = look.lens {
-            let spec = lens.spec
+            // レンズ（計算）F71 のプレビューは、光線を追って求めた値を今のレンズの写りの計算に通す近似
+            let spec = look.lensSpec ?? lens.spec
             guard var d = distort(image, amount: spec.distortion * look.lensStrength, frame: frame, k: k) else { return nil }
             if let live {
                 switch LookBokeh.live(d, spec: spec, strength: look.lensStrength, input: live, upright: upright, frame: frame, k: k) {
@@ -341,7 +342,24 @@ enum LookPhoto {
         let frame = LookRender.Frame(rect: image.extent)
         var note: String?
 
-        if let lens = job.look.lens {
+        if let lens = job.look.lens, let design = lens.computed {
+            // レンズ（計算）F71：光線を追った表で、ゆがみ → 収差 → （奥行きがあれば）ボケ → 周辺の明るさ
+            let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            let focal = (exif?[kCGImagePropertyExifFocalLenIn35mmFilm] as? Double).flatMap { $0 > 1 ? $0 : nil } ?? job.fallbackFocal35
+            var request: LookBokeh.Request?
+            if job.wantsBokeh, let depth = job.depth {
+                request = LookBokeh.Request(spec: lens.spec, strength: job.look.lensStrength, focal35: focal, depth: depth,
+                                            orientation: orientation, fullSize: full.size, crop: crop, focus: job.focus, photo: job.data)
+            }
+            switch ComputedLensRender.apply(image, lens: lens, aperture: job.look.aperture ?? design.maxAperture,
+                                            strength: job.look.lensStrength, focal35: focal, frame: frame, depth: request, context: context) {
+            case .image(let out): image = out
+            case .noDepth(let out):
+                image = out
+                if job.wantsBokeh { note = noDepthNote }
+            case .failed: return .failed
+            }
+        } else if let lens = job.look.lens {
             let spec = lens.spec
             let s = job.look.lensStrength
             guard let distorted = LookRender.distort(image, amount: spec.distortion * s, frame: frame, k: k) else { return .failed }

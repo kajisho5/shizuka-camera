@@ -479,6 +479,32 @@ final class CameraModel {
         return nil
     }
 
+    /// レンズ（計算）F71 の帯を出すか（実機で確かめるまで Experimental.enabled のときだけ）
+    var computedLensShown: Bool { Experimental.enabled && LensKernels.shared != nil }
+
+    /// レンズ（計算）の 1 つを、いまの撮り方で使えない理由。使えるときは nil（写真だけ。ロック中の拡張では使わない）
+    func computedLensBlockedNote(_ l: LensLook) -> String? {
+        guard l.computed != nil else { return nil }
+        if !computedLensShown { return "この写りは使えません。" }
+        if settings.mode != .photo { return "写真だけで使えます。" }
+        if host.locked { return "ロック中は使えません。" }
+        return nil
+    }
+
+    /// レンズ（計算）の F 値（選んだ値。無ければ開放）。計算するレンズでなければ nil
+    func lookAperture(_ l: LensLook) -> Double? {
+        guard let d = l.computed else { return nil }
+        let v = settings.lookStrengths[LookSelection.apertureKey(l)] ?? d.maxAperture
+        return d.stops.contains(v) ? v : d.maxAperture
+    }
+
+    /// レンズ（計算）の F 値を選ぶ。録画中は変えない
+    func setLookAperture(_ v: Double) {
+        guard !cam.recording, let l = settings.lookLens, let d = l.computed, d.stops.contains(v) else { return }
+        settings.lookStrengths[LookSelection.apertureKey(l)] = v
+        pushLook()
+    }
+
     /// フィルム（F70）を当てている（写真を ProRAW で撮って現像する）
     var filmActive: Bool { lookSelection.body?.film != nil }
 
@@ -491,11 +517,12 @@ final class CameraModel {
     /// いま当てる写り（使えない撮り方では空。選んでいた写りと強さ・日付のオン／オフは設定に覚えたまま）
     var lookSelection: LookSelection {
         guard lookAllowed, lookLimitNote == nil else { return LookSelection() }
-        let lens = lensBlockedNote == nil ? settings.lookLens : nil
+        let lens = lensBlockedNote == nil ? settings.lookLens.flatMap { computedLensBlockedNote($0) == nil ? $0 : nil } : nil
         let body = settings.lookBody.flatMap { eraBlockedNote($0) == nil && filmBlockedNote($0) == nil ? $0 : nil }
         return LookSelection(body: body, bodyStrength: body.map(settings.lookStrength) ?? 1,
                              lens: lens, lensStrength: lens.map(settings.lookStrength) ?? 1,
-                             date: settings.eraDate && body?.era?.allowsDate == true)
+                             date: settings.eraDate && body?.era?.allowsDate == true,
+                             aperture: lens.flatMap(lookAperture))
     }
 
     /// 平成デジカメ風・ガラケー風を当てている（写真は小さく保存、ビデオは 1080p・SDR で見た目だけ。F20）
@@ -568,6 +595,7 @@ final class CameraModel {
     /// レンズを選ぶ。「mm」の付くレンズは、選んだときに 1 回だけ倍率を動かす（そのあとは自由に変えられる）
     func chooseLens(_ l: LensLook?) {
         guard !cam.recording, lensBlockedNote == nil else { return }
+        if let l, computedLensBlockedNote(l) != nil { return }
         let before = config
         let changed = settings.lookLens != l
         settings.lookLens = l
@@ -2089,7 +2117,7 @@ final class CameraModel {
             if photo.isRAW {
                 developing += 1
                 let job = FilmJob(dng: photo.data, stock: stock, strength: look.bodyStrength, lens: look.lens,
-                                  lensStrength: look.lensStrength, aspect: style.aspect)
+                                  lensStrength: look.lensStrength, aperture: look.aperture, focal35: style.focal35, aspect: style.aspect)
                 let result = await FilmWorker.shared.develop(job)
                 developing -= 1
                 switch result {

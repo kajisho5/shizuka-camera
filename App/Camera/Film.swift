@@ -285,6 +285,9 @@ struct FilmJob: @unchecked Sendable {
     /// 重ねるレンズの写り（奥行きの要らないもの：ゆがみ・にじみ・光の筋・色のずれ・四隅の暗さ）。フィルムに当たる前の光に当てる
     var lens: LensLook?
     var lensStrength = 1.0
+    /// レンズ（計算）F71 の F 値と、写真の 35mm 判に換算した焦点距離（表の大きさを決める）
+    var aperture: Double?
+    var focal35 = 24.0
     var aspect: AspectRatio
 }
 
@@ -334,7 +337,14 @@ enum FilmDevelop {
         let frame = LookRender.Frame(rect: image.extent)
 
         // レンズ（光がフィルムに届く前）。奥行きは無いので背景のボケは付かない
-        if let lens = job.lens {
+        if let lens = job.lens, let design = lens.computed {
+            // レンズ（計算）F71：ProRAW に奥行きは無いので、ゆがみ・収差・周辺の明るさだけ
+            switch ComputedLensRender.apply(image, lens: lens, aperture: job.aperture ?? design.maxAperture, strength: job.lensStrength,
+                                            focal35: job.focal35, frame: frame, depth: nil, context: context) {
+            case .image(let out), .noDepth(let out): image = out
+            case .failed: return .failure(.lens)
+            }
+        } else if let lens = job.lens {
             guard let lk = LookKernels.shared else { return .failure(.lens) }
             let spec = lens.spec
             guard let d = LookRender.distort(image, amount: spec.distortion * job.lensStrength, frame: frame, k: lk),

@@ -266,8 +266,18 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
 /// レンズ（ボケ・四隅の暗さ・ゆがみ・にじみ・色のずれ・光の筋）
 enum LensLook: String, CaseIterable, Identifiable, Sendable {
     case street35, fast50, softPortrait, vintage, cinema
+    // レンズ（計算）F71。型の処方から光線を追って計算する（写真だけ。App/Camera/LensCompute.swift）
+    case calcGauss50, calcTriplet50, calcPetzval85, calcTele85, calcRetro28
 
     var id: String { rawValue }
+
+    /// 帯の「効果」の並び（F19）
+    static let effects: [LensLook] = [.street35, .fast50, .softPortrait, .vintage, .cinema]
+    /// 帯の「計算」の並び（F71）
+    static let computedLenses: [LensLook] = [.calcGauss50, .calcTriplet50, .calcPetzval85, .calcTele85, .calcRetro28]
+
+    /// 計算するレンズの処方（F71）。効果のレンズでは nil
+    var computed: LensDesign? { LensDesign.of(self) }
 
     var name: String {
         switch self {
@@ -276,6 +286,11 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return "やわらか人物風"
         case .vintage: return "昔のレンズ風"
         case .cinema: return "映画風ボケ"
+        case .calcGauss50: return "ガウス 50mm"
+        case .calcTriplet50: return "三枚玉 50mm"
+        case .calcPetzval85: return "ペッツバール"
+        case .calcTele85: return "中望遠 85mm"
+        case .calcRetro28: return "広角 28mm"
         }
     }
 
@@ -287,6 +302,11 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return "光をふわっとにじませ、背景をぼかす"
         case .vintage: return "四隅を暗く、光のにじみと色のずれ"
         case .cinema: return "縦長の楕円のボケと、横に伸びる光"
+        case .calcGauss50: return "ダブルガウス型 50mm F1.4。開放はやわらかく、四隅のボケがレモン形"
+        case .calcTriplet50: return "三枚玉 50mm F2.8。中央は硬く、四隅が流れる"
+        case .calcPetzval85: return "ペッツバール型 85mm F2。中央は鋭く、まわりのボケが回る"
+        case .calcTele85: return "中望遠型 85mm F1.8。大きく素直なボケ"
+        case .calcRetro28: return "レトロフォーカス型 28mm F2.8。たる形のゆがみと周辺の落ち"
         }
     }
 
@@ -298,11 +318,16 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return "光をふわっとにじませる"
         case .vintage: return "四隅を暗く、光のにじみと色のずれ"
         case .cinema: return "強い光が横に伸びる"
+        case .calcGauss50: return "ガウス型 50mm。収差・ゆがみ・周辺の落ち"
+        case .calcTriplet50: return "三枚玉 50mm。四隅の流れ・ゆがみ・周辺の落ち"
+        case .calcPetzval85: return "ペッツバール型 85mm。周辺の流れ・周辺の落ち"
+        case .calcTele85: return "中望遠型 85mm。収差・周辺の落ち"
+        case .calcRetro28: return "広角 28mm。たる形のゆがみ・周辺の落ち"
         }
     }
 
     /// 見本の図の種類（帯と S-10）
-    enum Sample { case small, large, soft, ring, oval }
+    enum Sample { case small, large, soft, ring, oval, polygon }
 
     var sample: Sample {
         switch self {
@@ -311,6 +336,7 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return .soft
         case .vintage: return .ring
         case .cinema: return .oval
+        case .calcGauss50, .calcTriplet50, .calcPetzval85, .calcTele85, .calcRetro28: return .polygon
         }
     }
 
@@ -327,6 +353,9 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
                             scatter: 0.18, scatterRadius: 0.012, veil: 0.08, chroma: 0.0015, halo: 0.5)
         case .cinema:
             return LensSpec(fNumber: 1.4, squeeze: 1.5, vignetteStops: 0.7, distortion: 0.02, streak: 1)
+        case .calcGauss50, .calcTriplet50, .calcPetzval85, .calcTele85, .calcRetro28:
+            // プレビューと「mm」の倍率用の近似（開放。光線を追って求めた口径食・周辺の落ち・ゆがみ）
+            return ComputedLensRender.previewSpec(self, aperture: computed?.maxAperture ?? 2)
         }
     }
 }
@@ -370,10 +399,21 @@ struct LookSelection: Sendable, Equatable {
     var lensStrength = 1.0
     /// 日付を写し込む（F20。80年代風・90年代風・平成デジカメ風を当てていて、スイッチがオンのときだけ true）
     var date = false
+    /// レンズ（計算）F71 の F 値。計算するレンズでないときは nil
+    var aperture: Double?
+
+    /// プレビューで使うレンズの数値（計算するレンズは選んだ F 値の近似）
+    var lensSpec: LensSpec? {
+        guard let lens else { return nil }
+        if lens.computed != nil, let aperture { return ComputedLensRender.previewSpec(lens, aperture: aperture) }
+        return lens.spec
+    }
 
     var isEmpty: Bool { body == nil && lens == nil }
 
     /// 強さの保存に使う名前（本体・レンズの 1 つずつに覚える）
     static func key(_ b: BodyLook) -> String { "body:\(b.rawValue)" }
     static func key(_ l: LensLook) -> String { "lens:\(l.rawValue)" }
+    /// レンズ（計算）の F 値の保存に使う名前（強さと同じ置き場に覚える）
+    static func apertureKey(_ l: LensLook) -> String { "aperture:\(l.rawValue)" }
 }

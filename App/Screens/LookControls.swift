@@ -12,6 +12,8 @@ struct LookButton: View {
     private var summary: String {
         if look.isEmpty { return "なし" }
         var parts = ["本体 \(look.body?.name ?? "なし")", "レンズ \(look.lens?.name ?? "なし")"]
+        // レンズ（計算）F71 の絞り
+        if let f = look.aperture { parts.append("絞り " + LookStrip.fSpoken(f)) }
         // 日付は 80年代風・90年代風・平成デジカメ風のときだけ添える（F20）
         if look.body?.era?.allowsDate == true { parts.append("日付 \(look.date ? "オン" : "オフ")") }
         return parts.joined(separator: "、")
@@ -59,6 +61,10 @@ struct LookStrip: View {
     var showsFilms = false
     /// フィルムの 1 つを、いまの撮り方で使えない理由（ビデオ・ポートレート・ProRAW を撮れない機種など）
     var filmBlocked: (BodyLook) -> String? = { _ in nil }
+    /// レンズ（計算）F71 の並びを出すか（Experimental.enabled のときだけ）と、1 つを使えない理由、F 値を選ぶ
+    var showsComputed = false
+    var computedBlocked: (LensLook) -> String? = { _ in nil }
+    var setAperture: (Double) -> Void = { _ in }
     /// 日付を写し込むスイッチ（F20。80年代風・90年代風・平成デジカメ風で 1 つ）
     let dateOn: Bool
     let chooseBody: (BodyLook?) -> Void
@@ -98,6 +104,9 @@ struct LookStrip: View {
     private var line: String {
         if let sideBlocked { return sideBlocked }
         if lensSide {
+            if let note { return note }
+            // レンズ（計算）F71 のプレビューは近似（撮ったあとに光線を追った表で計算する）
+            if let l = look.lens, l.computed != nil { return detail(l) + "。プレビューは目安です" }
             return look.lens.map(detail) ?? "レンズの写りを当てません"
         }
         if let note { return note }
@@ -119,10 +128,36 @@ struct LookStrip: View {
             .padding(.horizontal, 16)
             if lensSide {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Self.spacing) {
-                        sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil, action: { chooseLens(nil) }) { NoneFigure() }
-                        ForEach(LensLook.allCases) { l in
-                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, action: { chooseLens(l) }) { LensFigure(lens: l) }
+                    HStack(alignment: .bottom, spacing: Self.spacing) {
+                        sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil, action: { note = nil; chooseLens(nil) }) { NoneFigure() }
+                        ForEach(LensLook.effects) { l in
+                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                        }
+                        if showsComputed {
+                            Rectangle().fill(Theme.faint)
+                                .frame(width: 1, height: 64)
+                                .padding(.bottom, 6)
+                                .accessibilityHidden(true)
+                            // レンズ（計算）F71：型の処方から光線を追って計算する。写真だけ
+                            ForEach(LensLook.computedLenses) { l in
+                                let off = sideBlocked ?? computedBlocked(l)
+                                let figure = sample(name: l.name, detail: detail(l), on: look.lens == l, off: off,
+                                                    explain: off != nil, action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                                if l == LensLook.computedLenses.first {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("計算")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Theme.dim)
+                                            .fixedSize()
+                                            .frame(minHeight: 14)
+                                            .padding(.leading, (Self.sampleWidth - 52) / 2)
+                                            .accessibilityAddTraits(.isHeader)
+                                        figure
+                                    }
+                                } else {
+                                    figure
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, Self.inset)
@@ -139,6 +174,9 @@ struct LookStrip: View {
                 .padding(.horizontal, 16)
             if showsDate {
                 dateRow
+            }
+            if lensSide, sideBlocked == nil, let l = look.lens, let design = l.computed {
+                apertureRow(design)
             }
             HStack(spacing: 10) {
                 Text("強さ")
@@ -174,6 +212,7 @@ struct LookStrip: View {
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         // 本体／レンズの切り替えや日付の行で高さが変わるときは、伸び縮みの動きを付けない（design-spec F20）
         .animation(nil, value: lensSide)
+        .onChange(of: lensSide) { _, _ in note = nil }
         .animation(nil, value: showsDate)
     }
 
@@ -301,6 +340,50 @@ struct LookStrip: View {
         .accessibilityAddTraits(.isHeader)
         .accessibilityHint("その並びの頭へ送ります")
         .accessibilityShowsLargeContentViewer { Text(title) }
+    }
+
+    /// レンズ（計算）F71 の絞り。選べる F 値を横に並べる（選んでいるものは白地に黒）
+    private func apertureRow(_ design: LensDesign) -> some View {
+        let current = look.aperture ?? design.maxAperture
+        return HStack(spacing: 10) {
+            Text("絞り")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .accessibilityHidden(true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(design.stops, id: \.self) { f in
+                        let on = abs(f - current) < 0.01
+                        Button {
+                            setAperture(f)
+                        } label: {
+                            Text(Self.fText(f))
+                                .font(.footnote.monospacedDigit().weight(on ? .bold : .regular))
+                                .foregroundStyle(on ? Color.black : Theme.ink)
+                                .padding(.horizontal, 10)
+                                .frame(minWidth: 44, minHeight: 32)
+                                .background(Capsule().fill(on ? Theme.ink : Color.clear))
+                                .overlay(Capsule().strokeBorder(Theme.ink.opacity(on ? 0 : 0.4), lineWidth: 1))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("絞り " + Self.fSpoken(f))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    /// F 値の表示（F1.4・F2・F11）
+    static func fText(_ f: Double) -> String {
+        f == f.rounded() ? "F\(Int(f))" : "F" + String(format: "%.1f", f)
+    }
+
+    /// F 値の読み上げ（エフ 1.4）
+    static func fSpoken(_ f: Double) -> String {
+        f == f.rounded() ? "エフ \(Int(f))" : "エフ " + String(format: "%.1f", f)
     }
 
     /// 日付を写し込む（F20）。1 行で、入らないときは見本の書式を先に省き、それでも入らなければ末尾を省く。スイッチは省かない
@@ -488,6 +571,18 @@ struct LensFigure: View {
                     ctx.stroke(Path(ellipseIn: r.insetBy(dx: 1, dy: 1)), with: .color(ink.opacity(0.75)), lineWidth: 1.5)
                 case .oval:
                     ctx.fill(Path(ellipseIn: rect(x, y, 0.12 * k, 0.18 * k)), with: .color(ink.opacity(0.4)))
+                case .polygon:
+                    // 計算するレンズ（F71）：絞りの羽根の多角形のボケ
+                    let r = rect(x, y, 0.16 * k, 0.16 * k)
+                    let n = lens.computed?.blades ?? 7
+                    var poly = Path()
+                    for i in 0..<n {
+                        let a = Double(i) / Double(n) * 2 * Double.pi - Double.pi / 2
+                        let pt = CGPoint(x: r.midX + cos(a) * r.width / 2, y: r.midY + sin(a) * r.height / 2)
+                        if i == 0 { poly.move(to: pt) } else { poly.addLine(to: pt) }
+                    }
+                    poly.closeSubpath()
+                    ctx.fill(poly, with: .color(ink.opacity(0.45)))
                 }
             }
             if lens.sample == .oval {
@@ -515,7 +610,7 @@ struct LookListScreen: View {
                 }
             }
             Section {
-                ForEach(LensLook.allCases) { l in
+                ForEach(LensLook.effects) { l in
                     row(name: l.name, detail: l.detail) { LensFigure(lens: l) }
                 }
             } header: {
@@ -534,6 +629,19 @@ struct LookListScreen: View {
             } footer: {
                 Text("年代の写りは「本体」の 1 つです。いまの本体とは同時に選べません。レンズと LUT とは重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
                     .foregroundStyle(Theme.secondaryText)
+            }
+            // レンズ（計算）F71。見るだけ。実機で確かめるまで Experimental.enabled のときだけ出す
+            if Experimental.enabled {
+                Section {
+                    ForEach(LensLook.computedLenses) { l in
+                        row(name: l.name, detail: l.detail) { LensFigure(lens: l) }
+                    }
+                } header: {
+                    Text("レンズ（計算）")
+                } footer: {
+                    Text("昔からあるレンズの型を、自前で近似した設計（面の形・ガラス・絞り）から光線を追って計算します。実在の製品の写りではありません。\n写真だけで使えます。背景のボケは「ポートレート」で撮った写真に付き、ふつうの写真とフィルムでは、ゆがみ・収差・周辺の落ちだけです。絞りは「写り」で選びます。プレビューは目安です。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             // フィルム（F70）。見るだけ。実機で確かめるまで Experimental.enabled のときだけ出す
             if Experimental.enabled {

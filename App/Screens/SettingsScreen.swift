@@ -91,7 +91,7 @@ struct SettingsScreen: View {
                     NavigationLink {
                         LookListScreen()
                     } label: {
-                        LabeledContent("写り", value: "\(BodyLook.allCases.count - (Experimental.enabled ? 0 : BodyLook.films.count) + LensLook.allCases.count) 種類")
+                        LabeledContent("写り", value: "\(BodyLook.allCases.count - (Experimental.enabled ? 0 : BodyLook.films.count) + LensLook.allCases.count - (Experimental.enabled ? 0 : LensLook.computedLenses.count)) 種類")
                     }
                     // 構図の線と枠（F32、S-12）。いままでの「グリッド」の行と入れ替え。右に選んでいる線の名前
                     NavigationLink {

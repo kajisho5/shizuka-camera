@@ -242,7 +242,7 @@ enum LookBokeh {
 
     // MARK: 奥行きを読む
 
-    private static func analyze(_ request: Request) -> Analysis? {
+    static func analyze(_ request: Request) -> Analysis? {
         guard let map = DepthMap(request.depth) else { return nil }
         // ピントの位置：タップした点 → いちばん大きい顔 → 中央
         var focus: Double?
