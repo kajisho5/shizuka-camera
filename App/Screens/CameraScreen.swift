@@ -386,7 +386,11 @@ struct CameraScreen: View {
     private func topBar(compact: Bool) -> some View {
         ZStack {
             if compact {
-                topRow(compact: true, label: false, aspect: true)
+                // 狭い幅でも、入りきらないときは縦横比のボタンを先に外す（オンのボタンを外に出すと幅が増えるため。A11）
+                ViewThatFits(in: .horizontal) {
+                    topRow(compact: true, label: false, aspect: true)
+                    topRow(compact: true, label: false, aspect: false)
+                }
             } else {
                 // 入りきらないときは、つぶれた部品を出さずに「無音」の文字 → 縦横比のボタン → ボタンをまとめる、の順に外す
                 // （縦横比は記録形式のシートでも変えられる。ビルド 77 でフィルムを選ぶと縦横比のボタンが空のカプセルになった）
@@ -558,8 +562,23 @@ struct CameraScreen: View {
     private func topButtons(compact: Bool) -> some View {
         HStack(spacing: compact ? 8 : 12) {
             if compact && [showsTimerButton, showsDualButton, showsTorchButton].filter({ $0 }).count >= 2 {
-                // 狭い画面では、タイマー・同時・ライトを 1 つのメニューにまとめる（U1）
-                quickMenu
+                // 狭い画面では、タイマー・同時・ライトを 1 つのメニューにまとめる（U1）。
+                // オンのものだけは外に出して、どれがオンかを見えるようにする（タイマーは秒数つき。A11）
+                let dualOn = isVideo ? settings.dual : settings.dualPhoto
+                let timerOut = showsTimerButton && settings.timer > 0
+                let dualOut = showsDualButton && dualOn
+                let torchOut = showsTorchButton && model.cam.torchOn
+                if timerOut { timerOnButton }
+                if dualOut {
+                    roundButton(symbol: "pip", on: true, label: "同時", value: "オン") { model.toggleDual() }
+                }
+                if torchOut {
+                    roundButton(symbol: "flashlight.on.fill", on: true, label: "ライト", value: "オン") { model.toggleTorch() }
+                }
+                // 全部を外に出したときは、メニューに残るものが無いので出さない
+                if (showsTimerButton && !timerOut) || (showsDualButton && !dualOut) || (showsTorchButton && !torchOut) {
+                    quickMenu
+                }
             } else if model.permission != .denied && !isDocument {
                 // パノラマ（F45）は押してから動かして撮るので、タイマーを使わない
                 if !isVideo && !model.panoramaOn {
@@ -594,10 +613,30 @@ struct CameraScreen: View {
         }
     }
 
-    /// タイマー・同時・ライトをまとめたメニュー（狭い画面だけ。U1）。どれかがオンなら白地に黒
+    /// オンのタイマー（狭い画面で外に出す。A11）。丸の中に秒数を出す。押すと次の秒数へ（10 秒の次はオフ）
+    private var timerOnButton: some View {
+        Button {
+            settings.nextTimer()
+            model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
+        } label: {
+            Text("\(settings.timer)")
+                .font(.system(size: 16, weight: .bold).monospacedDigit())
+                .foregroundStyle(Color.black)
+                .rotatesWithDevice()
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Theme.ink))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("タイマー")
+        .accessibilityValue("\(settings.timer) 秒")
+        .accessibilityShowsLargeContentViewer { Label("タイマー \(settings.timer) 秒", systemImage: "timer") }
+    }
+
+    /// タイマー・同時・ライトをまとめたメニュー（狭い画面だけ。U1）。オンのものは外にも出す（A11）ので、メニューは白くしない
     private var quickMenu: some View {
         let dualOn = isVideo ? settings.dual : settings.dualPhoto
-        let anyOn = (showsTimerButton && settings.timer > 0) || (showsDualButton && dualOn) || (showsTorchButton && model.cam.torchOn)
         var values: [String] = []
         if showsTimerButton { values.append("タイマー " + (settings.timer > 0 ? "\(settings.timer) 秒" : "オフ")) }
         if showsDualButton { values.append("同時 " + (dualOn ? "オン" : "オフ")) }
@@ -629,10 +668,10 @@ struct CameraScreen: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(anyOn ? Color.black : Theme.ink)
+                .foregroundStyle(Theme.ink)
                 .rotatesWithDevice()
                 .frame(width: 40, height: 40)
-                .camGlass(Circle(), fill: anyOn ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
+                .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -754,7 +793,8 @@ struct CameraScreen: View {
                     AspectMask(aspect: settings.aspect).allowsHitTesting(false)
                 }
                 // 構図の線と枠（F32）。書類では出さない。縦横比で切り抜くあいだ、線は切り抜きの内側に描き、枠は出さない
-                if !isDocument && !magnify && !model.quadRunning && (settings.grid || settings.guideFrame != .off) {
+                // パノラマ（F45）のあいだは、真ん中の帯と重なるので線と枠・水準器を出さない（A10）
+                if !isDocument && !magnify && !model.quadRunning && !panoramaShown && (settings.grid || settings.guideFrame != .off) {
                     let cropped = showsAspect && settings.aspect != .r4x3
                     GuideOverlay(line: settings.grid ? settings.guideLine : nil, turn: settings.guideTurn,
                                  frame: cropped || settings.guideFrame.isSocial ? .off : settings.guideFrame,
@@ -779,7 +819,7 @@ struct CameraScreen: View {
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
                 }
-                if settings.level && !isDocument && !magnify {
+                if settings.level && !isDocument && !magnify && !panoramaShown {
                     // 傾きは毎秒 30 回変わるので、小さな部品の中で読む（カメラ画面の全体を作り直さない。C4）
                     LevelReader(level: level) { l in
                         if !l.flat {
@@ -789,7 +829,7 @@ struct CameraScreen: View {
                         }
                     }
                 }
-                if model.panoramaStatus != nil || (model.panoramaOn && model.cam.running) {
+                if panoramaShown {
                     // パノラマ（F45）：プレビューの真ん中の細長い帯に、つないだ画と動かす向きの矢印（上下のずれに付いて動く）
                     PanoramaGuide(status: model.panoramaStatus, bandWidth: (size.width * 0.72).rounded(),
                                   hintWidth: max(size.width - 48, 0))
@@ -860,7 +900,7 @@ struct CameraScreen: View {
                         }
                         .padding(.horizontal, 12)
                     } else if isVideo && model.cam.lutMonitorFailed {
-                        WarnBand(text: "この記録形式では、LUT を表示だけに当てられません。記録は Log のままです")
+                        WarnBand(text: "LUT を表示に当てられません。記録は Log です")
                     }
                     if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil {
                         FalseColorLegend()
@@ -901,25 +941,31 @@ struct CameraScreen: View {
                         // 写真アプリへの保存を断られていると、撮っても残らない。撮る前に気づけるように出し続ける（A5）
                         SaveDeniedBand(open: model.openSystemSettings)
                     }
+                    if let f = model.failure {
+                        // 失敗の知らせ（A7）：時間で消さず、次の知らせにも上書きされない。閉じるまで残す
+                        FailureBand(text: f) { model.clearFailure() }
+                    }
                     if let why = model.cam.interruption, !model.cam.running {
                         // 着信・ほかのアプリ・画面の分割・熱で止まったとき、プレビューが止まった理由を出す（中断が終われば消える）
                         WarnBand(text: why)
                     }
                     if let m = model.lowSpaceMinutes, isVideo {
-                        WarnBand(text: m > 0 ? "空き容量が少なくなっています　残り約 \(m) 分" : "空き容量が少なくなっています　残り 1 分未満")
+                        WarnBand(text: m > 0 ? "空きが少ない　残り約 \(m) 分" : "空きが少ない　残り 1 分未満")
                     }
                     // 録画中は写りを変えない（軽くしない）ので、待機中だけ出す
                     if model.cam.hot && model.lookActive && !model.cam.recording {
-                        WarnBand(text: "端末が熱くなっています。写りを一時的に軽くしています")
+                        WarnBand(text: "熱いので、写りを軽くしています")
                     } else if model.cam.hot && model.cam.recording {
                         // 録画中に熱くなったら、止まる前に知らせる（止まったときはそこまでを保存して「録画を止めました」を出す）
-                        WarnBand(text: "端末が熱くなっています。録画が止まることがあります")
+                        WarnBand(text: "熱いので、録画が止まることがあります")
                     }
                     if model.cam.locked {
-                        chip(Label("AE/AF ロック", systemImage: "lock.fill"))
+                        // おまかせはやさしい言葉、プロはカメラの用語（A21）
+                        chip(Label(model.proActive ? "AE/AF ロック" : "ピントと明るさを固定", systemImage: "lock.fill"))
                     }
-                    if let t = portraitHint {
-                        chip(Text(t))
+                    if let t = portraitHint, model.notice == nil {
+                        // 出たまま残さない：文が替わるたびに 4 秒だけ出す（A9）。理由は「写り」の帯の説明の行でも読める
+                        BriefChip(key: t, seconds: 4) { chip(Text(t)) }
                     }
                     // 構図のアドバイス（F47）：1 つだけ、少しのあいだ出して消える
                     ZStack {
@@ -1184,6 +1230,9 @@ struct CameraScreen: View {
         isVideo && model.lookSelection.date && !model.dualRunning && !(lookOpen && showsLook) && model.cam.running
     }
 
+    /// パノラマ（F45）の帯をプレビューの真ん中に出している
+    private var panoramaShown: Bool { model.panoramaStatus != nil || (model.panoramaOn && model.cam.running) }
+
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
     /// プロのあいだは常に出す（設定の「数値を表示」はおまかせのときだけ効く。docs/06 §7.3）
     private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
@@ -1215,20 +1264,29 @@ struct CameraScreen: View {
     /// 画面のボケは粗い奥行きで計算した目安で、撮った写真とは境目が少し違う（docs/02 F19）。出せないときは理由を添える
     private var portraitHint: String? {
         guard model.cam.portrait, model.cam.running, model.countdown == nil else { return nil }
-        if !model.cam.depth { return "奥行きを取れません。背景のボケなしで撮ります" }
+        if !model.cam.depth { return "奥行きを取れません。ボケなしで撮ります" }
         if !model.lookAllowed || model.lookSelection.lens == nil { return "「写り」でレンズを選ぶと、背景がぼけます" }
         switch model.cam.bokehPreview {
-        case .on: return "画面のボケは目安です。写真では境目が細かくなります"
-        case .hot: return "撮ると背景がぼけます（熱いので画面には出しません）"
-        case .slow: return "撮ると背景がぼけます（重いので画面には出しません）"
-        case .noDepth: return "撮ると背景がぼけます（画面には、奥行きが届くと出ます）"
-        case .none, .failed: return "撮ると背景がぼけます（画面には出ません）"
+        case .on: return "画面のボケは目安です"
+        case .hot, .slow, .noDepth, .none, .failed: return "撮ると背景がぼけます"
+        }
+    }
+
+    /// ポートレートで奥行きを取れているとき、画面のボケの様子（「写り」の帯の説明の行に添える。A9）
+    private var bokehPreviewNote: String? {
+        guard model.lookSelection.lens != nil else { return "レンズを選ぶと、背景がぼけます" }
+        switch model.cam.bokehPreview {
+        case .on: return "画面のボケは目安で、写真では境目が細かくなります"
+        case .hot: return "熱いので、ボケは画面に出しません（写真には付きます）"
+        case .slow: return "重いので、ボケは画面に出しません（写真には付きます）"
+        case .noDepth: return "画面のボケは、奥行きが届くと出ます（写真には付きます）"
+        case .none, .failed: return "ボケは画面に出ません（写真には付きます）"
         }
     }
 
     /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）
     private var lensNote: String? {
-        if model.cam.portrait { return model.cam.depth ? nil : "奥行きを取れないので、背景のボケは付きません" }
+        if model.cam.portrait { return model.cam.depth ? bokehPreviewNote : "奥行きを取れないので、背景のボケは付きません" }
         if model.cam.cinematic {
             // ボケの形はカメラが決める（レンズごとの形にはならない）。量だけがレンズの絞り値で変わる
             guard let f = model.cam.cinematicAperture else { return "背景のボケの量は、この機種では変えられません" }
@@ -1239,12 +1297,18 @@ struct CameraScreen: View {
     }
 
     private func chip<Content: View>(_ content: Content) -> some View {
+        // 角丸の四角・最大 2 行・左右に 16pt の余白（長い文でも端が切れない。A7）
         content
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Theme.ink)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 30)
-            .camGlass(Capsule())
+            .camGlass(RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 16)
     }
 
     /// 撮れたときの合図。視差効果を減らす設定では、暗くする代わりに枠を一瞬出す（design-spec §5）。
@@ -1267,10 +1331,39 @@ struct CameraScreen: View {
     private var modeRow: some View {
         ViewThatFits(in: .horizontal) {
             modeItems
-            ScrollView(.horizontal, showsIndicators: false) {
-                modeItems
+            // 入りきらないときは、選んでいるモードを真ん中へ送り、両端を薄くして続きがあることを見せる（A12）
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    modeItems
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06),
+                                             .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .onAppear { proxy.scrollTo(selectedModeTitle, anchor: .center) }
+                .onChange(of: selectedModeTitle) { _, title in
+                    if reduceMotion {
+                        proxy.scrollTo(title, anchor: .center)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(title, anchor: .center) }
+                    }
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    /// いま選んでいるモードの名前（モードの列の id）
+    private var selectedModeTitle: String {
+        if isDocument { return "書類" }
+        if model.portraitOn { return "ポートレート" }
+        if model.panoramaOn { return "パノラマ" }
+        guard isVideo else { return "写真" }
+        switch settings.videoKind {
+        case .normal: return "ビデオ"
+        case .slow: return "スロー"
+        case .timelapse: return "タイムラプス"
+        case .spatial: return "空間ビデオ"
+        case .cinematic: return "シネマティック"
         }
     }
 
@@ -1325,6 +1418,7 @@ struct CameraScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .id(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityHint("モードを切り替えます")
@@ -1898,12 +1992,16 @@ private struct WarnBand: View {
     @Environment(\.hapticsMuted) private var recording
 
     var body: some View {
+        // 2 行になっても形が崩れないよう、角丸の四角にする（A8）
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Color.black)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 32)
-            .background(Capsule().fill(Theme.warn))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.warn))
             .padding(.horizontal, 16)
             // 出たとき・文が変わったときに VoiceOver で読む（U9）
             .onAppear { announce(text) }
@@ -1913,6 +2011,63 @@ private struct WarnBand: View {
     private func announce(_ t: String) {
         guard !recording, UIAccessibility.isVoiceOverRunning else { return }
         UIAccessibility.post(notification: .announcement, argument: t)
+    }
+}
+
+/// 失敗の知らせの帯（A7）。注意の帯と同じ琥珀。時間では消さず、右の「×」で閉じる。読み上げは CameraModel.show(failure:) がする
+private struct FailureBand: View {
+    let text: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 14)
+                .padding(.vertical, 8)
+            Spacer(minLength: 0)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("知らせを閉じる")
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Color.black)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.warn))
+        .padding(.horizontal, 16)
+    }
+}
+
+/// 少しのあいだだけ出して消える部品（A9）。key が替わるたびに出し直す。出たときに VoiceOver で読む（録画中は読まない。U9）
+private struct BriefChip<Content: View>: View {
+    let key: String
+    let seconds: Double
+    @ViewBuilder let content: Content
+    @State private var visible = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hapticsMuted) private var recording
+
+    var body: some View {
+        ZStack {
+            if visible {
+                content.transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: visible)
+        .task(id: key) {
+            visible = true
+            if !recording, UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: key)
+            }
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { visible = false }
+        }
     }
 }
 
@@ -1962,7 +2117,9 @@ private struct SaveDeniedBand: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Label("写真アプリに保存する許可がありません", systemImage: "exclamationmark.triangle.fill")
+            // 設計書の文（design-spec §2）。393pt でも 1 行に収まる長さ（A8）
+            Label("写真に保存できません", systemImage: "exclamationmark.triangle.fill")
+                .lineLimit(1)
                 .padding(.leading, 14)
             Button("設定アプリを開く", action: open)
                 .underline()

@@ -36,9 +36,9 @@ final class PhotoLibrary: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .notAllowed:
-                return "写真アプリに保存する許可がありません。設定アプリ→Sotto→写真で許可してください。"
+                return "写真に保存できません。設定アプリ→Sotto→写真で許可してください。"
             case .videoKept(notAllowed: true):
-                return "写真アプリに保存する許可がありません。ビデオはファイルアプリの「Sotto」に残しました。設定アプリ→Sotto→写真で許可してください。"
+                return "写真に保存できません。ビデオはファイルアプリの「Sotto」に残しました。設定アプリ→Sotto→写真で許可してください。"
             case .videoKept(notAllowed: false):
                 return "写真アプリに入れられませんでした。ビデオはファイルアプリの「Sotto」→「\(PhotoLibrary.rescueFolder)」にあります。"
             case .videoLost(notAllowed: true):
@@ -62,7 +62,7 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 写真アプリに入れられなかったビデオを残す、ファイルアプリの「Sotto」の中のフォルダ（許可がないときは「Sotto」の直下）
     static let rescueFolder = "保存できなかったビデオ"
     /// 写真を写真アプリに保存できなかったときの知らせ
-    static let photoFailedText = "写真アプリに保存できませんでした。空き容量を確かめてください。"
+    static let photoFailedText = "写真に保存できませんでした。空き容量を確かめてください。"
 
     // MARK: - 許可
 

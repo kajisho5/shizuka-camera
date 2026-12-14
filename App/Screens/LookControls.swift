@@ -100,7 +100,8 @@ struct LookStrip: View {
     }
 
     private func detail(_ l: LensLook) -> String {
-        if bokeh { return l.detail }
+        // ポートレートでは、画面のボケの様子を添える（プレビューのチップは 4 秒で消えるので、理由はここで読める。A9）
+        if bokeh { return lensNote.map { l.detail + "。" + $0 } ?? l.detail }
         return lensNote.map { l.detailWithoutDepth + "。" + $0 } ?? l.detailWithoutDepth
     }
 
@@ -116,7 +117,7 @@ struct LookStrip: View {
         if lensSide {
             // レンズ（計算）F71 のプレビューは近似（撮ったあとに光線を追った表で計算する）
             if let l = look.lens, l.computed != nil { return detail(l) + "。プレビューは目安です" }
-            return look.lens.map(detail) ?? "レンズの写りを当てません"
+            return look.lens.map(detail) ?? (bokeh ? lensNote.map { "レンズの写りを当てません。" + $0 } : nil) ?? "レンズの写りを当てません"
         }
         // フィルム（F70）のプレビューは、撮ったあとの現像の目安（画面のコマから計算するため）
         if let b = look.body, b.film != nil { return b.detail + "。プレビューは目安です" }
