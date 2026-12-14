@@ -5,6 +5,7 @@
 - F67 書類を撮ったあとに直す（四隅・回転・仕上げ・撮り直し・文字を検索できる PDF。App/Camera/DocumentEdit.swift・App/Screens/DocumentEditScreen.swift）：実装した。実機では何も確かめていない。docs/03 の P133〜P139。
 - サイト：おまかせと Pro の LP・ヘルプ・英語版（site/src/build.py で site/public を作る）。
 - 2026-12-12：アプリ名を「Sotto」に変えた（利用者の決定）。画面・ホーム画面・サイトの表示を直した。リポジトリ名と Bundle ID は shizuka-camera のまま。サイトの住所は 2026-12-12 に sotto.seventh-well.com へ移した（旧 shizuka-camera.seventh-well.com は 301 で転送）。詳細は docs/05 §2。
+- 2026-12-14 画面の監査の直し（docs/07 の A1〜A17・A20〜A22 と B1〜B5：モードの列を 4 つに、記録形式のシートを 3 つの組に、写りと LUT の帯を 3 行に、プロの数値の帯を 1 行に、横に持ったプロの表示）：実装した。実機では何も確かめていない。画面の決まりは design-spec §11、確かめることは docs/03 の P284〜P300。
 
 ## 今どこか（2026-12-10）
 

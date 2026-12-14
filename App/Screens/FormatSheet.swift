@@ -518,7 +518,7 @@ struct FormatSheet: View {
             return "ロック画面から開いたときは、写り・LUT・4:3 以外の縦横比で撮る写真を \(megapixels)MP で記録します。24MP・48MP で撮るには、ロックを外してアプリを開いてください。"
         }
         if cam.front {
-            return "前面カメラは \(megapixels)MP で記録します。24MP・48MP は背面カメラで選べます。"
+            return "前のカメラは \(megapixels)MP で記録します。24MP・48MP は後ろのカメラで選べます。"
         }
         if cam.photoOptions.isEmpty {
             return "この機種では \(megapixels)MP で記録します。"
@@ -675,8 +675,8 @@ struct FormatSheet: View {
                     Text("画の大きさ")
                 } footer: {
                     Text(settings.videoKind == .slow
-                         ? "スローは 1080p・240fps で、背面のカメラで録ります。"
-                         : "空間ビデオは 1080p・30fps で、背面の 2 つのカメラを使って録ります。空間ビデオに対応した機器で立体で見られます。iPhone を横に持って録ってください。")
+                         ? "スローは 1080p・240fps で、後ろのカメラで録ります。"
+                         : "空間ビデオは 1080p・30fps で、後ろの 2 つのカメラを使って録ります。空間ビデオに対応した機器で立体で見られます。iPhone を横に持って録ってください。")
                         .foregroundStyle(Theme.secondaryText)
                 }
                 fixedFileSection(why: settings.videoKind == .slow ? "スローは SDR の HEVC だけです。" : "空間ビデオは SDR の HEVC だけです。")

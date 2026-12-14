@@ -98,7 +98,7 @@ struct DocumentEditScreen: View {
                         Button(role: .destructive) {
                             confirmDelete = true
                         } label: {
-                            Label("このページを消す", systemImage: "trash")
+                            Label("このページを削除", systemImage: "trash")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -111,17 +111,17 @@ struct DocumentEditScreen: View {
                         .disabled(page == nil || loadFailed)
                 }
             }
-            .confirmationDialog("このページをまとめから消しますか", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("消す", role: .destructive) {
+            .confirmationDialog("このページをまとめから削除しますか", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("削除", role: .destructive) {
                     doc.remove(pageID)
                     dismiss()
                 }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("写真アプリに保存した写真は消しません。")
+                Text("写真アプリに保存した写真は削除しません。")
             }
-            .confirmationDialog("直したところを捨てますか", isPresented: $confirmCancel, titleVisibility: .visible) {
-                Button("捨てる", role: .destructive) { dismiss() }
+            .confirmationDialog("変更を捨てますか", isPresented: $confirmCancel, titleVisibility: .visible) {
+                Button("変更を捨てる", role: .destructive) { dismiss() }
                 Button("直しを続ける", role: .cancel) {}
             } message: {
                 Text("このページは開く前のままになります。")

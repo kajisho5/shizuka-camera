@@ -709,7 +709,7 @@ struct ProStrip: View {
         let current = manual.duration ?? reading?.duration ?? stops.first ?? 0
         let i = ProRuler.nearestRatio(current, in: stops)
         return ProStripCard(title: "シャッター速度", value: ProStops.shutterText(current),
-                            note: ranges.exposure ? "手動のあいだは複数枚の合成が効きません" : "このカメラでは明るさを手動にできません",
+                            note: ranges.exposure ? "手動のあいだは複数枚の合成が効きません" : "このカメラでは露出を手動にできません",
                             close: close) {
             autoSwitch("シャッター速度", auto: manual.duration == nil, usable: ranges.exposure && !stops.isEmpty,
                        toAuto: { setShutter(nil) }, toManual: { if !stops.isEmpty { setShutter(stops[i]) } })
@@ -738,7 +738,7 @@ struct ProStrip: View {
         let shown = current.isFinite ? Int(current.rounded()) : 0
         let note: String
         if !ranges.exposure || angles.isEmpty {
-            note = "このカメラでは明るさを手動にできません"
+            note = "このカメラでは露出を手動にできません"
         } else {
             let a = angles[i]
             let per = Int((360 * rate / a).rounded())
@@ -769,7 +769,7 @@ struct ProStrip: View {
         let i = ProRuler.nearestRatio(current, in: stops)
         let note: String
         if !ranges.exposure {
-            note = "このカメラでは明るさを手動にできません"
+            note = "このカメラでは露出を手動にできません"
         } else if manual.duration == nil {
             note = fps == nil ? "シャッター速度は自動で合わせます（片方だけ手動）" : "シャッター角度は自動で合わせます（片方だけ手動）"
         } else {
@@ -798,7 +798,7 @@ struct ProStrip: View {
         let tint = manual.kelvin != nil ? manual.tint : 0
         let ti = ProRuler.nearest(tint, in: tints)
         return ProStripCard(title: "ホワイトバランス", value: nil,
-                            note: ranges.whiteBalance ? nil : "このカメラでは色を手動にできません", close: close) {
+                            note: ranges.whiteBalance ? nil : "このカメラではホワイトバランスを手動にできません", close: close) {
             // 手動にすると、いまの色で固定する（以前の「いまの色で固定」と同じ）
             autoSwitch("ホワイトバランス", auto: manual.kelvin == nil, usable: ranges.whiteBalance,
                        toAuto: { setWB(nil, 0) }, toManual: { lockWB() })

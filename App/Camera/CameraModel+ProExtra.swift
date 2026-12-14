@@ -25,7 +25,7 @@ extension CameraModel {
     func setOrientationLock(_ on: Bool) {
         guard proActive else { return }
         engine.setOrientationLock(on)
-        show(notice: on ? "撮る向きを固定しました" : "撮る向きの固定を外しました", seconds: 2)
+        show(notice: on ? "向きを固定しました" : "向きの固定を外しました", seconds: 2)
     }
 
     /// 録画中に画面を暗くする（F33）

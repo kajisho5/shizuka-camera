@@ -61,7 +61,7 @@ struct DocumentReviewScreen: View {
                 }
             }
             .confirmationDialog("PDF にしていないページがあります", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("破棄", role: .destructive) { finish() }
+                Button("削除", role: .destructive) { finish() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
                 Text(doc.pages.allSatisfy(\.saved)
