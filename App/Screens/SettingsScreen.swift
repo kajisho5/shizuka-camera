@@ -287,7 +287,6 @@ extension SettingsScreen {
 }
 
 /// 設定の画面のあいだで分け合う知らせ（撮影場所の許可が無い）
-@MainActor
 @Observable
 final class SettingsNotes {
     var locationRefused = false
