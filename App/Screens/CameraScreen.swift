@@ -402,7 +402,7 @@ struct CameraScreen: View {
                 }
             }
             if isDocument && model.permission == .allowed {
-                Picker("撮り方", selection: $settings.docAuto) {
+                Picker("シャッター", selection: $settings.docAuto) {
                     Text("自動").tag(true)
                     Text("手動").tag(false)
                 }

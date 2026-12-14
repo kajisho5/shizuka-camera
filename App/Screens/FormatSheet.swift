@@ -3,13 +3,18 @@ import SwiftUI
 
 /// S-03 記録形式（シート）。選んだ瞬間に効くので「完了」は置かない（design-spec §2）。
 /// 機種が対応しない形式は行ごと出さない（F13：押せないのではなく出ない）。
-/// 写真は解像度・形式（HEIF／ProRAW）・縦横比・撮り方（1 枚／連写）。ビデオは解像度・フレームレート・色。
+/// どのモードでも同じ 3 つの組で出す（B3）：画の大きさ（解像度・フレームレート・縦横比）／ファイル（形式・色）／枚数と重ね方（写真だけ）。
+/// 選べない組は消さずに、決まっている値と理由を 1 行で出す。
 struct FormatSheet: View {
     @Bindable var model: CameraModel
     @Bindable var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     /// 選んだことで外れたもの（ProRAW・夜など）を、注記の頭に 1 行出す（A4。黙って外さない）
     @State private var dropped: String?
+    /// 最初のページの中身の高さ（上の帯を含む）。短いときは中身の高さで開き、長いときは最初から大きく開く（B3）
+    @State private var contentHeight: CGFloat = 0
+    /// この高さまでは「短い」とみなして、中身の高さで開く
+    private static let shortLimit: CGFloat = 520
 
     var body: some View {
         NavigationStack {
@@ -19,6 +24,11 @@ struct FormatSheet: View {
                 } else {
                     photoForm
                 }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded()
+            } action: { _, h in
+                contentHeight = h
             }
             .navigationTitle(settings.mode == .video ? "ビデオの記録形式" : "写真の記録形式")
             .navigationBarTitleDisplayMode(.inline)
@@ -33,212 +43,285 @@ struct FormatSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
+    }
+
+    /// 中身が短いときは中身の高さ（と大）、長いときは大だけ。測る前は、種類から見当を付ける
+    private var detents: Set<PresentationDetent> {
+        if contentHeight > 0 {
+            return contentHeight <= Self.shortLimit ? [.height(contentHeight), .large] : [.large]
+        }
+        let short = settings.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)
+        return short ? [.medium, .large] : [.large]
+    }
+
+    /// 1 つの組の中に 2 つ以上の選び方を並べるときの、小さい見出しつきの行（見出しは読み上げない。選ぶ部品が同じ名前を持つ）
+    func captioned<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+                .accessibilityHidden(true)
+            content()
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: - 写真
 
     var cam: CameraState { model.cam }
 
+    // 部品は小さく分ける（型の確認が終わらなくなるのを避ける）
     private var photoForm: some View {
         List {
-            if model.quadAvailable {
-                // 写真の同時の撮り方（F48 の小窓・F68 のカメラごと）。カメラごとは機種が対応する確認用のビルドだけ
-                let lenses = model.quadLenses
-                let usable = QuadCamera.usable(lenses)
-                Section {
-                    row(title: "小窓", detail: "後ろの画に前の小窓を重ねた 1 枚", selected: !model.quadOn) {
-                        model.setQuad(false)
-                    }
-                    row(title: "カメラごと",
-                        detail: usable == .ok ? "\(QuadCamera.label(lenses))で 1 枚ずつ（\(lenses.count) 枚）" : "選んだ組は使えません：\(usable.text)",
-                        selected: model.quadOn) {
-                        model.setQuad(true)
-                    }
-                    .disabled(usable != .ok || model.recordBusy)
-                } header: {
-                    Text("同時")
-                } footer: {
-                    Text("カメラごとは、1 回押すと下で選んだカメラで同時に撮り、カメラごとに 1 枚ずつ保存します。いくつものカメラを同時に動かすので、1 枚の大きさは小さくなります（プレビューのコマから作ります）。試験中の機能です。")
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                Section {
-                    ForEach(QuadCamera.Lens.allCases, id: \.rawValue) { lens in
-                        quadLensRow(lens, in: lenses)
-                    }
-                } header: {
-                    Text("カメラごとに使うカメラ")
-                } footer: {
-                    Text("2〜4 つ選べます。この機種で同時に使えない組み合わせは選べず、理由を出します。")
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
+            photoQuadSections
+            photoSizeSection
+            photoFileSection
+            photoShootSection
+        }
+    }
+
+    /// 写真の同時の撮り方（確認用のビルドで、対応する機種だけ）
+    @ViewBuilder
+    private var photoQuadSections: some View {
+        if model.quadAvailable {
+            // 写真の同時の撮り方（F48 の小窓・F68 のカメラごと）。カメラごとは機種が対応する確認用のビルドだけ
+            let lenses = model.quadLenses
+            let usable = QuadCamera.usable(lenses)
             Section {
-                if model.dualPhotoOn {
-                    // 前後同時（F48）：後ろのカメラのコマの中央 3:4 を土台にした合成を、縦横比で切り抜いて保存する
-                    fixedRow(title: cam.formatLabel, detail: cam.photoWidth > 0 ? "\(cam.photoWidth) × \(cam.photoHeight)" : "準備中")
-                } else if model.panoramaOn {
-                    // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
-                    fixedRow(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで")
-                } else if model.allLensesWanted {
-                    // 全レンズ（F55）：まとめたカメラの機種の標準の大きさで、レンズごとに 1 枚ずつ
-                    fixedRow(title: "HEIF 全レンズ",
-                        detail: cam.allLenses ? "\(cam.allLensesCount) 枚・\(cam.photoWidth) × \(cam.photoHeight) まで" : "準備中")
-                } else if model.framePhotoOn {
-                    // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
-                    fixedRow(title: "\(model.framePhotoName ?? "") HEIF",
-                        detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中")
-                } else if model.filmActive {
-                    // フィルム（F70）：ProRAW で撮って現像し、HEIF（Display P3）で保存する。48MP は選んでいて撮れる機種だけ
-                    row(title: "フィルム 標準", detail: "ProRAW 12MP から現像", selected: settings.photoResolution != .mp48) {
-                        settings.photoResolution = .mp24
-                    }
-                    if cam.photoOptions.contains(.mp48) {
-                        let d = PhotoResolution.mp48.dimensions
-                        row(title: "フィルム 48MP", detail: "\(d.width) × \(d.height)・現像に時間がかかります", selected: settings.photoResolution == .mp48) {
-                            settings.photoResolution = .mp48
-                        }
-                    }
-                } else if let era = model.eraPhotoSize {
-                    // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
-                    fixedRow(title: era.label, detail: "\(era.width) × \(era.height)")
-                } else if cam.portrait && cam.portrait48Available {
-                    // ポートレート：奥行きつきで 48MP を撮れるカメラでは、標準の大きさと 48MP を選べる（F19）
-                    row(title: "HEIF 標準", detail: cam.portrait48 ? "奥行きを確実に取れる大きさ" : "\(cam.photoWidth) × \(cam.photoHeight)",
-                        selected: !cam.portrait48) {
-                        settings.portrait48 = false
-                    }
-                    let d = PhotoResolution.mp48.dimensions
-                    row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
-                        settings.portrait48 = true
-                    }
-                } else if let lens = cam.pro.lens {
-                    // プロ（F21）：レンズ 1 本で撮るので、24MP（まとめたカメラの後から仕上げる方式）は使わない。
-                    // そのレンズが 48MP を出せるときだけ 48MP を選べる
-                    // RAW（合成なし）は機種の標準の大きさだけ（48MP の設定は使わない）
-                    let bayer = formatBinding.wrappedValue == .bayer
-                    if cam.pro.photo48Available && !bayer {
-                        let d = PhotoResolution.mp48.dimensions
-                        row(title: "\(kindName) 48MP", detail: "\(d.width) × \(d.height)・\(lens.name)",
-                            selected: settings.proPhoto48) {
-                            settings.proPhoto48 = true
-                        }
-                    }
-                    row(title: "\(kindName) 標準", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)・\(lens.name)" : "機種の標準の大きさ",
-                        selected: bayer || !settings.proPhoto48 || !cam.pro.photo48Available) {
-                        settings.proPhoto48 = false
-                    }
-                } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
-                    // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
-                    fixedRow(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)")
-                } else {
-                    ForEach(cam.photoOptions) { r in
-                        if r == .mp24 && model.rawOn {
-                            // ProRAW は 24MP（後から仕上げる方式）と組めず機種の標準（12MP）で撮るので、24MP の行の代わりに出す（B8）
-                            row(title: "ProRAW 12MP", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)" : "機種の標準の大きさ",
-                                selected: cam.photoResolution == nil) {
-                                settings.photoResolution = .mp24
-                            }
-                        } else {
-                            row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
-                                selected: cam.photoResolution == r) {
-                                settings.photoResolution = r
-                            }
-                        }
-                    }
+                row(title: "小窓", detail: "後ろの画に前の小窓を重ねた 1 枚", selected: !model.quadOn) {
+                    model.setQuad(false)
                 }
+                row(title: "カメラごと",
+                    detail: usable == .ok ? "\(QuadCamera.label(lenses))で 1 枚ずつ（\(lenses.count) 枚）" : "選んだ組は使えません：\(usable.text)",
+                    selected: model.quadOn) {
+                    model.setQuad(true)
+                }
+                .disabled(usable != .ok || model.recordBusy)
+            } header: {
+                Text("同時")
             } footer: {
-                Text(photoNote)
+                Text("カメラごとは、1 回押すと下で選んだカメラで同時に撮り、カメラごとに 1 枚ずつ保存します。いくつものカメラを同時に動かすので、1 枚の大きさは小さくなります（プレビューのコマから作ります）。試験中の機能です。")
                     .foregroundStyle(Theme.secondaryText)
             }
-            // フィルム（F70）のあいだは ProRAW の 1 枚で撮るので、食い違う選択肢（夜・形式・撮り方）を出さない（A3）
-            if model.nightChoice && !model.filmActive {
-                Section {
-                    Toggle("夜（重ね撮り）", isOn: nightBinding)
-                } footer: {
-                    Text(withDropped(nightNote, when: model.nightOn))
-                        .foregroundStyle(Theme.secondaryText)
+            Section {
+                ForEach(QuadCamera.Lens.allCases, id: \.rawValue) { lens in
+                    quadLensRow(lens, in: lenses)
                 }
+            } header: {
+                Text("カメラごとに使うカメラ")
+            } footer: {
+                Text("2〜4 つ選べます。この機種で同時に使えない組み合わせは選べず、理由を出します。")
+                    .foregroundStyle(Theme.secondaryText)
             }
-            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn && !model.dualPhotoOn && !model.filmActive {
-                Section {
-                    Picker("形式", selection: formatBinding) {
-                        Text("HEIF").tag(PhotoFileKind.heif)
-                        if cam.rawAvailable {
-                            Text("ProRAW").tag(PhotoFileKind.proRAW)
+        }
+    }
+
+    /// 画の大きさ：解像度と縦横比
+    private var photoSizeSection: some View {
+        Section {
+            if model.dualPhotoOn {
+                // 前後同時（F48）：後ろのカメラのコマの中央 3:4 を土台にした合成を、縦横比で切り抜いて保存する
+                fixedRow(title: cam.formatLabel, detail: cam.photoWidth > 0 ? "\(cam.photoWidth) × \(cam.photoHeight)" : "準備中")
+            } else if model.panoramaOn {
+                // パノラマ（F45）：高さ 1920 まで、幅は動かした分（上限 10000）
+                fixedRow(title: "パノラマ HEIF", detail: "高さ \(PanoramaStitcher.height) まで・幅 \(PanoramaStitcher.maxWidth) まで")
+            } else if model.allLensesWanted {
+                // 全レンズ（F55）：まとめたカメラの機種の標準の大きさで、レンズごとに 1 枚ずつ
+                fixedRow(title: "HEIF 全レンズ",
+                    detail: cam.allLenses ? "\(cam.allLensesCount) 枚・\(cam.photoWidth) × \(cam.photoHeight) まで" : "準備中")
+            } else if model.framePhotoOn {
+                // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する（24MP・48MP は使わない）
+                fixedRow(title: "\(model.framePhotoName ?? "") HEIF",
+                    detail: cam.nightWidth > 0 ? "\(cam.nightWidth) × \(cam.nightHeight)" : "準備中")
+            } else if model.filmActive {
+                // フィルム（F70）：ProRAW で撮って現像し、HEIF（Display P3）で保存する。48MP は選んでいて撮れる機種だけ
+                row(title: "フィルム 標準", detail: "ProRAW 12MP から現像", selected: settings.photoResolution != .mp48) {
+                    settings.photoResolution = .mp24
+                }
+                if cam.photoOptions.contains(.mp48) {
+                    let d = PhotoResolution.mp48.dimensions
+                    row(title: "フィルム 48MP", detail: "\(d.width) × \(d.height)・現像に時間がかかります", selected: settings.photoResolution == .mp48) {
+                        settings.photoResolution = .mp48
+                    }
+                }
+            } else if let era = model.eraPhotoSize {
+                // 平成デジカメ風・ガラケー風（F20）：当時の画素数で保存する
+                fixedRow(title: era.label, detail: "\(era.width) × \(era.height)")
+            } else if cam.portrait && cam.portrait48Available {
+                // ポートレート：奥行きつきで 48MP を撮れるカメラでは、標準の大きさと 48MP を選べる（F19）
+                row(title: "HEIF 標準", detail: cam.portrait48 ? "奥行きを確実に取れる大きさ" : "\(cam.photoWidth) × \(cam.photoHeight)",
+                    selected: !cam.portrait48) {
+                    settings.portrait48 = false
+                }
+                let d = PhotoResolution.mp48.dimensions
+                row(title: PhotoResolution.mp48.label, detail: "\(d.width) × \(d.height)", selected: cam.portrait48) {
+                    settings.portrait48 = true
+                }
+            } else if let lens = cam.pro.lens {
+                // プロ（F21）：レンズ 1 本で撮るので、24MP（まとめたカメラの後から仕上げる方式）は使わない。
+                // そのレンズが 48MP を出せるときだけ 48MP を選べる
+                // RAW（合成なし）は機種の標準の大きさだけ（48MP の設定は使わない）
+                let bayer = formatBinding.wrappedValue == .bayer
+                if cam.pro.photo48Available && !bayer {
+                    let d = PhotoResolution.mp48.dimensions
+                    row(title: "\(kindName) 48MP", detail: "\(d.width) × \(d.height)・\(lens.name)",
+                        selected: settings.proPhoto48) {
+                        settings.proPhoto48 = true
+                    }
+                }
+                row(title: "\(kindName) 標準", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)・\(lens.name)" : "機種の標準の大きさ",
+                    selected: bayer || !settings.proPhoto48 || !cam.pro.photo48Available) {
+                    settings.proPhoto48 = false
+                }
+            } else if cam.front || cam.photoOptions.isEmpty || cam.portrait || model.lockedStandard {
+                // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
+                fixedRow(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)")
+            } else {
+                ForEach(cam.photoOptions) { r in
+                    if r == .mp24 && model.rawOn {
+                        // ProRAW は 24MP（後から仕上げる方式）と組めず機種の標準（12MP）で撮るので、24MP の行の代わりに出す（B8）
+                        row(title: "ProRAW 12MP", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)" : "機種の標準の大きさ",
+                            selected: cam.photoResolution == nil) {
+                            settings.photoResolution = .mp24
                         }
-                        if bayerChoice {
-                            Text("Bayer RAW").tag(PhotoFileKind.bayer)
+                    } else {
+                        row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
+                            selected: cam.photoResolution == r) {
+                            settings.photoResolution = r
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                } header: {
-                    Text("形式")
-                } footer: {
-                    Text(withDropped(formatNote, when: model.rawOn || model.bayerWanted))
-                        .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if ((!model.rawOn && !model.bayerOn) || cam.portrait) && !model.panoramaOn {
-                Section {
+            // 縦横比も「画の大きさ」の組に入れる（B3）。選べないときは、決まっている値を出す
+            if let fixed = aspectFixed {
+                LabeledContent("縦横比", value: fixed.value)
+            } else {
+                captioned("縦横比") {
                     Picker("縦横比", selection: $settings.aspect) {
                         ForEach(AspectRatio.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                } header: {
-                    Text("縦横比")
-                } footer: {
-                    Text(aspectNote)
-                        .foregroundStyle(Theme.secondaryText)
                 }
             }
-            // パノラマ（B1）はここで選ぶので、パノラマのあいだも出す（ほかの撮り方へ戻れるように）
-            if (!cam.portrait && !model.nightOn && !model.dualPhotoOn && !model.filmActive) || model.panoramaOn {
-            Section {
-                // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
-                Picker("撮り方", selection: shootBinding) {
-                    Text("1 枚").tag(ShootKind.single)
-                    Text("連写").tag(ShootKind.burst)
-                    if model.nightChoice {
-                        Text("長時間露光").tag(ShootKind.longExposure)
-                        Text("ベストショット").tag(ShootKind.bestShot)
+        } header: {
+            Text("画の大きさ")
+        } footer: {
+            Text(photoNote + "\n" + (aspectFixed?.why ?? aspectNote))
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    /// ファイル：HEIF・ProRAW（・Bayer RAW）
+    private var photoFileSection: some View {
+        Section {
+            if let why = fileFixed {
+                // 選べないときも組は消さず、決まっている形式と理由を出す（B3）
+                fixedRow(title: "HEIF", detail: why)
+            } else {
+                Picker("形式", selection: formatBinding) {
+                    Text("HEIF").tag(PhotoFileKind.heif)
+                    if cam.rawAvailable {
+                        Text("ProRAW").tag(PhotoFileKind.proRAW)
                     }
-                    if allLensesChoice {
-                        Text("全レンズ").tag(ShootKind.allLenses)
-                    }
-                    if bracketChoice {
-                        Text("AE ブラケット").tag(ShootKind.bracket)
-                    }
-                    if panoramaChoice {
-                        Text("パノラマ").tag(ShootKind.panorama)
+                    if bayerChoice {
+                        Text("Bayer RAW").tag(PhotoFileKind.bayer)
                     }
                 }
-                .pickerStyle(.inline)
+                .pickerStyle(.segmented)
                 .labelsHidden()
-                if model.longExposureOn {
-                    Picker("長さ", selection: $settings.longExposureSeconds) {
-                        ForEach(AppSettings.longExposureChoices, id: \.self) { Text("\($0) 秒").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("長時間露光の長さ")
-                }
-            } header: {
-                Text("撮り方")
-            } footer: {
-                Text(withDropped(shootNote, when: model.longExposureOn || model.bestShotOn || model.allLensesWanted))
-                    .foregroundStyle(Theme.secondaryText)
             }
+        } header: {
+            Text("ファイル")
+        } footer: {
+            if fileFixed == nil {
+                Text(withDropped(formatNote, when: model.rawOn || model.bayerWanted))
+                    .foregroundStyle(Theme.secondaryText)
             }
         }
     }
 
+    /// 枚数と重ね方：1 枚・連写・夜・長時間露光・ベストショット・全レンズ・AE ブラケット・パノラマ
+    private var photoShootSection: some View {
+        Section {
+            if let why = shootFixed {
+                fixedRow(title: "1 枚", detail: why)
+            } else {
+            // 4 つ以上あるので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）。夜もこの一覧の 1 行（B3）
+            Picker("枚数と重ね方", selection: shootBinding) {
+                Text("1 枚").tag(ShootKind.single)
+                Text("連写").tag(ShootKind.burst)
+                if frameKindsChoice {
+                    Text("夜（重ね撮り）").tag(ShootKind.night)
+                    Text("長時間露光").tag(ShootKind.longExposure)
+                    Text("ベストショット").tag(ShootKind.bestShot)
+                }
+                if allLensesChoice {
+                    Text("全レンズ").tag(ShootKind.allLenses)
+                }
+                if bracketChoice {
+                    Text("AE ブラケット").tag(ShootKind.bracket)
+                }
+                if panoramaChoice {
+                    Text("パノラマ").tag(ShootKind.panorama)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            if model.longExposureOn {
+                Picker("長さ", selection: $settings.longExposureSeconds) {
+                    ForEach(AppSettings.longExposureChoices, id: \.self) { Text("\($0) 秒").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel("長時間露光の長さ")
+            }
+            }
+        } header: {
+            Text("枚数と重ね方")
+        } footer: {
+            if shootFixed == nil {
+                Text(model.nightOn ? withDropped(nightNote, when: true)
+                     : withDropped(shootNote, when: model.longExposureOn || model.bestShotOn || model.allLensesWanted))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+    }
+
+    /// 縦横比を選べないときの、決まっている値と理由。選べるときは nil
+    private var aspectFixed: (value: String, why: String)? {
+        if model.panoramaOn { return ("動かした分", "パノラマの幅は、動かした分で決まります。") }
+        if (model.rawOn || model.bayerOn) && !cam.portrait { return ("4:3", "ProRAW・Bayer RAW の縦横比は 4:3 だけです。") }
+        return nil
+    }
+
+    /// 形式（HEIF・ProRAW）を選べない理由。選べるときは nil
+    private var fileFixed: String? {
+        if model.filmActive { return "フィルムは ProRAW で撮って現像し、HEIF で保存します" }
+        if cam.portrait { return "ポートレートは HEIF だけです" }
+        if model.panoramaOn { return "パノラマは HEIF だけです" }
+        if model.dualPhotoOn { return "同時は HEIF だけです" }
+        if !cam.rawAvailable && !bayerChoice { return "このカメラは HEIF だけです" }
+        return nil
+    }
+
+    /// 枚数と重ね方を選べない理由（1 枚ずつ撮る）。選べるときは nil。パノラマはここで選ぶので、パノラマのあいだも選べる（B1）
+    private var shootFixed: String? {
+        if model.panoramaOn { return nil }
+        if model.filmActive { return "フィルムは 1 枚ずつ撮ります" }
+        if cam.portrait { return "ポートレートは 1 枚ずつ撮ります" }
+        if model.dualPhotoOn { return "同時は 1 枚ずつ撮ります" }
+        return nil
+    }
+
+    /// 夜・長時間露光・ベストショット（プレビューのコマから作る）を一覧に出すか。カーネルを読めた機種で、ロック中の拡張以外
+    private var frameKindsChoice: Bool { NightKernels.shared != nil && !model.host.locked }
+
     // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
 
     private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
-    private enum ShootKind: Hashable { case single, burst, bracket, longExposure, bestShot, allLenses, panorama }
+    private enum ShootKind: Hashable { case single, burst, night, bracket, longExposure, bestShot, allLenses, panorama }
 
     /// パノラマ（F45）を出すか：後ろのカメラだけ（C10）。ロック中の拡張では出さない。選んでいるあいだは、外せるように出す
     private var panoramaChoice: Bool { model.panoramaOn || (!model.host.locked && !settings.front && !cam.portrait) }
@@ -289,14 +372,15 @@ struct FormatSheet: View {
     private var shootBinding: Binding<ShootKind> {
         Binding {
             if model.panoramaOn { return .panorama }
+            if model.nightOn { return .night }
             if model.longExposureOn { return .longExposure }
             if model.bestShotOn { return .bestShot }
             if model.allLensesWanted { return .allLenses }
             if Experimental.enabled && !SilentFallback.framesOnly && model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
-            let heifOnly = kind == .longExposure || kind == .bestShot || kind == .allLenses
-            let name = kind == .longExposure ? "長時間露光" : kind == .bestShot ? "ベストショット" : "全レンズ"
+            let heifOnly = kind == .night || kind == .longExposure || kind == .bestShot || kind == .allLenses
+            let name = kind == .night ? "夜" : kind == .longExposure ? "長時間露光" : kind == .bestShot ? "ベストショット" : "全レンズ"
             let raw = model.rawOn ? "ProRAW" : model.bayerWanted ? "Bayer RAW" : nil
             dropped = heifOnly ? raw.map { "\(name)は HEIF だけなので、\($0) を外しました。" } : nil
             settings.burst = kind == .burst
@@ -304,38 +388,19 @@ struct FormatSheet: View {
             settings.longExposure = kind == .longExposure
             settings.bestShot = kind == .bestShot
             settings.allLenses = kind == .allLenses
-            if kind == .longExposure || kind == .bestShot || kind == .allLenses {
-                // 長時間露光・ベストショット・全レンズは HEIF だけで、夜とは同時に使わない
+            if heifOnly {
+                // 夜・長時間露光・ベストショット・全レンズは HEIF だけ
                 settings.raw = false
                 settings.proBayer = false
-                settings.night = false
             }
+            // 夜は一覧の 1 行（B3）。ほかを選んだら外れる
+            settings.night = kind == .night
             // パノラマ（B1）：モードの列にあったときと同じ道（setPanorama）で入り、ほかを選んだら出る
             if kind == .panorama { model.setPanorama() } else { model.clearPanorama() }
         }
     }
 
     // MARK: - 夜（重ね撮り。F41）
-
-    /// オンにしたら、いっしょに使えないもの（ProRAW・RAW（合成なし）・連写・ブラケット）を外す
-    private var nightBinding: Binding<Bool> {
-        Binding {
-            settings.night && model.nightAllowed
-        } set: { on in
-            let raw = model.rawOn ? "ProRAW" : model.bayerWanted ? "Bayer RAW" : nil
-            dropped = on ? raw.map { "夜は HEIF だけなので、\($0) を外しました。" } : nil
-            if on {
-                settings.raw = false
-                settings.proBayer = false
-                settings.burst = false
-                settings.bracket = false
-                settings.longExposure = false
-                settings.bestShot = false
-                settings.allLenses = false
-            }
-            settings.night = on
-        }
-    }
 
     private var nightNote: String {
         guard model.nightOn else {
@@ -413,7 +478,7 @@ struct FormatSheet: View {
 
     private var photoNote: String {
         if model.filmActive {
-            return "フィルムのあいだは ProRAW で撮り、撮ったあとに現像して HEIF で保存します（ProRAW のファイルは残しません）。現像には数秒かかり、そのあいだも撮れます。\n形式（HEIF・ProRAW）・夜・連写などは選べません。選ぶには、「写り」でフィルムを外してください。"
+            return "フィルムのあいだは ProRAW で撮り、撮ったあとに現像して HEIF で保存します（ProRAW のファイルは残しません）。現像には数秒かかり、そのあいだも撮れます。\n形式（HEIF・ProRAW）や枚数と重ね方は選べません。選ぶには、「写り」でフィルムを外してください。"
         }
         if model.quadOn {
             return "カメラごとのあいだは、それぞれのカメラのコマの中央 3:4 で 1 枚ずつ保存します（上の大きさは広角の値。広角を使わないときは最初のカメラの値で、ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
@@ -422,7 +487,7 @@ struct FormatSheet: View {
             return "同時のあいだは、後ろのカメラの画に前のカメラの小窓を重ねた 1 枚を、プレビューのコマから作って保存します。前のカメラの小窓は縦横比の枠の内側に入ります。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。上の「同時」を切ると使えます。"
         }
         if model.allLensesWanted {
-            return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、撮り方を 1 枚にすると元に戻ります。"
+            return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、「枚数と重ね方」を 1 枚にすると元に戻ります。"
         }
         if model.panoramaOn {
             return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。やめるには、下の「枚数と重ね方」でほかを選びます。"
@@ -606,12 +671,15 @@ struct FormatSheet: View {
                 videoKindSection
                 Section {
                     fixedRow(title: current.label, detail: "\(current.resolution.width) × \(current.resolution.height)・\(current.fps)fps")
+                } header: {
+                    Text("画の大きさ")
                 } footer: {
                     Text(settings.videoKind == .slow
                          ? "スローは 1080p・240fps で、背面のカメラで録ります。"
                          : "空間ビデオは 1080p・30fps で、背面の 2 つのカメラを使って録ります。空間ビデオに対応した機器で立体で見られます。iPhone を横に持って録ってください。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+                fixedFileSection(why: settings.videoKind == .slow ? "スローは SDR の HEVC だけです。" : "空間ビデオは SDR の HEVC だけです。")
                 micSection
                 destinationSection
             }
@@ -625,12 +693,15 @@ struct FormatSheet: View {
                             settings.cinematic4K = s.resolution == .uhd
                         }
                     }
+                } header: {
+                    Text("画の大きさ")
                 } footer: {
                     Text(settings.cinematicRefocus
                          ? "シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。タップでその物にピントを合わせ、長押しでその距離に固定します。"
                          : "シネマティックは、背景をぼかして録ります。30fps・SDR の HEVC です。ボケの量は「写り」のレンズで変わります（録る前だけ）。タップでその物にピントを合わせ、長押しでその距離に固定します。ぼかした画をそのまま記録するので、あとからピントを変えることはできません。")
                         .foregroundStyle(Theme.secondaryText)
                 }
+                fixedFileSection(why: "シネマティックは SDR の HEVC だけです。")
                 if cam.cinematicRefocusAvailable {
                     Section {
                         Toggle("あとからピント直し", isOn: $settings.cinematicRefocus)
@@ -662,87 +733,107 @@ struct FormatSheet: View {
     private var normalVideoForm: some View {
         Form {
             videoKindSection
-            if model.dualRunning {
-                Section {
-                    EmptyView()
-                } footer: {
-                    Text("同時撮影のあいだは SDR の HEVC だけです。1080p・30fps で、縦向きの 1 本のビデオにします。")
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            } else if model.eraSmallActive, let name = model.lookSelection.body?.name {
-                Section {
-                    EmptyView()
-                } footer: {
-                    Text("\(name)のあいだは 1080p・SDR の HEVC で記録し、見た目だけを当時の画質にします。24・30fps だけです。ほかの写りにすると、選んでいた形式に戻ります。")
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-            Section("解像度") {
-                Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
-                    ForEach(resolutions) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            if logAvailable && !model.eraSmallActive {
-                Section {
-                    Picker("形式", selection: Binding(get: { current.log }, set: { choose(log: $0) })) {
-                        Text("HEVC").tag(false)
-                        Text("ProRes Log").tag(true)
+            Section {
+                captioned("解像度") {
+                    Picker("解像度", selection: Binding(get: { current.resolution }, set: { choose(resolution: $0) })) {
+                        ForEach(resolutions) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                } header: {
-                    Text("形式")
-                } footer: {
-                    Text(current.log
-                         ? "ProRes 422 HQ・Apple Log で記録します。24・30fps だけです。ファイルがとても大きくなり、色は編集アプリで仕上げる前提の淡い色になります。写りは使えません。"
-                         : "ふだんは HEVC がおすすめです。")
-                        .foregroundStyle(Theme.secondaryText)
                 }
-            }
-            Section {
-                Picker("フレームレート", selection: Binding(get: { current.fps }, set: { choose(fps: $0) })) {
-                    ForEach(frameRates, id: \.self) { Text("\($0)").tag($0) }
+                captioned("フレームレート") {
+                    Picker("フレームレート", selection: Binding(get: { current.fps }, set: { choose(fps: $0) })) {
+                        ForEach(frameRates, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
             } header: {
-                Text("フレームレート")
+                Text("画の大きさ")
             } footer: {
-                if let note = writerRatesNote {
+                if let note = sizeNote {
                     Text(note)
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if hdrAvailable && !model.eraSmallActive && sdrOnly {
-                // 写り・LUT を当てる録画は SDR だけ（F15・F19）。HDR を選べるように見せない（B12）
-                Section {
-                    EmptyView()
-                } header: {
-                    Text("色")
-                } footer: {
-                    Text("写り・LUT を当てているあいだは SDR で録ります。外すと、選んでいた色に戻ります。")
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            } else if hdrAvailable && !model.eraSmallActive {
-                Section {
-                    Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
-                        Text("SDR").tag(false)
-                        Text("HDR").tag(true)
+            Section {
+                // 選べないときも組は消さず、決まっている値を出す（B3）。理由は下の注記
+                if logAvailable && !model.eraSmallActive && !model.dualRunning {
+                    captioned("形式") {
+                        Picker("形式", selection: Binding(get: { current.log }, set: { choose(log: $0) })) {
+                            Text("HEVC").tag(false)
+                            Text("ProRes Log").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                } header: {
-                    Text("色")
-                } footer: {
-                    Text("HDR は HLG で記録します。形式は HEVC です。")
-                        .foregroundStyle(Theme.secondaryText)
+                } else {
+                    LabeledContent("形式", value: "HEVC")
                 }
+                if hdrAvailable && !model.eraSmallActive && !sdrOnly && !model.dualRunning {
+                    captioned("色") {
+                        Picker("色", selection: Binding(get: { current.hdr }, set: { choose(hdr: $0) })) {
+                            Text("SDR").tag(false)
+                            Text("HDR").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+                } else {
+                    LabeledContent("色", value: current.log ? "Log" : "SDR")
+                }
+            } header: {
+                Text("ファイル")
+            } footer: {
+                Text(fileNote)
+                    .foregroundStyle(Theme.secondaryText)
             }
             micSection
             destinationSection
             proStorageSection
+        }
+    }
+
+    /// 「画の大きさ」の注記（同時撮影・年代の写り・写りと LUT で選べる値が減っているとき）。無ければ nil
+    private var sizeNote: String? {
+        if model.dualRunning { return "同時撮影のあいだは 1080p・30fps で、縦向きの 1 本のビデオにします。" }
+        if model.eraSmallActive, let name = model.lookSelection.body?.name {
+            return "\(name)のあいだは 1080p の 24・30fps だけで、見た目だけを当時の画質にします。ほかの写りにすると、選んでいた形式に戻ります。"
+        }
+        return writerRatesNote
+    }
+
+    /// 「ファイル」の注記。選べないものがあるときは、その理由を先に書く
+    private var fileNote: String {
+        if model.dualRunning { return "同時撮影のあいだは SDR の HEVC だけです。" }
+        if model.eraSmallActive, let name = model.lookSelection.body?.name { return "\(name)のあいだは SDR の HEVC だけです。" }
+        var lines: [String] = []
+        if current.log {
+            lines.append("ProRes 422 HQ・Apple Log で記録します。24・30fps だけです。ファイルがとても大きくなり、色は編集アプリで仕上げる前提の淡い色になります。写りは使えません。")
+        } else {
+            if !logAvailable { lines.append("このカメラの形式は HEVC だけです。") }
+            if hdrAvailable && sdrOnly {
+                // 写り・LUT を当てる録画は SDR だけ（F15・F19）。HDR を選べるように見せない（B12）
+                lines.append("写り・LUT を当てているあいだは SDR で録ります。外すと、選んでいた色に戻ります。")
+            } else if hdrAvailable {
+                lines.append("HDR は HLG で記録します。形式は HEVC です。")
+            } else {
+                lines.append("この解像度・フレームレートの色は SDR だけです。")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 形式と色を選べない種類（スロー・空間ビデオ・シネマティック）の「ファイル」。組は消さず、決まっている値と理由を出す（B3）
+    func fixedFileSection(why: String) -> some View {
+        Section {
+            LabeledContent("形式", value: "HEVC")
+            LabeledContent("色", value: "SDR")
+        } header: {
+            Text("ファイル")
+        } footer: {
+            Text(why)
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 
@@ -754,13 +845,12 @@ struct FormatSheet: View {
         }
     }
 
-    /// マイク（F17）。押すとマイクの一覧に進む
-    /// 記録先（F29）：プロで外部ストレージをつないでいるときだけ出す
+    /// 保存先（F29）：プロで外部ストレージをつないでいるときだけ出す
     @ViewBuilder
     var destinationSection: some View {
         if model.proActive && model.external.device != nil {
             Section {
-                row(title: "本体", detail: "写真アプリに保存", selected: !model.recordsExternal) {
+                row(title: "この iPhone", detail: "写真アプリに保存", selected: !model.recordsExternal) {
                     settings.recordExternal = false
                 }
                 if model.externalRecordable {
@@ -769,7 +859,7 @@ struct FormatSheet: View {
                     }
                 }
             } header: {
-                Text("記録先")
+                Text("保存先")
             } footer: {
                 Text(destinationNote)
                     .foregroundStyle(Theme.secondaryText)
@@ -784,7 +874,7 @@ struct FormatSheet: View {
 
     private var destinationNote: String {
         if !model.externalRecordable {
-            return "LUT・写りを当てて録るあいだは、本体に記録します。"
+            return "LUT・写りを当てて録るあいだは、この iPhone に保存します。"
         }
         var lines = ["外部ストレージに録ったビデオは、写真アプリには入りません。ファイルアプリなどで開けます。"]
         if !model.external.notRecommended.isEmpty {
@@ -797,6 +887,7 @@ struct FormatSheet: View {
         return lines.joined(separator: "\n")
     }
 
+    /// マイク（F17）。押すとマイクの一覧に進む
     var micSection: some View {
         Section {
             NavigationLink {
@@ -852,7 +943,7 @@ struct FormatSheet: View {
 }
 
 /// マイクを選ぶ（F17。記録形式のシートの中で進む画面 S-03-mic）
-private struct MicList: View {
+struct MicList: View {
     @Bindable var model: CameraModel
     @State private var choices: [MicChoice] = []
 
@@ -916,7 +1007,7 @@ private struct ProVideoStorageSection: View {
         } header: {
             Text("ProRes 用の領域")
         } footer: {
-            Text("設定アプリで ProRes 用に空きを取っておくと、本体への ProRes の録画をそこに書きます。録り終えて写真アプリに入れたあとで、取っておいた大きさに戻します。")
+            Text("設定アプリで ProRes 用に空きを取っておくと、この iPhone への ProRes の録画をそこに書きます。録り終えて写真アプリに入れたあとで、取っておいた大きさに戻します。")
                 .foregroundStyle(Theme.secondaryText)
         }
         .onAppear(perform: read)

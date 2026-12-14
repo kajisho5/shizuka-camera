@@ -10,19 +10,40 @@ struct AudioSettingsScreen: View {
 
     var body: some View {
         Form {
-            if model.cam.pro.audioSettable {
-                AudioFormatSection(settings: settings)
-            } else {
-                Section {
-                    EmptyView()
-                } footer: {
-                    Text("この記録形式・マイクでは、音の形式を変えられません（カメラの標準で記録します）。")
+            // マイクの選択（F17）もこの画面に入れる（B3。記録形式のシートの「音」の 1 行から来る）
+            Section {
+                NavigationLink {
+                    MicList(model: model)
+                } label: {
+                    LabeledContent("マイク", value: model.currentMic.name)
+                }
+                // 許可していないときは、その場で設定アプリへ行けるようにする（D6）
+                if model.micDenied {
+                    Button("設定アプリを開く") { model.openSystemSettings() }
+                        .accessibilityHint("マイクの使用を許可します")
+                }
+            } footer: {
+                if model.micDenied {
+                    Text("マイクの使用が許可されていないので、音なしで録ります。設定アプリで許可できます。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            AudioMeterSection(settings: settings)
-            if case .port = model.currentMic {
-                InputGainSection()
+            // 音の形式・メーター（F35）は、無音を確かめるまで Experimental.enabled のときだけ（A1）
+            if Experimental.enabled {
+                if model.cam.pro.audioSettable {
+                    AudioFormatSection(settings: settings)
+                } else {
+                    Section {
+                        EmptyView()
+                    } footer: {
+                        Text("この記録形式・マイクでは、音の形式を変えられません（カメラの標準で記録します）。")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                AudioMeterSection(settings: settings)
+                if case .port = model.currentMic {
+                    InputGainSection()
+                }
             }
         }
         .navigationTitle("音")
