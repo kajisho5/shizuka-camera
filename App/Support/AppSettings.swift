@@ -480,6 +480,11 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // 割り当てるボタンの初めの値を「なし」に変えた（B4）。前から使っている人（初回の案内を終えていて、並びを保存していない人）は、
+        // いままでの並びを保存して変えない
+        if defaults.bool(forKey: Key.onboarded), defaults.object(forKey: Key.assignButtons) == nil {
+            defaults.set([AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue], forKey: Key.assignButtons)
+        }
         defaults.register(defaults: [
             Key.onboarded: false, Key.grid: true, Key.level: true, Key.haptic: true, Key.dim: true,
             Key.timer: 0, Key.torch: false, Key.front: false, Key.zoom: 1.0,
@@ -509,7 +514,7 @@ final class AppSettings {
             Key.lockWBOnRecord: false, Key.autoStill: 0.0, Key.dropAction: DropAction.notify.rawValue, Key.mirrorFront: true,
             Key.distortionCorrection: true, Key.smudgeNotice: true, Key.handTimer: false, Key.lensSwitchOnlyOnZoom: false, Key.micChannels: MicChannelMode.mono.rawValue, Key.audioZoom: true, Key.subjectBoxes: SubjectBoxesMode.pro.rawValue, Key.volumeUp: VolumeUpAction.shutter.rawValue, Key.cinematicRefocus: false, Key.autoVideoFrameRate: false, Key.lowLightVideoNR: true, Key.contentAwareDistortion: true,
             Key.longExposure: false, Key.longExposureSeconds: 2, Key.bestShot: false, Key.panorama: false, Key.compositionCoach: false, Key.allLenses: false,
-            Key.assignButtons: [AssignAction.falseColor.rawValue, AssignAction.zebra.rawValue, AssignAction.orientationLock.rawValue],
+            Key.assignButtons: [AssignAction.none.rawValue, AssignAction.none.rawValue, AssignAction.none.rawValue],
         ])
         onboarded = defaults.bool(forKey: Key.onboarded)
         grid = defaults.bool(forKey: Key.grid)
@@ -583,7 +588,7 @@ final class AppSettings {
         let dq = defaults.double(forKey: Key.desqueeze)
         desqueeze = Desqueeze.factors.contains(dq) ? dq : 0
         let ab = (defaults.stringArray(forKey: Key.assignButtons) ?? []).compactMap(AssignAction.init(rawValue:))
-        assignButtons = ab.count == 3 ? ab : [.falseColor, .zebra, .orientationLock]
+        assignButtons = ab.count == 3 ? ab : [.none, .none, .none]
         presets = defaults.data(forKey: Key.presets).flatMap { try? JSONDecoder().decode([ProPreset].self, from: $0) } ?? []
         presetSelected = defaults.string(forKey: Key.presetSelected).flatMap(UUID.init(uuidString:))
         let kind = VideoKind(rawValue: defaults.string(forKey: Key.videoKind) ?? "") ?? .normal

@@ -232,21 +232,24 @@ private struct NextTakeSection: View {
 /// スレートの印（F35。数値の帯の下の左）。押すと S-03-slate
 struct SlateChip: View {
     let slate: Slate
+    /// 数値の帯の 2 行目に入れる短い形（「S1 T3」。B4）
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label("シーン \(slate.scene)・テイク \(slate.take)", systemImage: "movieclapper")
+            Label(compact ? "S\(slate.scene) T\(slate.take)" : "シーン \(slate.scene)・テイク \(slate.take)", systemImage: "movieclapper")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, compact ? 10 : 14)
                 .frame(minHeight: 30)
                 .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text("シーン \(slate.scene)・テイク \(slate.take)") }
         .accessibilityLabel("スレート、シーン \(slate.scene)、テイク \(slate.take)")
     }
 }

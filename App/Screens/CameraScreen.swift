@@ -25,6 +25,8 @@ struct CameraScreen: View {
     @State private var magnify = false
     /// 「写り」を選ぶ帯を開いているか（F19）。LUT の帯とは同時に開かない
     @State private var lookOpen = false
+    /// ヒストグラムとウェーブフォームを両方オンにしているとき、ウェーブフォームの側を出しているか（押すと入れ替える。B4）
+    @State private var scopeSwap = false
     @State private var importingLUT = false
     @State private var lutError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -807,14 +809,15 @@ struct CameraScreen: View {
                     // 全面 4:3（F36）：9:16 と 16:9 の切り出しの目安
                     OpenGateGuides(landscape: model.capturesLandscape)
                 }
-                if model.proActive && model.cam.running && proPanel == nil && !isDocument && !magnify && !model.dualRunning {
-                    // 割り当てたボタン（F36）：プレビューの右端に縦に 3 つ
+                if model.proActive && model.cam.running && !stripOpen && !isDocument && !magnify && !model.dualRunning {
+                    // 割り当てたボタン（F36）：プレビューの右端に縦に 3 つ。下の操作に隠れていない範囲の真ん中に置く（B4。スコープは左下なので重ならない）
                     HStack {
                         Spacer()
                         AssignButtonsColumn(actions: settings.assignButtons, isOn: { model.assignOn($0) },
-                                            run: { model.runAssign($0) })
+                                            run: { runAssign($0) })
                             .padding(.trailing, 12)
                     }
+                    .padding(.bottom, max(bottomInset, 0))
                 }
                 if isDocument, let q = model.doc.quad {
                     DocQuadOverlay(quad: q, size: size)
@@ -861,21 +864,7 @@ struct CameraScreen: View {
                 VStack(spacing: 8) {
                     if model.proActive && model.cam.running {
                         // プロ（F21。案 A）：数値の帯を常に出し、左端にプロの切り替え
-                        ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
-                                   fps: isVideo ? model.cam.video?.fps : nil,
-                                   showsToggle: model.showsProToggle, showsView: true,
-                                   compact: size.width < 420,
-                                   apertureAvailable: Experimental.enabled && !model.cam.pro.ranges.apertureStops.isEmpty,
-                                   exposureEditable: model.manualExposureAllowed, open: proPanel,
-                                   toggle: { model.setPro(false) },
-                                   select: { p in
-                                       lutOpen = false
-                                       lookOpen = false
-                                       magnify = false
-                                       proPanel = proPanel == p ? nil : p
-                                   },
-                                   reset: { resetPro($0) },
-                                   clipPercent: model.assistFrame?.clipPercent)
+                        proBand(width: size.width)
                             // プレビューの上端に接する（LP のファインダーの上の行と同じ）
                             .padding(.top, -12)
                     } else {
@@ -891,45 +880,23 @@ struct CameraScreen: View {
                             NumbersTopBand(reading: e, video: isVideo ? model.cam.video : nil)
                         }
                     }
-                    if isVideo && model.cam.lutMonitor {
-                        // Log を LUT の色で見ている（F28）。録画中も残す
+                    if isVideo && model.cam.lutMonitor && !model.proActive {
+                        // Log を LUT の色で見ている（F28）。録画中も残す。プロでは数値の帯の 2 行目の印で出す（B4）
                         HStack {
                             chip(Text("表示は LUT・記録は Log"))
                                 .accessibilityLabel("表示は LUT、記録は Log")
                             Spacer()
                         }
                         .padding(.horizontal, 12)
-                    } else if isVideo && model.cam.lutMonitorFailed {
-                        WarnBand(text: "LUT を表示に当てられません。記録は Log です")
                     }
-                    if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil {
+                    // 操作の帯を開いているあいだは、帯が収まるように凡例を隠す（B4）
+                    if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil && !stripOpen {
                         FalseColorLegend()
                     }
-                    if let f = desqueezeFactor {
+                    if let f = desqueezeFactor, !model.proActive {
                         HStack {
                             DesqueezeChip(factor: f)
                             Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                    if model.proActive && model.cam.pro.orientationLocked {
-                        HStack {
-                            OrientationLockMark(landscape: model.capturesLandscape)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                    if model.proVideo && !model.dualRunning && model.cam.running {
-                        // スレート（左）とタイムコード（右）（F35）
-                        HStack {
-                            // 録画中はスレートを開かない（シートを開くと音量ボタン・カメラコントロールで止められなくなる。
-                            // スレートは次の録画に入る情報なので、録り終えてから変える）
-                            if !model.cam.recording {
-                                SlateChip(slate: settings.slate) { showSlate = true }
-                            }
-                            Spacer()
-                            TimecodeChip(recording: model.cam.recording, fps: model.timecodeFps,
-                                         seconds: { model.currentTimecodeSeconds(at: $0) })
                         }
                         .padding(.horizontal, 12)
                     }
@@ -937,78 +904,9 @@ struct CameraScreen: View {
                         TimelapseStatus(frames: model.timelapseFrames, videoSeconds: model.timelapseVideoSeconds,
                                         remaining: { model.timelapseRemaining })
                     }
-                    if model.photoSaveDenied {
-                        // 写真アプリへの保存を断られていると、撮っても残らない。撮る前に気づけるように出し続ける（A5）
-                        SaveDeniedBand(open: model.openSystemSettings)
-                    }
-                    if let f = model.failure {
-                        // 失敗の知らせ（A7）：時間で消さず、次の知らせにも上書きされない。閉じるまで残す
-                        FailureBand(text: f) { model.clearFailure() }
-                    }
-                    if let why = model.cam.interruption, !model.cam.running {
-                        // 着信・ほかのアプリ・画面の分割・熱で止まったとき、プレビューが止まった理由を出す（中断が終われば消える）
-                        WarnBand(text: why)
-                    }
-                    if let m = model.lowSpaceMinutes, isVideo {
-                        WarnBand(text: m > 0 ? "空きが少ない　残り約 \(m) 分" : "空きが少ない　残り 1 分未満")
-                    }
-                    // 録画中は写りを変えない（軽くしない）ので、待機中だけ出す
-                    if model.cam.hot && model.lookActive && !model.cam.recording {
-                        WarnBand(text: "熱いので、写りを軽くしています")
-                    } else if model.cam.hot && model.cam.recording {
-                        // 録画中に熱くなったら、止まる前に知らせる（止まったときはそこまでを保存して「録画を止めました」を出す）
-                        WarnBand(text: "熱いので、録画が止まることがあります")
-                    }
-                    if model.cam.locked {
-                        // おまかせはやさしい言葉、プロはカメラの用語（A21）
-                        chip(Label(model.proActive ? "AE/AF ロック" : "ピントと明るさを固定", systemImage: "lock.fill"))
-                    }
-                    if let t = portraitHint, model.notice == nil {
-                        // 出たまま残さない：文が替わるたびに 4 秒だけ出す（A9）。理由は「写り」の帯の説明の行でも読める
-                        BriefChip(key: t, seconds: 4) { chip(Text(t)) }
-                    }
-                    // 構図のアドバイス（F47）：1 つだけ、少しのあいだ出して消える
-                    ZStack {
-                        if let h = model.coachHint, model.notice == nil, !isVideo {
-                            chip(Text(h))
-                                .transition(.opacity)
-                                .accessibilityLabel("構図のアドバイス、\(h)")
-                        }
-                    }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
-                    // 少しのあいだで消えるので、VoiceOver でも読む（録画中は声が入るので読まない。U9）
-                    .onChange(of: model.coachHint) { _, h in
-                        if let h, !isVideo, !model.cam.recording, UIAccessibility.isVoiceOverRunning {
-                            UIAccessibility.post(notification: .announcement, argument: "構図のアドバイス、\(h)")
-                        }
-                    }
-                    if model.spatialNeedsLandscape && !model.cam.recording && model.cam.running && model.notice == nil {
-                        // 空間ビデオは横向きでだけ録る（B9）
-                        chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
-                    }
-                    if isDocument, let target = model.doc.retakeID,
-                       let i = model.doc.pages.firstIndex(where: { $0.id == target }) {
-                        // 撮り直し（F67）：どのページを入れ替えるかを出し、やめられるようにする
-                        HStack(spacing: 4) {
-                            Text("\(i + 1) ページ目を撮り直します")
-                                .padding(.leading, 14)
-                            Button("やめる") { model.doc.cancelRetake() }
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 44)
-                                .accessibilityHint("撮り直さずに、次に撮った分をページに足します")
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.ink)
-                        .camGlass(Capsule())
-                    }
-                    if isDocument && model.doc.quad == nil {
-                        chip(Text("紙を画面に入れてください"))
-                    }
-                    if let n = model.notice {
-                        chip(Text(n))
-                    }
-                    if magnify {
-                        chip(Text("拡大 3×"))
+                    // 注意・知らせ・状態は、大事な順に 2 つまで（B4）
+                    ForEach(topNotes, id: \.self) { note in
+                        topNoteView(note)
                     }
                     Spacer()
                     if !isVideo && !isDocument, let code = model.readCode {
@@ -1018,25 +916,14 @@ struct CameraScreen: View {
                         chip(Text("そのまま動かさないでください"))
                     }
                     if showsScopes, let f = model.assistFrame {
-                        // ヒストグラム（左下）とウェーブフォーム（右下）。LP と同じ置き方。下の操作（倍率・シャッター・モード）の上に出す
-                        let w = min((size.width - 32) / 2, 168)
-                        HStack(alignment: .bottom, spacing: 8) {
-                            if settings.histogram && f.histogram.count == 4 {
-                                HistogramScope(frame: f)
-                                    .frame(width: w, height: w / 2)
-                            }
-                            Spacer(minLength: 0)
-                            if settings.waveform, let img = f.waveform {
-                                WaveformScope(image: img, clipPercent: f.clipPercent)
-                                    .frame(width: w, height: w / 2)
-                            }
-                        }
-                        .padding(.horizontal, 12)
+                        scopes(f)
                     }
                     if proPanel == .view, model.proActive, model.cam.running {
                         ProViewStrip(settings: settings, video: isVideo, assistNote: assistNote,
                                      orientationLocked: model.cam.pro.orientationLocked,
                                      setOrientationLock: { model.setOrientationLock($0) },
+                                     assistWarning: assistWarning,
+                                     close: { closeStrips() },
                                      changed: { model.assistChanged() })
                     } else if let panel = proPanel, model.proActive, model.cam.running {
                         ProStrip(panel: panel, pro: model.cam.pro, reading: model.exposure,
@@ -1060,7 +947,8 @@ struct CameraScreen: View {
                                  tracking: model.cam.trackingAvailable || settings.proTracking ? settings.proTracking : nil,
                                  trackingUsable: model.cam.trackingAvailable,
                                  trackingLocked: model.cam.recording,
-                                 setTracking: { settings.proTracking = $0 })
+                                 setTracking: { settings.proTracking = $0 },
+                                 close: { closeStrips() })
                     }
                     if lutOpen && showsLUT {
                         LUTStrip(store: LUTStore.shared, selected: model.lutInfo?.id,
@@ -1132,7 +1020,8 @@ struct CameraScreen: View {
                         // 傾き・音のレベルは細かく変わるので、小さな部品の中で読む（C4）
                         LevelReader(level: level) { l in
                             NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
-                                              angle: settings.level && !l.flat ? l.angle : nil,
+                                              // 角度の数字は、傾いているあいだだけ（水平のときは出さない。B4）
+                                              angle: settings.level && !l.flat && !l.isLevel ? l.angle : nil,
                                               audio: isVideo && model.proActive ? model.audioLevels : nil,
                                               ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
                         }
@@ -1140,6 +1029,14 @@ struct CameraScreen: View {
                 }
                 .padding(.top, 12)
                 .padding(.bottom, 12 + bottomInset)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
+                // 構図のアドバイスは少しのあいだで消えるので、VoiceOver でも読む（録画中は声が入るので読まない。U9）
+                .onChange(of: model.coachHint) { _, h in
+                    // 2 つまでの枠に入って、画面に出ているときだけ読む
+                    if let h, topNotes.contains(.coach(h)), !model.cam.recording, UIAccessibility.isVoiceOverRunning {
+                        UIAccessibility.post(notification: .announcement, argument: "構図のアドバイス、\(h)")
+                    }
+                }
                 if let c = model.countdown {
                     Text("\(c)")
                         .font(.system(size: 96, weight: .semibold, design: .default).monospacedDigit())
@@ -1238,9 +1135,217 @@ struct CameraScreen: View {
     private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
 
     /// ヒストグラム・ウェーブフォームを出すか。LUT・写りの帯を開いているあいだは、右端の割り当てたボタンと重なるので隠す
+    /// プロの操作の帯・表示の帯を開いているあいだも、帯が収まるように隠す（B4）
     private var showsScopes: Bool {
         model.proActive && model.cam.running && (settings.histogram || settings.waveform)
-            && !lutOpen && !lookOpen && !magnify && !isDocument
+            && !stripOpen && !magnify && !isDocument
+    }
+
+    /// 帯（プロの操作・表示、LUT、写り）を 1 つでも開いている
+    private var stripOpen: Bool { proPanel != nil || lutOpen || lookOpen }
+
+    /// オンにした確認の表示を、録画中なのでいまは出せないときの注意（B4。切り替えたボタンの近くに出す）
+    private var assistWarning: String? {
+        model.assistOptions.any && !model.cam.pro.assistAttached && !model.cam.pro.assistFailed && model.cam.recording
+            ? "録画中は出せません。録画を止めると出ます" : nil
+    }
+
+    /// 割り当てたボタンを押した。確認の表示をオンにしたのに録画中で出せないときは、その場で知らせる（B4）
+    private func runAssign(_ a: AssignAction) {
+        model.runAssign(a)
+        let assist: Set<AssignAction> = [.falseColor, .zebra, .peaking, .meter, .waveform]
+        if assist.contains(a), model.assignOn(a), let w = assistWarning { model.show(notice: w) }
+    }
+
+    /// 「プロ」の長押しの「全部を自動に」（B4）：手動にした値（フォーカス・絞り・ISO・シャッター・WB）を自動へ、露出補正を 0 へ
+    private func autoAllPro() {
+        let m = model.cam.pro.manual
+        if m.duration != nil || m.iso != nil { model.autoExposure() }
+        if m.aperture != nil { model.setAperture(nil) }
+        if m.kelvin != nil { model.setWhiteBalance(kelvin: nil, tint: 0) }
+        if m.lensPosition != nil { model.setLensPosition(nil) }
+        model.setBias(0)
+        model.show(notice: "全部を自動に戻しました")
+    }
+
+    /// プロの数値の帯（1 行目）と、その下の 2 行目（スレート・タイムコード・状態の印・白とび・無音の印）
+    private func proBand(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ProTopBand(reading: model.exposure, manual: model.cam.pro.manual,
+                       fps: isVideo ? model.cam.video?.fps : nil,
+                       showsToggle: model.showsProToggle, showsView: true,
+                       compact: width < 420,
+                       apertureAvailable: Experimental.enabled && !model.cam.pro.ranges.apertureStops.isEmpty,
+                       exposureEditable: model.manualExposureAllowed, open: proPanel,
+                       toggle: { model.setPro(false) },
+                       select: { p in
+                           lutOpen = false
+                           lookOpen = false
+                           magnify = false
+                           proPanel = proPanel == p ? nil : p
+                       },
+                       reset: { resetPro($0) },
+                       autoAll: { autoAllPro() })
+            // 白とびの数字は、スコープを出していないときだけ（スコープで読めるので二重に出さない。B4）
+            ProStatusRow(clipPercent: showsScopes ? nil : model.assistFrame?.clipPercent) {
+                proStatusItems
+            }
+        }
+    }
+
+    /// 2 行目の左：スレートとタイムコード（プロのビデオ。帯を開いているあいだは隠す）、向きの固定・LUT の表示・デスクイーズの印
+    @ViewBuilder
+    private var proStatusItems: some View {
+        if model.proVideo && !model.dualRunning && !stripOpen {
+            // 録画中はスレートを開かない（シートを開くと音量ボタン・カメラコントロールで止められなくなる。
+            // スレートは次の録画に入る情報なので、録り終えてから変える）
+            if !model.cam.recording {
+                SlateChip(slate: settings.slate, compact: true) { showSlate = true }
+            }
+            TimecodeChip(recording: model.cam.recording, fps: model.timecodeFps,
+                         seconds: { model.currentTimecodeSeconds(at: $0) })
+        }
+        if model.cam.pro.orientationLocked {
+            ProStateMark(symbol: "lock.rotation", text: model.capturesLandscape ? "横" : "縦",
+                         spoken: model.capturesLandscape ? "向きを横で固定" : "向きを縦で固定")
+        }
+        if isVideo && model.cam.lutMonitor {
+            // Log を LUT の色で見ている（F28）。録画中も残す
+            ProStateMark(symbol: "eye", text: "LUT", spoken: "表示は LUT、記録は Log")
+        }
+        if let f = desqueezeFactor {
+            ProStateMark(symbol: "arrow.left.and.right", text: Desqueeze.name(f),
+                         spoken: "デスクイーズ \(Desqueeze.name(f))。記録は伸ばしません")
+        }
+    }
+
+    /// ヒストグラム・ウェーブフォーム（プレビューの左下。120×60。B4）。両方オンのときは 1 つだけ出し、押すと入れ替える
+    @ViewBuilder
+    private func scopes(_ f: AssistFrame) -> some View {
+        let hist = settings.histogram && f.histogram.count == 4
+        HStack(alignment: .bottom, spacing: 8) {
+            if hist, settings.waveform, let img = f.waveform {
+                Group {
+                    if scopeSwap {
+                        WaveformScope(image: img, clipPercent: f.clipPercent)
+                    } else {
+                        HistogramScope(frame: f)
+                    }
+                }
+                .frame(width: 120, height: 60)
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.ink.opacity(0.8))
+                        .padding(4)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { scopeSwap.toggle() }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(scopeSwap ? "ダブルタップでヒストグラムに替えます" : "ダブルタップでウェーブフォームに替えます")
+            } else if hist {
+                HistogramScope(frame: f)
+                    .frame(width: 120, height: 60)
+            } else if settings.waveform, let img = f.waveform {
+                WaveformScope(image: img, clipPercent: f.clipPercent)
+                    .frame(width: 120, height: 60)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    /// プレビューの上に出す注意・知らせ・状態（B4）。大事な順（注意 > 知らせ > 状態）に並べ、出すのは 2 つまで
+    private enum TopNote: Hashable {
+        // 注意（琥珀の帯）
+        case lutFailed, saveDenied, failure(String), stopped(String), lowSpace(Int), hotLook, hotRecording
+        // 知らせ
+        case retake(Int), notice(String), spatial, portrait(String), coach(String)
+        // 状態
+        case docEmpty, locked, magnify
+    }
+
+    private var topNotes: [TopNote] {
+        var n: [TopNote] = []
+        if isVideo && model.cam.lutMonitorFailed { n.append(.lutFailed) }
+        // 写真アプリへの保存を断られていると、撮っても残らない。撮る前に気づけるように出し続ける（A5）
+        if model.photoSaveDenied { n.append(.saveDenied) }
+        // 失敗の知らせ（A7）：時間で消さず、次の知らせにも上書きされない。閉じるまで残す
+        if let f = model.failure { n.append(.failure(f)) }
+        // 着信・ほかのアプリ・画面の分割・熱で止まったとき、プレビューが止まった理由を出す（中断が終われば消える）
+        if let why = model.cam.interruption, !model.cam.running { n.append(.stopped(why)) }
+        if let m = model.lowSpaceMinutes, isVideo { n.append(.lowSpace(m)) }
+        // 録画中は写りを変えない（軽くしない）ので、待機中だけ出す。録画中に熱くなったら、止まる前に知らせる
+        if model.cam.hot && model.lookActive && !model.cam.recording {
+            n.append(.hotLook)
+        } else if model.cam.hot && model.cam.recording {
+            n.append(.hotRecording)
+        }
+        // 撮り直し（F67）：どのページを入れ替えるかを出し、やめられるようにする
+        if isDocument, let target = model.doc.retakeID, let i = model.doc.pages.firstIndex(where: { $0.id == target }) {
+            n.append(.retake(i))
+        }
+        if let t = model.notice { n.append(.notice(t)) }
+        // 空間ビデオは横向きでだけ録る（B9）
+        if model.spatialNeedsLandscape && !model.cam.recording && model.cam.running && model.notice == nil { n.append(.spatial) }
+        if let t = portraitHint, model.notice == nil { n.append(.portrait(t)) }
+        // 構図のアドバイス（F47）：1 つだけ、少しのあいだ出して消える
+        if let h = model.coachHint, model.notice == nil, !isVideo { n.append(.coach(h)) }
+        if isDocument && model.doc.quad == nil { n.append(.docEmpty) }
+        if model.cam.locked { n.append(.locked) }
+        if magnify { n.append(.magnify) }
+        return Array(n.prefix(2))
+    }
+
+    @ViewBuilder
+    private func topNoteView(_ note: TopNote) -> some View {
+        switch note {
+        case .lutFailed:
+            WarnBand(text: "LUT を表示に当てられません。記録は Log です")
+        case .saveDenied:
+            SaveDeniedBand(open: model.openSystemSettings)
+        case .failure(let f):
+            FailureBand(text: f) { model.clearFailure() }
+        case .stopped(let why):
+            WarnBand(text: why)
+        case .lowSpace(let m):
+            WarnBand(text: m > 0 ? "空きが少ない　残り約 \(m) 分" : "空きが少ない　残り 1 分未満")
+        case .hotLook:
+            WarnBand(text: "熱いので、写りを軽くしています")
+        case .hotRecording:
+            WarnBand(text: "熱いので、録画が止まることがあります")
+        case .retake(let i):
+            HStack(spacing: 4) {
+                Text("\(i + 1) ページ目を撮り直します")
+                    .padding(.leading, 14)
+                Button("やめる") { model.doc.cancelRetake() }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .accessibilityHint("撮り直さずに、次に撮った分をページに足します")
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.ink)
+            .camGlass(Capsule())
+        case .notice(let t):
+            chip(Text(t))
+        case .spatial:
+            chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
+        case .portrait(let t):
+            // 出たまま残さない：文が替わるたびに 4 秒だけ出す（A9）。理由は「写り」の帯の説明の行でも読める
+            BriefChip(key: t, seconds: 4) { chip(Text(t)) }
+        case .coach(let h):
+            chip(Text(h))
+                .transition(.opacity)
+                .accessibilityLabel("構図のアドバイス、\(h)")
+        case .docEmpty:
+            chip(Text("紙を画面に入れてください"))
+        case .locked:
+            // おまかせはやさしい言葉、プロはカメラの用語（A21）
+            chip(Label(model.proActive ? "AE/AF ロック" : "ピントと明るさを固定", systemImage: "lock.fill"))
+        case .magnify:
+            chip(Text("拡大 3×"))
+        }
     }
 
     /// 確認の表示を出せないときの理由（表示の帯の注意の行）
@@ -1676,7 +1781,7 @@ private struct ZoomPill: View {
                             .font(.footnote.weight(on ? .bold : .medium).monospacedDigit())
                         if let caption {
                             Text(caption)
-                                .font(.system(size: 9, weight: on ? .bold : .regular))
+                                .font(.system(size: 11, weight: on ? .bold : .regular))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
@@ -2183,7 +2288,7 @@ private struct ThumbnailButton: View {
                         ProgressView().tint(Theme.ink)
                         if developing {
                             Text("現像中")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
                                 .fixedSize()

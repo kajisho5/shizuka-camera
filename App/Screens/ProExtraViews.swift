@@ -121,52 +121,49 @@ private struct ElapsedText: View {
     }
 }
 
-/// 撮る向きを固定している印（F33。数値の帯の下の左）
-struct OrientationLockMark: View {
-    let landscape: Bool
-
-    var body: some View {
-        Label(landscape ? "向き：横で固定" : "向き：縦で固定", systemImage: "lock.rotation")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 30)
-            .camGlass(Capsule())
-    }
-}
-
 // MARK: - F34 確認の道具
 
-/// 偽色の凡例（数値の帯の下。色見本・言葉・明るさの範囲（%）。LP の凡例と同じ。3 つずつ 2 行）
+/// フォルスカラーの凡例（数値の帯の下。1 行。B4）：色見本と言葉を横に並べる。入る幅なら明るさの範囲（%）も添える。
+/// 範囲は読み上げと長押しの「大きな内容の表示」でも確かめられる
 struct FalseColorLegend: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    private static var spoken: String {
+        FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)、\($0.rangeText.replacingOccurrences(of: "–", with: "から")) パーセント" }.joined(separator: "。")
+    }
+
     var body: some View {
-        let bands = FalseColorBand.allCases
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach([Array(bands.prefix(3)), Array(bands.suffix(3))], id: \.self) { row in
-                HStack(spacing: 10) {
-                    ForEach(row, id: \.self) { b in
-                        HStack(spacing: 4) {
-                            Rectangle()
-                                .fill(Color(red: b.rgb.0, green: b.rgb.1, blue: b.rgb.2))
-                                .frame(width: 9, height: 9)
-                            Text("\(b.name) \(b.rangeText)")
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            }
+        ViewThatFits(in: .horizontal) {
+            row(range: true)
+            row(range: false)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .frame(minHeight: 22)
         .background(Rectangle().fill(Color.black.opacity(contrast == .increased || reduceTransparency ? 1 : 0.62)))
         .overlay(Rectangle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("フォルスカラー。" + FalseColorBand.allCases.map { "\($0.colorName)は\($0.name)、\($0.rangeText.replacingOccurrences(of: "–", with: "から")) パーセント" }.joined(separator: "。"))
+        .accessibilityLabel("フォルスカラー。" + Self.spoken)
+        .accessibilityShowsLargeContentViewer {
+            Text(FalseColorBand.allCases.map { "\($0.colorName)＝\($0.name) \($0.rangeText)%" }.joined(separator: "\n"))
+        }
+    }
+
+    private func row(range: Bool) -> some View {
+        HStack(spacing: 8) {
+            ForEach(FalseColorBand.allCases, id: \.self) { b in
+                HStack(spacing: 3) {
+                    Rectangle()
+                        .fill(Color(red: b.rgb.0, green: b.rgb.1, blue: b.rgb.2))
+                        .frame(width: 9, height: 9)
+                    Text(range ? "\(b.name) \(b.rangeText)" : b.name)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
     }
 }
 
@@ -257,7 +254,7 @@ struct WaveformScope: View {
                     p.move(to: CGPoint(x: 0, y: y))
                     p.addLine(to: CGPoint(x: w, y: y))
                     ctx.stroke(p, with: .color(.white.opacity(0.16)), lineWidth: 1)
-                    ctx.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.5)),
+                    ctx.draw(Text(label).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.6)),
                              at: CGPoint(x: 3, y: f == 1 ? y + 2 : y - 2), anchor: f == 1 ? .topLeading : .bottomLeading)
                 }
                 var layer = ctx
@@ -431,34 +428,39 @@ struct RackFocusRow: View {
 
 // MARK: - F36 特殊なもの
 
-/// 割り当てたボタン（プレビューの右端に縦に 3 つの文字のカプセル。オンは白地に黒）
+/// 割り当てたボタン（プレビューの右端に縦に 3 つ。B4）：記号と短い名前の丸いボタン（幅 48）。オンは白地に黒。
+/// 名前の全体は読み上げと長押しの「大きな内容の表示」で確かめられる
 struct AssignButtonsColumn: View {
     let actions: [AssignAction]
     let isOn: (AssignAction) -> Bool
     let run: (AssignAction) -> Void
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 0) {
+        VStack(alignment: .trailing, spacing: 4) {
             ForEach(Array(actions.enumerated()), id: \.offset) { i, a in
                 if a != .none {
                     let on = isOn(a)
                     Button {
                         run(a)
                     } label: {
-                        Text(a.name)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(on ? Color.black : Theme.ink)
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 30)
-                            .camGlass(Capsule(), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                        VStack(spacing: 1) {
+                            Image(systemName: a.symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(a.short)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                        .foregroundStyle(on ? Color.black : Theme.ink)
+                        .rotatesWithDevice()
+                        .frame(width: 48, height: 48)
+                        .camGlass(RoundedRectangle(cornerRadius: 14), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("ボタン \(i + 1)、\(a.name)")
                     .accessibilityValue(on ? "オン" : "オフ")
-                    .accessibilityShowsLargeContentViewer { Text(a.name) }
+                    .accessibilityShowsLargeContentViewer { Label(a.name, systemImage: a.symbol) }
                 }
             }
         }

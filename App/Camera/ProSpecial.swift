@@ -32,8 +32,36 @@ enum AssignAction: String, CaseIterable, Identifiable {
         case .peaking: return "フォーカスピーキング"
         case .meter: return "ヒストグラム"
         case .waveform: return "ウェーブフォーム"
-        case .orientationLock: return "向き固定"
+        case .orientationLock: return "向きを固定"
         case .grid: return "構図の線"
+        }
+    }
+
+    /// プレビューの右端のボタンに出す記号（B4。名前は読み上げと長押しの「大きな内容の表示」で確かめられる）
+    var symbol: String {
+        switch self {
+        case .none: return "circle.slash"
+        case .falseColor: return "paintpalette"
+        case .zebra: return "line.diagonal"
+        case .peaking: return "scope"
+        case .meter: return "chart.bar.fill"
+        case .waveform: return "waveform"
+        case .orientationLock: return "lock.rotation"
+        case .grid: return "grid"
+        }
+    }
+
+    /// 記号の下に添える短い名前
+    var short: String {
+        switch self {
+        case .none: return "なし"
+        case .falseColor: return "フォルス"
+        case .zebra: return "ゼブラ"
+        case .peaking: return "ピーキング"
+        case .meter: return "ヒスト"
+        case .waveform: return "波形"
+        case .orientationLock: return "向き"
+        case .grid: return "線"
         }
     }
 }
