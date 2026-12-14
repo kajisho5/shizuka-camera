@@ -1,25 +1,55 @@
 import SwiftUI
 
-/// S-12 構図の線と枠（F32。design-spec §9）。設定の「構図の線」から開く。変えた設定はすぐに効く。
-/// いちばん上に「線を表示」（いままでの「グリッド」の値）、線 13 種類、枠（なし＋7 種類）、SNS の目安 3 種類。
-/// 枠と SNS の目安は合わせて 1 つだけ選ぶ。
+/// S-12 構図の線と枠（F32。design-spec §9）。設定の「画面の表示」から開く。変えた設定はすぐに効く。
+/// 2026-12-14 に分けた（docs/07 の B6）：この画面は「線を表示」（いままでの「グリッド」の値）・線の色・線の濃さと、
+/// 「線」（13 種類）・「枠と SNS の目安」（なし＋枠 8 種類＋SNS の目安 3 種類）への入口。SNS の目安が長い一覧の底に埋もれないようにした。
+/// 枠と SNS の目安は合わせて 1 つだけ選ぶ。構図のアドバイスは「画面の表示」へ移した。
 struct GuideSettingsScreen: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
         Form {
             Section {
-                Toggle("線を表示", isOn: $settings.grid)
+                Toggle(SettingsRow.guideShow.title(pro: settings.pro), isOn: $settings.grid)
+                Picker(selection: $settings.guideColor) {
+                    ForEach(GuideColor.allCases) { Text($0.name).tag($0) }
+                } label: {
+                    SettingLabel(title: SettingsRow.guideColor.title(pro: settings.pro), detail: "線と枠の色です。明るい空では黒、暗い所では白が見やすくなります。")
+                }
+                .pickerStyle(.menu)
+                Picker(SettingsRow.guideOpacity.title(pro: settings.pro), selection: $settings.guideOpacity) {
+                    ForEach(GuideColor.opacities, id: \.self) { Text("\($0)%").tag($0) }
+                }
+                .pickerStyle(.menu)
             } footer: {
-                Text("プレビューに重ねるだけで、写真とビデオには写りません。書類のモードでは出しません。")
+                Text("画面に重ねるだけで、写真とビデオには写りません。書類のモードでは出しません。")
                     .foregroundStyle(Theme.secondaryText)
             }
             Section {
-                Toggle("構図のアドバイス", isOn: $settings.compositionCoach)
-            } footer: {
-                Text("写真のプレビューで、傾き・頭の上の余白・端が切れていないか・被写体の位置を見て、短い助言を 1 つだけ少しのあいだ出します。計算は端末の中だけで行います。撮っているあいだとパノラマでは出しません。")
-                    .foregroundStyle(Theme.secondaryText)
+                NavigationLink {
+                    GuideLineListScreen(settings: settings)
+                } label: {
+                    LabeledContent(SettingsPage.guideLines.title, value: settings.guideLine.name)
+                }
+                NavigationLink {
+                    GuideFrameListScreen(settings: settings)
+                } label: {
+                    LabeledContent(SettingsPage.guideFrames.title, value: settings.guideFrame.name)
+                }
             }
+        }
+        .navigationTitle(SettingsPage.guide.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(GuideChangeSync(settings: settings))
+    }
+}
+
+/// 構図の線（13 種類から 1 つ選ぶ）
+struct GuideLineListScreen: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
             Section {
                 ForEach(GuideLine.allCases) { line in
                     let selected = settings.guideLine == line
@@ -35,8 +65,26 @@ struct GuideSettingsScreen: View {
                     }
                 }
             } header: {
-                Text("構図の線（1 つ選ぶ）")
+                Text("1 つ選ぶ")
+            } footer: {
+                if !settings.grid {
+                    Text("「線を表示」がオフなので、選んだ線は出ません。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
+        }
+        .navigationTitle("構図の線")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(GuideChangeSync(settings: settings))
+    }
+}
+
+/// 枠と SNS の目安（合わせて 1 つ選ぶ）
+struct GuideFrameListScreen: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
             Section {
                 ForEach(GuideFrame.shapes) { frame in
                     GuideRow(icon: .frame(frame), name: frame.name, detail: frame.detail, selected: settings.guideFrame == frame) {
@@ -44,7 +92,10 @@ struct GuideSettingsScreen: View {
                     }
                 }
             } header: {
-                Text("枠（1 つ選ぶ。SNS の目安も含む）")
+                Text("枠（SNS の目安と合わせて 1 つ選ぶ）")
+            } footer: {
+                Text("枠は目安で、切り抜きません（切り抜くのは縦横比）。縦横比が 4:3 以外のときは出しません。")
+                    .foregroundStyle(Theme.secondaryText)
             }
             Section {
                 ForEach(GuideFrame.social) { frame in
@@ -55,21 +106,27 @@ struct GuideSettingsScreen: View {
             } header: {
                 Text("SNS の目安（ビデオ）")
             } footer: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("枠は目安で、切り抜きません（切り抜くのは縦横比）。縦横比が 4:3 以外のときは出しません。横に持つと、枠も景色に合わせて回ります。")
-                    Text("SNS の目安は、縦持ちで録るとき、その SNS の文字やボタンに隠れやすい場所をビデオのプレビューに薄く重ねます。録画には入りません。TikTok と YouTube ショートは各社の公式の型紙の値、Instagram リールは広く使われている目安です。")
-                }
-                .foregroundStyle(Theme.secondaryText)
+                Text("縦持ちのビデオで、その SNS の文字やボタンに隠れやすい場所を薄く重ねます。録画には入りません。")
+                    .foregroundStyle(Theme.secondaryText)
             }
         }
-        .navigationTitle("構図の線と枠")
+        .navigationTitle(SettingsPage.guideFrames.title)
         .navigationBarTitleDisplayMode(.inline)
-        // プロのあいだに変えたら、プロを出たときに戻す控えも同じにする（T5）
-        .onChange(of: settings.grid) { _, _ in settings.guideSettingsChanged() }
-        .onChange(of: settings.guideLine) { _, _ in settings.guideSettingsChanged() }
-        .onChange(of: settings.guideFrame) { _, _ in settings.guideSettingsChanged() }
-        .onChange(of: settings.triangleTurn) { _, _ in settings.guideSettingsChanged() }
-        .onChange(of: settings.spiralTurn) { _, _ in settings.guideSettingsChanged() }
+        .modifier(GuideChangeSync(settings: settings))
+    }
+}
+
+/// プロのあいだに変えたら、プロを出たときに戻す控えも同じにする（T5）。線と枠の 3 つの画面のどれで変えても効くように付ける
+private struct GuideChangeSync: ViewModifier {
+    let settings: AppSettings
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: settings.grid) { _, _ in settings.guideSettingsChanged() }
+            .onChange(of: settings.guideLine) { _, _ in settings.guideSettingsChanged() }
+            .onChange(of: settings.guideFrame) { _, _ in settings.guideSettingsChanged() }
+            .onChange(of: settings.triangleTurn) { _, _ in settings.guideSettingsChanged() }
+            .onChange(of: settings.spiralTurn) { _, _ in settings.guideSettingsChanged() }
     }
 }
 
