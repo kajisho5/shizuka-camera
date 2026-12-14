@@ -534,6 +534,11 @@ struct BodyFigure: View {
         let era = look.era
         Canvas { ctx, size in
             let w = size.width, h = size.height
+            if let film = look.film {
+                // フィルム（F70）：パトローネ（フィルムの缶）の図
+                Self.drawCanister(film, band: c, in: &ctx, size: size)
+                return
+            }
             ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: c[0], green: c[1], blue: c[2])))
             if look == .era80 {
                 var tri = Path()
@@ -574,19 +579,6 @@ struct BodyFigure: View {
                 while y < h { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: w, y: y)); y += cell }
                 ctx.stroke(grid, with: .color(.black.opacity(0.22)), lineWidth: 1)
             }
-            if look.film != nil {
-                // フィルム（F70）：上下にフィルムの送り穴の列
-                for top in [true, false] {
-                    let y = top ? 0 : h - h * 0.16
-                    ctx.fill(Path(CGRect(x: 0, y: y, width: w, height: h * 0.16)), with: .color(.black.opacity(0.75)))
-                    var x = w * 0.06
-                    while x < w {
-                        ctx.fill(Path(roundedRect: CGRect(x: x, y: y + h * 0.04, width: w * 0.08, height: h * 0.08), cornerRadius: 1),
-                                 with: .color(.white.opacity(0.7)))
-                        x += w * 0.17
-                    }
-                }
-            }
             if let era, era.vignetteStops > 0 {
                 let dark = min(era.vignetteStops / 1.5, 1) * 0.75
                 let start = era.vignetteStart.map { w * (0.2 + 0.2 * $0) } ?? w * 0.3
@@ -597,15 +589,75 @@ struct BodyFigure: View {
         }
         .accessibilityHidden(true)
     }
+
+    /// パトローネの図：缶の帯はそのフィルムの見本の色、まん中の帯と引き出したフィルムは種類の色
+    /// （ネガは地の濃度から出したオレンジ、ポジは黒、白黒は灰色）。実在の製品の柄は使わない
+    private static func drawCanister(_ film: FilmStock, band: [Double], in ctx: inout GraphicsContext, size: CGSize) {
+        let u = Double(min(size.width, size.height)) / 112
+        let dx = (Double(size.width) - 112 * u) / 2, dy = (Double(size.height) - 112 * u) / 2
+        func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
+            CGRect(x: dx + x * u, y: dy + y * u, width: w * u, height: h * u)
+        }
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.11, green: 0.11, blue: 0.12)))
+        let base: Color
+        let stripe: Color
+        switch film.kind {
+        case .negative:
+            // 地の濃度を透過の色に直す（見やすいよう少し明るく）
+            let t = [film.dMin.x, film.dMin.y, film.dMin.z].map { min(1, pow(10, -$0 * 0.75) * 1.15) }
+            base = Color(red: t[0], green: t[1], blue: t[2])
+            stripe = base
+        case .reversal:
+            base = Color(red: 0.05, green: 0.05, blue: 0.06)
+            stripe = Color(red: 0.96, green: 0.96, blue: 0.94)
+        case .mono:
+            base = Color(red: 0.34, green: 0.34, blue: 0.35)
+            stripe = film.gamma.x > 0.8 ? Color.white : Color(red: 0.12, green: 0.12, blue: 0.13)
+        }
+        // 引き出したフィルムと送り穴
+        ctx.fill(Path(box(62, 40, 40, 46)), with: .color(base))
+        let hole = film.kind == .reversal ? Color.white.opacity(0.35) : Color(red: 0.11, green: 0.11, blue: 0.12)
+        for y in [44.0, 77.0] {
+            for x in [70.0, 82.0, 94.0] {
+                ctx.fill(Path(roundedRect: box(x, y, 7, 5), cornerRadius: u), with: .color(hole))
+            }
+        }
+        // 缶：金属のふたと底、色の帯
+        func metal(_ r: CGRect) -> GraphicsContext.Shading {
+            .linearGradient(Gradient(stops: [.init(color: Color(white: 0.55), location: 0),
+                                             .init(color: Color(white: 0.95), location: 0.35),
+                                             .init(color: Color(white: 0.43), location: 1)]),
+                            startPoint: CGPoint(x: r.minX, y: r.midY), endPoint: CGPoint(x: r.maxX, y: r.midY))
+        }
+        let body = box(24, 26, 46, 68)
+        let nub = box(40, 10, 14, 10), top = box(22, 18, 50, 8), bottom = box(22, 92, 50, 8)
+        ctx.fill(Path(roundedRect: nub, cornerRadius: 2 * u), with: metal(nub))
+        ctx.fill(Path(body), with: .color(Color(red: band[0], green: band[1], blue: band[2])))
+        ctx.fill(Path(box(24, 52, 46, 16)), with: .color(stripe))
+        // 円筒の丸みの陰
+        ctx.fill(Path(body), with: .linearGradient(
+            Gradient(stops: [.init(color: .black.opacity(0.35), location: 0),
+                             .init(color: .white.opacity(0.18), location: 0.35),
+                             .init(color: .black.opacity(0.4), location: 1)]),
+            startPoint: CGPoint(x: body.minX, y: body.midY), endPoint: CGPoint(x: body.maxX, y: body.midY)))
+        ctx.fill(Path(roundedRect: top, cornerRadius: 3 * u), with: metal(top))
+        ctx.fill(Path(roundedRect: bottom, cornerRadius: 3 * u), with: metal(bottom))
+    }
 }
 
-/// レンズの見本：暗い面に、ボケの形（小さい丸・大きい丸・やわらかい丸・輪・縦長の楕円）と四隅の暗さを描いた図
+/// レンズの見本：暗い面に、ボケの形（小さい丸・大きい丸・やわらかい丸・輪・縦長の楕円）と四隅の暗さを描いた図。
+/// 計算するレンズ（F71）は、処方から描いた断面の線
 struct LensFigure: View {
     let lens: LensLook
 
     var body: some View {
         Canvas { ctx, size in
             let w = size.width, h = size.height
+            if let design = lens.computed {
+                // 計算するレンズ（F71）：処方から描いた断面の線
+                Self.drawSection(design, in: &ctx, size: size)
+                return
+            }
             ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.16, green: 0.17, blue: 0.19)))
             let ink = Color.white
             func rect(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> CGRect {
@@ -655,6 +707,64 @@ struct LensFigure: View {
                 center: CGPoint(x: w / 2, y: h / 2), startRadius: w * 0.3, endRadius: w * 0.75))
         }
         .accessibilityHidden(true)
+    }
+
+    /// 断面の図：処方の面（曲がり・間隔・有効半径）をそのまま縮めて、ガラスの輪郭と絞りを白い線で描く
+    private static func drawSection(_ design: LensDesign, in ctx: inout GraphicsContext, size: CGSize) {
+        let w = Double(size.width), h = Double(size.height)
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.11, green: 0.11, blue: 0.12)))
+        let surfaces = design.surfaces
+        var zs: [Double] = []
+        var z = 0.0
+        for f in surfaces { zs.append(z); z += f.thickness }
+        guard let lastZ = zs.last, let tallest = surfaces.map(\.semiDiameter).max(), tallest > 0 else { return }
+        let pad = min(w, h) * 0.09
+        let x0 = -1.0, x1 = lastZ + 1
+        let k = min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (2 * tallest))
+        let ox = pad + ((w - 2 * pad) - (x1 - x0) * k) / 2 - x0 * k
+        func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: ox + x * k, y: h / 2 - y * k) }
+        // 球面の、高さ y でのへこみ（平面は 0）
+        func sag(_ r: Double, _ y: Double) -> Double {
+            guard r != 0 else { return 0 }
+            let yy = min(abs(y), abs(r) * 0.999)
+            let root = (r * r - yy * yy).squareRoot()
+            return r > 0 ? r - root : r + root
+        }
+        func reach(_ f: LensDesign.Surface) -> Double {
+            f.radius == 0 ? f.semiDiameter : min(f.semiDiameter, abs(f.radius) * 0.98)
+        }
+        let line = max(1, min(w, h) / 52 * 1.1)
+        let ink = Color.white.opacity(0.92)
+        let steps = 12
+        for i in 0..<max(0, surfaces.count - 1) where surfaces[i].nd > 1 {
+            let a = surfaces[i], b = surfaces[i + 1]
+            let h1 = reach(a), h2 = reach(b), edge = max(h1, h2)
+            var glass = Path()
+            for j in 0...steps {
+                let y = h1 * (2 * Double(j) / Double(steps) - 1)
+                let p = pt(zs[i] + sag(a.radius, y), y)
+                if j == 0 { glass.move(to: p) } else { glass.addLine(to: p) }
+            }
+            glass.addLine(to: pt(zs[i] + sag(a.radius, h1), edge))
+            glass.addLine(to: pt(zs[i + 1] + sag(b.radius, h2), edge))
+            for j in 0...steps {
+                let y = h2 * (1 - 2 * Double(j) / Double(steps))
+                glass.addLine(to: pt(zs[i + 1] + sag(b.radius, y), y))
+            }
+            glass.addLine(to: pt(zs[i + 1] + sag(b.radius, h2), -edge))
+            glass.addLine(to: pt(zs[i] + sag(a.radius, h1), -edge))
+            glass.closeSubpath()
+            ctx.fill(glass, with: .color(.white.opacity(0.08)))
+            ctx.stroke(glass, with: .color(ink), style: StrokeStyle(lineWidth: line, lineJoin: .round))
+        }
+        for (f, zv) in zip(surfaces, zs) where f.isStop {
+            var stop = Path()
+            for side in [1.0, -1.0] {
+                stop.move(to: pt(zv, side * f.semiDiameter))
+                stop.addLine(to: pt(zv, side * (tallest + 1.5)))
+            }
+            ctx.stroke(stop, with: .color(ink), style: StrokeStyle(lineWidth: line * 1.4, lineCap: .round))
+        }
     }
 }
 
