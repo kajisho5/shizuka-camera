@@ -166,6 +166,23 @@ enum BuiltinLUT: String, CaseIterable {
         }
     }
 
+    /// 帯での並び（B2。色／あせた色／白黒）
+    var group: LUTGroup {
+        switch self {
+        case .mono, .sepia, .noir: return .mono
+        case .film, .faded, .bleach, .pastel, .matte: return .faded
+        default: return .color
+        }
+    }
+
+    /// 帯の見本の階調（暗い所から明るい所までの 5 つの色に、この LUT を当てたもの）
+    var ramp: [[Double]] {
+        LUTInfo.rampInputs.map { v in
+            let (r, g, b) = transform(Float(v[0]), Float(v[1]), Float(v[2]))
+            return [Double(r), Double(g), Double(b)]
+        }
+    }
+
     /// 帯と S-09 の色見本（中間の灰色にこの LUT を当てた色に近いもの）
     var swatch: (Double, Double, Double) {
         let (r, g, b) = transform(0.55, 0.5, 0.45)
@@ -297,6 +314,29 @@ struct LUTInfo: Identifiable, Hashable {
     let builtin: Bool
     /// 色見本（0〜1）
     let swatch: [Double]
+    /// 帯での並び（B2）
+    let group: LUTGroup
+    /// 帯の見本の階調（暗い所から明るい所まで。0〜1 の RGB）。前のバージョンで読み込んだ LUT は色見本の 1 色だけ
+    let ramp: [[Double]]
+
+    /// 階調の見本に使う入力（色見本と同じ少し暖かい灰色を、暗い所から明るい所まで）
+    static let rampInputs: [[Double]] = [0.12, 0.3, 0.5, 0.7, 0.9].map { k in [min(k * 1.1, 1), k, k * 0.9] }
+}
+
+/// LUT の帯での並び（B2）。なし → 読み込んだもの → 内蔵（色／あせた色／白黒）
+enum LUTGroup: Int, CaseIterable, Identifiable {
+    case imported, color, faded, mono
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .imported: return "読み込み"
+        case .color: return "色"
+        case .faded: return "あせた色"
+        case .mono: return "白黒"
+        }
+    }
 }
 
 /// LUT を当てる（写真・プレビュー・ビデオで共通）。strength は 0〜1
@@ -371,6 +411,8 @@ final class LUTStore {
         let size: Int
         /// 色見本（読み込んだときに LUT を当てて作る）
         var swatch: [Double]?
+        /// 階調の見本（読み込んだときに作る。前のバージョンで読み込んだものには無い）
+        var ramp: [[Double]]?
     }
 
     private(set) var imported: [LUTInfo] = []
@@ -390,7 +432,8 @@ final class LUTStore {
     var builtins: [LUTInfo] {
         BuiltinLUT.allCases.map { b in
             let s = b.swatch
-            return LUTInfo(id: "builtin:\(b.rawValue)", name: b.name, detail: b.detail, builtin: true, swatch: [s.0, s.1, s.2])
+            return LUTInfo(id: "builtin:\(b.rawValue)", name: b.name, detail: b.detail, builtin: true, swatch: [s.0, s.1, s.2],
+                           group: b.group, ramp: b.ramp)
         }
     }
 
@@ -410,7 +453,9 @@ final class LUTStore {
     }
 
     private func info(of e: Entry) -> LUTInfo {
-        LUTInfo(id: e.id, name: e.name, detail: "3D LUT・\(e.size)", builtin: false, swatch: e.swatch ?? [0.5, 0.5, 0.5])
+        let swatch = e.swatch ?? [0.5, 0.5, 0.5]
+        return LUTInfo(id: e.id, name: e.name, detail: "3D LUT・\(e.size)", builtin: false, swatch: swatch,
+                       group: .imported, ramp: e.ramp ?? [swatch])
     }
 
     private func fileName(_ id: String) -> String {
@@ -450,7 +495,8 @@ final class LUTStore {
         let id = "file:\(UUID().uuidString)"
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try text.write(to: folder.appendingPathComponent(fileName(id)), atomically: true, encoding: .utf8)
-        let e = Entry(id: id, name: url.deletingPathExtension().lastPathComponent, size: cube.size, swatch: cube.sample(0.55, 0.5, 0.45))
+        let e = Entry(id: id, name: url.deletingPathExtension().lastPathComponent, size: cube.size, swatch: cube.sample(0.55, 0.5, 0.45),
+                      ramp: LUTInfo.rampInputs.map { cube.sample($0[0], $0[1], $0[2]) })
         entries.append(e)
         do {
             try save()

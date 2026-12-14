@@ -61,7 +61,8 @@ struct LUTButton: View {
     }
 }
 
-/// LUT を選ぶ帯と強さ（F15、S-01-lut）。なし・内蔵・読み込んだもの・「読み込む」を横に並べる
+/// LUT を選ぶ帯と強さ（F15、S-01-lut）。写りの帯と同じ作り（B2）：見本の並び、説明と強さの 1 行。
+/// 並びは なし → 読み込んだもの → 内蔵（色／あせた色／白黒。見出しつき）→「読み込む」。Log のときだけ、上に当て方の切り替えを出す
 struct LUTStrip: View {
     let store: LUTStore
     let selected: String?
@@ -72,92 +73,131 @@ struct LUTStrip: View {
     let importFile: (() -> Void)?
     /// 記録形式が Log のとき、LUT の当て方（表示だけ／記録にも当てる。F28）
     var logMode: Binding<LUTLogMode>? = nil
-    /// 録り方の説明（LUT のあいだは HEVC で録る・フレームレートを変えて録る。T3・T4）
+    /// 録り方の説明（LUT のあいだは HEVC で録る・フレームレートを変えて録る・フィルムが休む。T3・T4・A1）
     var note: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 並びごとの LUT（空の並びは出さない）
+    private var groups: [(group: LUTGroup, items: [LUTInfo])] {
+        let all = store.imported + store.builtins
+        return LUTGroup.allCases.compactMap { g in
+            let items = all.filter { $0.group == g }
+            return items.isEmpty ? nil : (g, items)
+        }
+    }
+
+    /// 説明の行：選んでいる LUT の説明。Log のときは、当て方で記録がどうなるかを先に書く
+    private var line: String {
+        let detail = selected.flatMap { store.info($0)?.detail } ?? "LUT を当てません"
+        guard let logMode, selected != nil else { return detail }
+        return (logMode.wrappedValue == .monitor ? "記録は Log のまま。色は編集で決めます" : "SDR（HEVC）で録ります") + "。" + detail
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-          ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    swatch(id: nil, name: "なし", color: nil)
-                        .id(Self.noneID)
-                    ForEach(store.all) { info in
-                        swatch(id: info.id, name: info.name, color: info.swatch)
-                            .id(info.id)
-                    }
-                    if let importFile {
-                    Button(action: importFile) {
-                        VStack(spacing: 4) {
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                .frame(width: 52, height: 52)
-                                .overlay(Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.ink))
-                            Text("読み込む")
-                                .font(.caption2)
-                                .foregroundStyle(Theme.dim)
-                                .lineLimit(1)
-                        }
-                        .frame(width: 64)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("LUT を読み込む")
-                    }
+        VStack(spacing: 8) {
+            if let logMode {
+                HStack(spacing: 8) {
+                    Text("当て方")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.dim)
+                        .accessibilityHidden(true)
+                    StripSwitch<LUTLogMode>(label: "LUT の当て方",
+                                            items: LUTLogMode.allCases.map { .init(value: $0, title: $0.name) },
+                                            selection: logMode)
+                    Spacer(minLength: 0)
                 }
+                .frame(height: LookStrip.rowHeight)
                 .padding(.horizontal, 12)
             }
-            .onAppear {
-                // 開いたとき：選んでいる LUT が見える位置まで送っておく（A6）
-                proxy.scrollTo(selected ?? Self.noneID, anchor: .center)
-            }
-          }
-            // 説明の 1 行（写りの帯と同じ。A6）
-            Text(selected.flatMap { store.info($0)?.detail } ?? "LUT を当てません")
-                .font(.footnote)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-            if let logMode {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LUT の当て方")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.dim)
-                    Picker("LUT の当て方", selection: logMode) {
-                        ForEach(LUTLogMode.allCases) { Text($0.name).tag($0) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        swatch(id: nil, name: "なし", detail: "LUT を当てません", ramp: nil)
+                            .id(Self.noneID)
+                        ForEach(groups, id: \.group) { entry in
+                            // 並びの間の細い線（色だけでなく見出しの文字でも分ける）
+                            Rectangle().fill(Theme.faint)
+                                .frame(width: 1, height: 64)
+                                .padding(.bottom, 6)
+                                .accessibilityHidden(true)
+                            ForEach(entry.items) { info in
+                                if info.id == entry.items.first?.id {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(entry.group.title)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Theme.dim)
+                                            .fixedSize()
+                                            .frame(height: 14)
+                                            .padding(.leading, (LookStrip.sampleWidth - 52) / 2)
+                                            .accessibilityAddTraits(.isHeader)
+                                        swatch(id: info.id, name: info.name, detail: info.detail, ramp: info.ramp)
+                                    }
+                                    .id(info.id)
+                                } else {
+                                    swatch(id: info.id, name: info.name, detail: info.detail, ramp: info.ramp)
+                                        .id(info.id)
+                                }
+                            }
+                        }
+                        if let importFile {
+                            Button(action: importFile) {
+                                VStack(spacing: 4) {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                        .frame(width: 52, height: 52)
+                                        .overlay(Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.ink))
+                                    Text("読み込む")
+                                        .font(.caption2)
+                                        .foregroundStyle(Theme.dim)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: LookStrip.sampleWidth)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("LUT を読み込む")
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    Text(logMode.wrappedValue == .monitor ? "記録は Log のまま。色は編集で決めます" : "SDR（HEVC）で録ります")
-                        .font(.caption)
-                        .foregroundStyle(Theme.dim)
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 16)
+                .onAppear {
+                    // 開いたとき：選んでいる LUT が見える位置まで送っておく（A6）
+                    proxy.scrollTo(selected ?? Self.noneID, anchor: .center)
+                }
             }
-            if let note {
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(Theme.ink.opacity(0.85))
+            // 説明と強さの 1 行（写りの帯と同じ）。強さは、LUT を選んでいるときだけ
+            HStack(spacing: 8) {
+                Text(line)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-            }
-            if selected != nil {
-                HStack(spacing: 10) {
-                    Text("強さ")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.ink)
+                    .accessibilityShowsLargeContentViewer { Text(line) }
+                if selected != nil {
                     Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
                         .tint(Theme.ink)
+                        .frame(width: 104)
                         .accessibilityLabel("強さ")
                         .accessibilityValue("\(Int((strength * 100).rounded()))%")
                     Text("\(Int((strength * 100).rounded()))%")
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(Theme.ink)
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(width: 40, alignment: .trailing)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
+            }
+            .frame(height: LookStrip.rowHeight)
+            .padding(.horizontal, 16)
+            // 録り方が変わる・フィルムが休む、などの知らせ（あるときだけ。切らずに読めるように別の行にする）
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(Theme.ink.opacity(0.85))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
             }
         }
         .padding(.vertical, 10)
@@ -168,14 +208,17 @@ struct LUTStrip: View {
 
     private static let noneID = "lut:none"
 
-    private func swatch(id: String?, name: String, color: [Double]?) -> some View {
+    /// 見本：暗い所から明るい所までの階調にその LUT を当てた帯（B2。1 色の四角では違いが分からないため）
+    private func swatch(id: String?, name: String, detail: String, ramp: [[Double]]?) -> some View {
         let on = selected == id
+        let colors = (ramp ?? []).map { Color(red: $0[0], green: $0[1], blue: $0[2]) }
         return Button {
             choose(id)
         } label: {
             VStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(color.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? Theme.surf)
+                    .fill(colors.isEmpty ? AnyShapeStyle(Theme.surf)
+                          : AnyShapeStyle(LinearGradient(colors: colors, startPoint: .bottomLeading, endPoint: .topTrailing)))
                     .frame(width: 52, height: 52)
                     .overlay {
                         if id == nil {
@@ -187,14 +230,18 @@ struct LUTStrip: View {
                     .font(.caption2.weight(on ? .bold : .regular))
                     .foregroundStyle(on ? Theme.ink : Theme.dim)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
             }
-            .frame(width: 64)
+            .frame(width: LookStrip.sampleWidth)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name)
+        .accessibilityLabel(name + "。" + detail)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Text(name + "\n" + detail)
+        }
     }
 }
 

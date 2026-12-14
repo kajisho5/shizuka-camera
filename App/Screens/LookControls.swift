@@ -45,8 +45,9 @@ struct LookButton: View {
     }
 }
 
-/// 「写り」を選ぶ帯（F19、S-01-look・-look-lens）。本体｜レンズの切り替え、なし＋見本、説明の 1 行、強さ。
-/// 本体の側は「いま」の 5 つと「年代」の 6 つ（F20、S-01-era）を 1 本の列に見出しを付けて並べ、年代の 3 つでは日付の行を出す
+/// 「写り」を選ぶ帯（F19、S-01-look・-look-lens）。3 行まで（B2）：
+/// 1 行目＝本体｜レンズの切り替え（選んでいる側に点）と、その中の並び（本体は いま｜年代｜フィルム、レンズは ふつう｜計算）の切り替え、「すべて外す」。
+/// 2 行目＝なし＋その並びの見本。3 行目＝説明と、選んでいるものの強さ（日付・絞りは、それを持つ写りを選んでいるときだけ同じ行に出す）
 struct LookStrip: View {
     @Binding var lensSide: Bool
     let look: LookSelection
@@ -80,20 +81,40 @@ struct LookStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 使えない見本を押したときに、説明の行に出す理由
     @State private var note: String?
-    /// 本体の列をどこまで送ったか（見出しを帯の左端に残すのに使う）
-    @State private var scrolled: CGFloat = 0
+    /// 利用者が選んだ並び（選ぶまでは、選んでいる写りのある並びを出す）
+    @State private var bodyGroupChoice: BodyGroup?
+    @State private var lensGroupChoice: LensGroup?
 
-    // 見本の並びの寸法（見出しの位置の計算に使う）：列の左右の余白 12、見本の幅 76、間 10、並びの間の線 1
+    /// 本体の並び（1 つずつ出す）
+    private enum BodyGroup: Hashable { case now, era, film }
+    /// レンズの並び
+    private enum LensGroup: Hashable { case effect, computed }
+
+    // 見本の並びの寸法：列の左右の余白 12、見本の幅 76、間 10
     private static let inset: CGFloat = 12
-    private static let sampleWidth: CGFloat = 76
+    static let sampleWidth: CGFloat = 76
     private static let spacing: CGFloat = 10
-    /// 見出しを残す帯の左端（帯の内側の x。モックの x 32）と、見出しの幅の目安（押し出すのに使う）
-    private static let stickyX: CGFloat = 20
-    private static let headerWidth: CGFloat = 30
-    /// 見出しの列の中の位置（見本の図の左端）
-    private static let nowHeaderX = inset + (sampleWidth - 52) / 2
-    private static let eraHeaderX = inset + CGFloat(BodyLook.current.count + 1) * (sampleWidth + spacing) + 1 + spacing + (sampleWidth - 52) / 2
-    private static let filmHeaderX = eraHeaderX + CGFloat(BodyLook.eras.count) * (sampleWidth + spacing) + 1 + spacing
+    /// 1 行目と 3 行目の高さ（押せる範囲は上下に 4pt ずつ広げて 44pt にする）
+    static let rowHeight: CGFloat = 36
+
+    private static func group(of b: BodyLook?) -> BodyGroup {
+        guard let b else { return .now }
+        if b.film != nil { return .film }
+        return b.era != nil ? .era : .now
+    }
+
+    private var chosenBody: BodyLook? { look.body ?? restingBody?.look }
+    private var chosenLens: LensLook? { look.lens ?? restingLens?.look }
+
+    private var bodyGroup: BodyGroup {
+        let g = bodyGroupChoice ?? Self.group(of: chosenBody)
+        return g == .film && !showsFilms ? .now : g
+    }
+
+    private var lensGroup: LensGroup {
+        let g = lensGroupChoice ?? (chosenLens?.computed != nil ? .computed : .effect)
+        return g == .computed && !showsComputed ? .effect : g
+    }
 
     private var strength: Double? {
         lensSide ? (look.lens != nil ? look.lensStrength : nil) : (look.body != nil ? look.bodyStrength : nil)
@@ -124,276 +145,236 @@ struct LookStrip: View {
         return look.body?.detail ?? "本体の写りを当てません"
     }
 
-    /// 日付の行を出すか（本体の側で、80年代風・90年代風・平成デジカメ風を選んでいるとき）
+    /// 日付の切り替えを出すか（本体の側で、80年代風・90年代風・平成デジカメ風を選んでいるとき）
     private var showsDate: Bool { !lensSide && sideBlocked == nil && look.body?.era?.allowsDate == true }
 
+    /// 選んでいるもの（休みを含む）があるか。「すべて外す」を出すのに使う
+    private var anyChosen: Bool { chosenBody != nil || chosenLens != nil }
+
     var body: some View {
-        VStack(spacing: 10) {
-            Picker("写りの種類", selection: $lensSide) {
-                Text("本体").tag(false)
-                Text("レンズ").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
+        VStack(spacing: 8) {
+            topRow
             if lensSide {
-              ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .bottom, spacing: Self.spacing) {
-                        sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil && restingLens == nil, action: { note = nil; chooseLens(nil) }) { NoneFigure() }
-                            .id(Self.noneID)
-                        ForEach(LensLook.effects) { l in
-                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, resting: restingLens?.look == l,
-                                   action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
-                                .id(l.rawValue)
-                        }
-                        if showsComputed {
-                            Rectangle().fill(Theme.faint)
-                                .frame(width: 1, height: 64)
-                                .padding(.bottom, 6)
-                                .accessibilityHidden(true)
-                            // レンズ（計算）F71：型の処方から光線を追って計算する。写真だけ
-                            ForEach(LensLook.computedLenses) { l in
-                                let off = sideBlocked ?? computedBlocked(l)
-                                let figure = sample(name: l.name, detail: detail(l), on: look.lens == l, off: off,
-                                                    explain: off != nil, resting: restingLens?.look == l,
-                                                    action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
-                                if l == LensLook.computedLenses.first {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("計算")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(Theme.dim)
-                                            .fixedSize()
-                                            .frame(minHeight: 14)
-                                            .padding(.leading, (Self.sampleWidth - 52) / 2)
-                                            .accessibilityAddTraits(.isHeader)
-                                        figure
-                                    }
-                                    .id(l.rawValue)
-                                } else {
-                                    figure.id(l.rawValue)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, Self.inset)
-                }
-                .onAppear {
-                    // 開いたとき：選んでいる見本が見える位置まで送っておく（本体の列と同じ。A6）
-                    proxy.scrollTo((look.lens ?? restingLens?.look)?.rawValue ?? Self.noneID, anchor: .center)
-                }
-              }
+                lensRow
             } else {
                 bodyRow
             }
-            Text(line)
-                .font(.footnote)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-            if showsDate {
-                dateRow
-            }
-            if lensSide, sideBlocked == nil, let l = look.lens, let design = l.computed {
-                apertureRow(design)
-            }
-            HStack(spacing: 10) {
-                Text("強さ")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(strength == nil ? Theme.dim : Theme.ink)
-                    .accessibilityHidden(true)
-                if let strength {
-                    Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
-                        .tint(Theme.ink)
-                        .accessibilityLabel(lensSide ? "レンズの強さ" : "本体の強さ")
-                        .accessibilityValue("\(Int((strength * 100).rounded()))%")
-                } else {
-                    // 「なし」のあいだは動かせない見た目（線だけ、値は「―」）
-                    Capsule().fill(Theme.dim.opacity(0.5))
-                        .frame(height: 2)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 30)
-                        .accessibilityElement()
-                        .accessibilityLabel(lensSide ? "レンズの強さ" : "本体の強さ")
-                        .accessibilityValue(sideBlocked.map { "使用できません。" + $0 } ?? "なしを選んでいるので、使用できません")
-                }
-                Text(strength.map { "\(Int(($0 * 100).rounded()))%" } ?? "―")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(strength == nil ? Theme.dim : Theme.ink)
-                    .frame(width: 44, alignment: .trailing)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16)
+            bottomRow
         }
         .padding(.vertical, 10)
         .camGlass(RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 12)
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-        // 本体／レンズの切り替えや日付の行で高さが変わるときは、伸び縮みの動きを付けない（design-spec F20）
+        // 本体／レンズや並びを切り替えるときは、動きを付けない（design-spec F20）
         .animation(nil, value: lensSide)
         .onChange(of: lensSide) { _, _ in note = nil }
-        .animation(nil, value: showsDate)
     }
 
-    /// 本体の列：「いま」（なし＋5 つ）と「年代」（6 つ）。見出しは並びの頭の見本の上に付いて列といっしょに動き、
-    /// 見えている並びの見出しは帯の左端に残る（次の見出しが来ると押し出される）
-    private var bodyRow: some View {
-        ScrollViewReader { proxy in
+    /// 1 行目：本体｜レンズ、その中の並び、「すべて外す」
+    private var topRow: some View {
+        HStack(spacing: 8) {
+            StripSwitch<Bool>(label: "写りの種類",
+                        items: [.init(value: false, title: "本体", marked: chosenBody != nil),
+                                .init(value: true, title: "レンズ", marked: chosenLens != nil)],
+                        selection: $lensSide)
+            if lensSide {
+                if showsComputed {
+                    StripSwitch<LensGroup>(label: "レンズの並び",
+                                items: [.init(value: .effect, title: "ふつう", marked: chosenLens != nil && chosenLens?.computed == nil),
+                                        .init(value: .computed, title: "計算", marked: chosenLens?.computed != nil)],
+                                selection: Binding(get: { lensGroup }, set: { lensGroupChoice = $0; note = nil }))
+                }
+            } else {
+                StripSwitch<BodyGroup>(label: "本体の並び", items: bodyGroupItems,
+                            selection: Binding(get: { bodyGroup }, set: { bodyGroupChoice = $0; note = nil }))
+            }
+            Spacer(minLength: 0)
+            if anyChosen {
+                Button {
+                    note = nil
+                    chooseBody(nil)
+                    chooseLens(nil)
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 36, height: Self.rowHeight)
+                        .background(Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("すべて外す")
+                .accessibilityHint("本体とレンズの写りを、どちらも「なし」にします")
+                .accessibilityShowsLargeContentViewer { Text("すべて外す") }
+            }
+        }
+        .frame(height: Self.rowHeight)
+        .padding(.horizontal, 12)
+    }
+
+    private var bodyGroupItems: [StripSwitch<BodyGroup>.Item] {
+        let g = chosenBody.map { Self.group(of: $0) }
+        var items: [StripSwitch<BodyGroup>.Item] = [
+            .init(value: .now, title: "いま", marked: g == .now),
+            .init(value: .era, title: "年代", marked: g == .era)
+        ]
+        if showsFilms { items.append(.init(value: .film, title: "フィルム", marked: g == .film)) }
+        return items
+    }
+
+    /// 2 行目（レンズ）：なし＋選んでいる並びの見本
+    private var lensRow: some View {
+        let group = lensGroup
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .bottom, spacing: Self.spacing) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        header("いま", shift: nowShift) { scroll(proxy, to: Self.noneID) }
-                        sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil && restingBody == nil, action: { pick(nil) }) { NoneFigure() }
-                            .id(Self.noneID)
-                    }
-                    ForEach(BodyLook.current) { b in
-                        sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
-                            .id(b.rawValue)
-                    }
-                    // 並びの間の細い線（色だけでなく見出しの文字でも分ける）
-                    Rectangle().fill(Theme.faint)
-                        .frame(width: 1, height: 64)
-                        .padding(.bottom, 6)
-                        .accessibilityHidden(true)
-                    ForEach(BodyLook.eras) { b in
-                        // 平成デジカメ風・ガラケー風は 1080p の 24／30fps で録るので、解像度・フレームレートの上限（blocked）では止めない。
-                        // 4K 60 などを選んでいても選べて、選ぶと 1080p になる（docs/02 F20）
-                        let small = b.era?.isSmall == true
-                        let off = small ? eraBlocked(b) : sideBlocked
-                        let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
-                                            explain: small && off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
-                        if b == BodyLook.eras.first {
-                            VStack(alignment: .leading, spacing: 4) {
-                                header("年代", shift: eraShift) { scroll(proxy, to: b.rawValue) }
-                                figure
-                            }
-                            .id(b.rawValue)
-                        } else {
-                            figure.id(b.rawValue)
+                    sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil && restingLens == nil, action: { note = nil; chooseLens(nil) }) { NoneFigure() }
+                        .id(Self.noneID)
+                    switch group {
+                    case .effect:
+                        ForEach(LensLook.effects) { l in
+                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, resting: restingLens?.look == l,
+                                   action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                                .id(l.rawValue)
                         }
-                    }
-                    if showsFilms {
-                        Rectangle().fill(Theme.faint)
-                            .frame(width: 1, height: 64)
-                            .padding(.bottom, 6)
-                            .accessibilityHidden(true)
-                        // フィルム（F70）：写真だけ。使えない撮り方では薄くし、押すと説明の行に理由を出す
-                        ForEach(BodyLook.films) { b in
-                            let off = sideBlocked ?? filmBlocked(b)
-                            let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
-                                                explain: off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
-                            if b == BodyLook.films.first {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    header("フィルム", shift: filmShift) { scroll(proxy, to: b.rawValue) }
-                                    figure
-                                }
-                                .id(b.rawValue)
-                            } else {
-                                figure.id(b.rawValue)
-                            }
+                    case .computed:
+                        // レンズ（計算）F71：型の処方から光線を追って計算する。写真だけ
+                        ForEach(LensLook.computedLenses) { l in
+                            let off = sideBlocked ?? computedBlocked(l)
+                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: off,
+                                   explain: off != nil, resting: restingLens?.look == l,
+                                   action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                                .id(l.rawValue)
                         }
                     }
                 }
                 .padding(.horizontal, Self.inset)
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x + $0.contentInsets.leading } action: { _, x in
-                scrolled = x
-            }
             .onAppear {
-                // 開いたとき：選んでいる見本が見える位置まで送っておく（列の送りは保存しない）
-                proxy.scrollTo((look.body ?? restingBody?.look)?.rawValue ?? Self.noneID, anchor: .center)
+                // 開いたとき・並びを替えたとき：選んでいる見本が見える位置まで送っておく（A6）
+                proxy.scrollTo(chosenLens?.rawValue ?? Self.noneID, anchor: .center)
             }
         }
+        .id(group)
     }
 
-    private static let noneID = "body:none"
+    /// 2 行目（本体）：なし＋選んでいる並び（いま／年代／フィルム）の見本
+    private var bodyRow: some View {
+        let group = bodyGroup
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: Self.spacing) {
+                    sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil && restingBody == nil, action: { pick(nil) }) { NoneFigure() }
+                        .id(Self.noneID)
+                    switch group {
+                    case .now:
+                        ForEach(BodyLook.current) { b in
+                            sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
+                                .id(b.rawValue)
+                        }
+                    case .era:
+                        ForEach(BodyLook.eras) { b in
+                            // 平成デジカメ風・ガラケー風は 1080p の 24／30fps で録るので、解像度・フレームレートの上限（blocked）では止めない。
+                            // 4K 60 などを選んでいても選べて、選ぶと 1080p になる（docs/02 F20）
+                            let small = b.era?.isSmall == true
+                            let off = small ? eraBlocked(b) : sideBlocked
+                            sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
+                                   explain: small && off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
+                                .id(b.rawValue)
+                        }
+                    case .film:
+                        // フィルム（F70）：写真だけ。使えない撮り方では薄くし、押すと説明の行に理由を出す
+                        ForEach(BodyLook.films) { b in
+                            let off = sideBlocked ?? filmBlocked(b)
+                            sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
+                                   explain: off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
+                                .id(b.rawValue)
+                        }
+                    }
+                }
+                .padding(.horizontal, Self.inset)
+            }
+            .onAppear {
+                // 開いたとき・並びを替えたとき：選んでいる見本が見える位置まで送っておく（列の送りは保存しない）
+                proxy.scrollTo(chosenBody?.rawValue ?? Self.noneID, anchor: .center)
+            }
+        }
+        .id(group)
+    }
+
+    private static let noneID = "look:none"
 
     private func pick(_ b: BodyLook?) {
         note = nil
         chooseBody(b)
     }
 
-    private func scroll(_ proxy: ScrollViewProxy, to id: String) {
-        if reduceMotion {
-            proxy.scrollTo(id, anchor: .leading)
-        } else {
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .leading) }
-        }
-    }
-
-    /// 「年代」の見出しをずらす量（帯の左端より左へ送られたら、左端に残す。「フィルム」の見出しが来たら押し出される）
-    private var eraShift: CGFloat {
-        let era = Self.eraHeaderX - scrolled
-        let stay = max(0, Self.stickyX - era)
-        guard showsFilms else { return stay }
-        let film = Self.filmHeaderX - scrolled + filmShift
-        return max(0, min(Self.stickyX - era, film - Self.headerWidth - 4 - era))
-    }
-
-    /// 「フィルム」の見出しをずらす量（左端に残す）
-    private var filmShift: CGFloat { max(0, Self.stickyX - (Self.filmHeaderX - scrolled)) }
-
-    /// 「いま」の見出しをずらす量（左端に残す。「年代」の見出しが来たら押し出される）
-    private var nowShift: CGFloat {
-        let now = Self.nowHeaderX - scrolled
-        let era = Self.eraHeaderX - scrolled + eraShift
-        return max(0, min(Self.stickyX - now, era - Self.headerWidth - 4 - now))
-    }
-
-    /// 並びの見出し。押すとその並びの頭まで送る。VoiceOver では見出し（ローターの見出しで並びの間を飛べる）
-    private func header(_ title: String, shift: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Theme.dim)
-                .fixedSize()
-                .frame(minHeight: 14)
-                .contentShape(Rectangle())
-                // 見た目と並びは変えずに、押せる範囲だけ 44pt 四方に広げる（D4）
-                .background(Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()))
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, (Self.sampleWidth - 52) / 2)
-        .offset(x: shift)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityHint("その並びの頭へ送ります")
-        .accessibilityShowsLargeContentViewer { Text(title) }
-    }
-
-    /// レンズ（計算）F71 の絞り。選べる F 値を横に並べる（選んでいるものは白地に黒）
-    private func apertureRow(_ design: LensDesign) -> some View {
-        let current = look.aperture ?? design.maxAperture
-        return HStack(spacing: 10) {
-            Text("絞り")
-                .font(.footnote.weight(.semibold))
+    /// 3 行目：説明と、選んでいるものの強さ。日付・絞りは、それを持つ写りを選んでいるときだけ。
+    /// 理由（使えない見本を押したとき）を出しているあいだは、文が読めるように右の部品を出さない
+    private var bottomRow: some View {
+        HStack(spacing: 8) {
+            Text(line)
+                .font(.footnote)
                 .foregroundStyle(Theme.ink)
-                .accessibilityHidden(true)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(design.stops, id: \.self) { f in
-                        let on = abs(f - current) < 0.01
-                        Button {
-                            setAperture(f)
-                        } label: {
-                            Text(Self.fText(f))
-                                .font(.footnote.monospacedDigit().weight(on ? .bold : .regular))
-                                .foregroundStyle(on ? Color.black : Theme.ink)
-                                .padding(.horizontal, 10)
-                                .frame(minWidth: 44, minHeight: 32)
-                                .background(Capsule().fill(on ? Theme.ink : Color.clear))
-                                .overlay(Capsule().strokeBorder(Theme.ink.opacity(on ? 0 : 0.4), lineWidth: 1))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("絞り " + Self.fSpoken(f))
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityShowsLargeContentViewer { Text(line) }
+            if note == nil {
+                if showsDate {
+                    dateChip
+                }
+                if lensSide, sideBlocked == nil, let l = look.lens, let design = l.computed {
+                    apertureMenu(design)
+                }
+                if let strength {
+                    Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
+                        .tint(Theme.ink)
+                        .frame(width: 104)
+                        .accessibilityLabel(lensSide ? "レンズの強さ" : "本体の強さ")
+                        .accessibilityValue("\(Int((strength * 100).rounded()))%")
+                    Text("\(Int((strength * 100).rounded()))%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 40, alignment: .trailing)
+                        .accessibilityHidden(true)
                 }
             }
         }
+        .frame(height: Self.rowHeight)
         .padding(.horizontal, 16)
+    }
+
+    /// レンズ（計算）F71 の絞り。押すと、選べる F 値の一覧を出す
+    private func apertureMenu(_ design: LensDesign) -> some View {
+        let current = look.aperture ?? design.maxAperture
+        return Menu {
+            ForEach(design.stops, id: \.self) { f in
+                Button {
+                    setAperture(f)
+                } label: {
+                    if abs(f - current) < 0.01 {
+                        Label(Self.fText(f), systemImage: "checkmark")
+                    } else {
+                        Text(Self.fText(f))
+                    }
+                }
+                .accessibilityLabel(Self.fSpoken(f))
+            }
+        } label: {
+            Text(Self.fText(current))
+                .font(.footnote.monospacedDigit().weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 30)
+                .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.4), lineWidth: 1))
+                .background(Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()))
+                .contentShape(Capsule())
+        }
+        .accessibilityLabel("絞り")
+        .accessibilityValue(Self.fSpoken(current))
+        .accessibilityShowsLargeContentViewer { Text("絞り " + Self.fText(current)) }
     }
 
     /// F 値の表示（F1.4・F2・F11）
@@ -406,35 +387,32 @@ struct LookStrip: View {
         f == f.rounded() ? "エフ \(Int(f))" : "エフ " + String(format: "%.1f", f)
     }
 
-    /// 日付を写し込む（F20）。1 行で、入らないときは見本の書式を先に省き、それでも入らなければ末尾を省く。スイッチは省かない
-    private var dateRow: some View {
-        let today = Date()
-        return HStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    Text("日付を写し込む")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.ink)
-                    Text(EraDate.text(for: today))
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(Theme.dim)
+    /// 日付を写し込む（F20）の切り替え。オンは白地に黒とチェックの印（色だけで伝えない）
+    private var dateChip: some View {
+        Button {
+            setDate(!dateOn)
+        } label: {
+            HStack(spacing: 3) {
+                if dateOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
                 }
-                .lineLimit(1)
-                .fixedSize()
-                Text("日付を写し込む")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Text("日付")
+                    .font(.footnote.weight(.semibold))
             }
-            .accessibilityHidden(true)
-            Spacer(minLength: 8)
-            Toggle("日付を写し込む", isOn: Binding(get: { dateOn }, set: { setDate($0) }))
-                .labelsHidden()
-                .accessibilityLabel("日付を写し込む")
-                .accessibilityHint("撮った日付を右下に入れます。例：\(EraDate.spoken(for: today))")
+            .foregroundStyle(dateOn ? Color.black : Theme.ink)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 30)
+            .background(Capsule().fill(dateOn ? Theme.ink : Color.clear))
+            .overlay(Capsule().strokeBorder(Theme.ink.opacity(dateOn ? 0 : 0.4), lineWidth: 1))
+            .background(Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()))
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 16)
+        .buttonStyle(.plain)
+        .accessibilityLabel("日付を写し込む")
+        .accessibilityValue(dateOn ? "オン" : "オフ")
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityHint("撮った日付を右下に入れます。例：\(EraDate.spoken(for: Date()))")
         .accessibilityShowsLargeContentViewer {
             Text("日付を写し込む \(dateOn ? "オン" : "オフ")")
         }
@@ -484,6 +462,57 @@ struct LookStrip: View {
         .accessibilityShowsLargeContentViewer {
             Text(name + "\n" + detail)
         }
+    }
+}
+
+/// 帯の中の切り替え（本体｜レンズ、いま｜年代｜フィルムなど）。選んでいる所は白地に黒、選んでいるもののある所には点を付ける（色だけで伝えない）。
+/// 見た目の高さは 30pt で、押せる範囲は 44pt
+struct StripSwitch<Value: Hashable>: View {
+    struct Item {
+        let value: Value
+        let title: String
+        /// その中に、選んでいるものがあるか
+        var marked = false
+    }
+
+    let label: String
+    let items: [Item]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items, id: \.value) { item in
+                let on = item.value == selection
+                Button {
+                    selection = item.value
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(item.title)
+                            .font(.footnote.weight(on ? .bold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if item.marked {
+                            Circle()
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    .foregroundStyle(on ? Color.black : Theme.ink)
+                    .padding(.horizontal, 9)
+                    .frame(minWidth: 40, minHeight: 30)
+                    .background(Capsule().fill(on ? Theme.ink : Color.clear))
+                    .background(Color.clear.frame(minHeight: 44).contentShape(Rectangle()))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityValue(item.marked ? "選んでいるものがあります" : "")
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(item.title) }
+            }
+        }
+        .background(Capsule().fill(Theme.ink.opacity(0.12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 }
 
