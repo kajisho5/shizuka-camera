@@ -139,7 +139,7 @@ private struct ProFrameRateSection: View {
         } header: {
             Text("フレームレート")
         } footer: {
-            Text("23.98・29.97・59.94 は、テレビ放送に合わせた値です。")
+            Text((sheet.writerRatesNote.map { $0 + "\n" } ?? "") + "23.98・29.97・59.94 は、テレビ放送に合わせた値です。")
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -219,7 +219,7 @@ private struct ProColorSection: View {
                 Text("色")
             } footer: {
                 Text(sheet.current.log
-                     ? "Log は ProRes で記録します（Apple Log）。色は編集アプリで仕上げる前提の淡い色になります。"
+                     ? "Log は ProRes で記録します（Apple Log）。色は編集アプリで仕上げる前提の淡い色になります。写りは使えません。LUT は表示だけに当てられます。"
                      : sheet.sdrOnly ? "写り・LUT を当てているあいだは SDR で録ります。" : "HDR は HEVC だけです（HLG）。")
                     .foregroundStyle(Theme.secondaryText)
             }

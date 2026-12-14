@@ -8,6 +8,8 @@ struct LUTButton: View {
     let maxWidth: CGFloat
     /// Log を LUT の色で見るだけ（F28）：左に目の印
     var monitorOnly = false
+    /// いまの撮り方では使えない理由（A2。薄くして残し、押すと理由を知らせる）。使えるときは nil
+    var off: String? = nil
     let toggle: () -> Void
 
     var body: some View {
@@ -23,8 +25,8 @@ struct LUTButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("LUT")
-        .accessibilityValue((name ?? "なし") + (monitorOnly ? "、表示だけ" : "") + (open ? "、開いています" : ""))
-        .accessibilityHint(open ? "もう一度ダブルタップで閉じます" : "LUT を選ぶ帯を開きます")
+        .accessibilityValue(off.map { "使用できません。" + $0 } ?? (name ?? "なし") + (monitorOnly ? "、表示だけ" : "") + (open ? "、開いています" : ""))
+        .accessibilityHint(off != nil ? "ダブルタップで理由を出します" : open ? "もう一度ダブルタップで閉じます" : "LUT を選ぶ帯を開きます")
         .accessibilityShowsLargeContentViewer {
             Text(name.map { "LUT \($0)" } ?? "LUT なし")
         }
@@ -55,6 +57,7 @@ struct LUTButton: View {
         .frame(minHeight: 32)
         .camGlass(Capsule(), fill: name != nil ? Theme.ink : nil, interactive: true)
         .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && name == nil ? 0.9 : 0), lineWidth: 1))
+        .opacity(off == nil ? 1 : 0.45)
     }
 }
 
@@ -75,11 +78,14 @@ struct LUTStrip: View {
 
     var body: some View {
         VStack(spacing: 10) {
+          ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     swatch(id: nil, name: "なし", color: nil)
+                        .id(Self.noneID)
                     ForEach(store.all) { info in
                         swatch(id: info.id, name: info.name, color: info.swatch)
+                            .id(info.id)
                     }
                     if let importFile {
                     Button(action: importFile) {
@@ -102,6 +108,18 @@ struct LUTStrip: View {
                 }
                 .padding(.horizontal, 12)
             }
+            .onAppear {
+                // 開いたとき：選んでいる LUT が見える位置まで送っておく（A6）
+                proxy.scrollTo(selected ?? Self.noneID, anchor: .center)
+            }
+          }
+            // 説明の 1 行（写りの帯と同じ。A6）
+            Text(selected.flatMap { store.info($0)?.detail } ?? "LUT を当てません")
+                .font(.footnote)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
             if let logMode {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("LUT の当て方")
@@ -147,6 +165,8 @@ struct LUTStrip: View {
         .padding(.horizontal, 12)
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
+
+    private static let noneID = "lut:none"
 
     private func swatch(id: String?, name: String, color: [Double]?) -> some View {
         let on = selected == id

@@ -1039,7 +1039,8 @@ struct CameraScreen: View {
                                   chooseBody: { model.chooseBody($0) },
                                   chooseLens: { model.chooseLens($0) },
                                   setStrength: { model.setLookStrength($0, lens: settings.lookLensSide) },
-                                  setDate: { model.setEraDate($0) })
+                                  setDate: { model.setEraDate($0) },
+                                  restingBody: model.restingBody, restingLens: model.restingLens)
                     }
                     if showsVideoDate {
                         // ビデオでは記録の右下の日付がシャッターの列に隠れるので、画面では下の行の上の右端に出す（design-spec F20）
@@ -1055,20 +1056,23 @@ struct CameraScreen: View {
                                 model.selectZoom($0)
                             }
                         }
-                        if showsLUT {
+                        if showsLUT || lutOff != nil {
                             // 倍率のカプセルと 12pt 以上空ける。入りきらない名前は末尾を省く（design-spec §2）
                             let pillWidth = Double(max(model.cam.zoomPresets.count, 1)) * 50 + 12
                             let maxWidth = max(72, (size.width - pillWidth) / 2 - 16 - 12)
+                            // 使えない撮り方では消さずに薄くして残し、押すと理由を出す（A2）
                             LUTButton(name: model.lutActive ? model.lutInfo?.name : nil, open: lutOpen, maxWidth: maxWidth,
-                                      monitorOnly: model.cam.lutMonitor) {
+                                      monitorOnly: model.cam.lutMonitor, off: lutOff) {
+                                if let why = lutOff { model.show(notice: why); return }
                                 lutOpen.toggle()
                                 if lutOpen { lookOpen = false; proPanel = nil }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 16)
                         }
-                        if showsLook {
-                            LookButton(look: model.lookSelection, open: lookOpen) {
+                        if showsLook || lookOff != nil {
+                            LookButton(look: model.lookSelection, open: lookOpen, off: lookOff) {
+                                if let why = lookOff { model.show(notice: why); return }
                                 lookOpen.toggle()
                                 if lookOpen { lutOpen = false; proPanel = nil }
                             }
@@ -1202,6 +1206,10 @@ struct CameraScreen: View {
 
     /// 「写り」のボタンを出すか（F19）：写真（ProRAW 以外）・ポートレート・ふつうのビデオ・前後同時撮影。録画中とロック中の拡張では出さない
     private var showsLook: Bool { model.lookAllowed && !model.cam.recording && model.cam.running }
+
+    /// LUT・写りのボタンを薄くして残すときの理由（A2）。録画中・カメラが止まっているあいだは出さない（ボタンも出さない）
+    private var lutOff: String? { !model.cam.recording && model.cam.running && model.panoramaStatus == nil ? model.lutOffReason : nil }
+    private var lookOff: String? { !model.cam.recording && model.cam.running && model.panoramaStatus == nil ? model.lookOffReason : nil }
 
     /// ポートレートのあいだ、背景のボケがどうなるかを 1 行で伝える。
     /// 画面のボケは粗い奥行きで計算した目安で、撮った写真とは境目が少し違う（docs/02 F19）。出せないときは理由を添える

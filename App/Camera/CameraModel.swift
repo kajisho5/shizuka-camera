@@ -465,7 +465,10 @@ final class CameraModel {
 
     /// フィルム（F70）を、いまの撮り方で使えない理由。使えるときは nil。
     /// ProRAW で撮って現像するので、写真（ふつうの 1 枚）の背面のカメラで、ProRAW を撮れる機種だけ
-    func filmBlockedNote(_ b: BodyLook) -> String? {
+    func filmBlockedNote(_ b: BodyLook) -> String? { filmBlockedNote(b, ignoringLUT: false) }
+
+    /// ignoringLUT：LUT のほかに使えない理由があるか（LUT のせいで休んでいるだけかを見分ける。A1）
+    private func filmBlockedNote(_ b: BodyLook, ignoringLUT: Bool) -> String? {
         guard b.film != nil else { return nil }
         if !filmShown { return "この写りは使えません。" }
         if settings.mode != .photo { return "写真だけで使えます。" }
@@ -475,8 +478,78 @@ final class CameraModel {
         if settings.front { return "前のカメラでは使えません（ProRAW が要ります）。" }
         if !proRAWDevice { return "この機種では使えません（ProRAW が要ります）。" }
         if rawOn { return "ProRAW を選んでいるあいだは使えません。" }
-        if lutActive { return "LUT を使っているあいだは使えません。" }
+        if lutActive && !ignoringLUT { return "LUT を使っているあいだは使えません。" }
         return nil
+    }
+
+    /// LUT を当てているせいで休んでいるフィルム（A1。LUT を「なし」にすると戻る）。無ければ nil
+    var filmRestingForLUT: BodyLook? {
+        guard lutActive, lookAllowed, let b = settings.lookBody, b.film != nil, filmBlockedNote(b, ignoringLUT: true) == nil else { return nil }
+        return b
+    }
+
+    /// 選んであるが、いまの撮り方では当てていない本体と、その理由（A5。帯で「休み」と出す）。無ければ nil
+    var restingBody: (look: BodyLook, why: String)? {
+        guard lookAllowed, let b = settings.lookBody, lookSelection.body != b else { return nil }
+        let why = lookLimitNote ?? eraBlockedNote(b) ?? filmBlockedNote(b) ?? "いまの撮り方では使えません。"
+        return (b, why)
+    }
+
+    /// 選んであるが、いまの撮り方では当てていないレンズと、その理由（A5）。無ければ nil
+    var restingLens: (look: LensLook, why: String)? {
+        guard lookAllowed, let l = settings.lookLens, lookSelection.lens != l else { return nil }
+        let why = lookLimitNote ?? lensBlockedNote ?? computedLensBlockedNote(l) ?? "いまの撮り方では使えません。"
+        return (l, why)
+    }
+
+    /// 「写り」のボタンを薄くして残すときの理由（A2。押すと知らせに出す）。使えるとき・ボタンを出さない撮り方（書類など）では nil
+    var lookOffReason: String? {
+        guard !lookAllowed, LookKernels.shared != nil else { return nil }
+        switch settings.mode {
+        case .photo:
+            if rawOn { return "ProRAW では、写りを使えません" }
+            if bayerOn { return "Bayer RAW では、写りを使えません" }
+            if let name = framePhotoName ?? (panoramaOn ? "パノラマ" : nil) { return "\(name)では、写りを使えません" }
+            return nil
+        case .video:
+            if host.locked { return nil }
+            switch settings.videoKind {
+            case .slow: return "スローでは、写りを使えません"
+            case .spatial: return "空間ビデオでは、写りを使えません"
+            case .timelapse: return "タイムラプスでは、写りを使えません"
+            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、写りを使えません" : nil
+            case .normal:
+                if settings.video.log { return "ProRes Log では、写りを使えません" }
+                if settings.video.fps > 60 { return "\(settings.video.fps)fps では、写りを使えません" }
+                if proActive && proCodec == .prores { return "ProRes では、写りを使えません" }
+                return nil
+            }
+        case .document:
+            return nil
+        }
+    }
+
+    /// LUT のボタンを薄くして残すときの理由（A2）。LUT はプロだけなので、おまかせでは nil（ボタンを出さない）
+    var lutOffReason: String? {
+        guard proActive, !lutAllowed else { return nil }
+        switch settings.mode {
+        case .photo:
+            if rawOn { return "ProRAW では、LUT を使えません" }
+            if bayerOn { return "Bayer RAW では、LUT を使えません" }
+            if let name = framePhotoName ?? (panoramaOn ? "パノラマ" : nil) { return "\(name)では、LUT を使えません" }
+            return nil
+        case .video:
+            if host.locked { return nil }
+            switch settings.videoKind {
+            case .slow: return "スローでは、LUT を使えません"
+            case .spatial: return "空間ビデオでは、LUT を使えません"
+            case .timelapse: return "タイムラプスでは、LUT を使えません"
+            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、LUT を使えません" : nil
+            case .normal: return nil
+            }
+        case .document:
+            return nil
+        }
     }
 
     /// レンズ（計算）F71 の帯を出すか（実機で確かめるまで Experimental.enabled のときだけ）
@@ -603,7 +676,9 @@ final class CameraModel {
         // 写りを当て始める・やめるときと、ポートレートで粗い奥行き（プレビューのボケ）をつなぐ・外すときに組み直す
         let reconfigured = before != config
         if reconfigured { applyConfig() }
-        if changed, let z = l?.spec.zoom, !cam.front {
+        if changed, let l, let z = l.spec.zoom, !cam.front {
+            // 倍率を黙って変えない（A5）。いまと同じ倍率なら出さない
+            if abs(cam.displayZoom - z) >= 0.05 { show(notice: "\(l.name)に合わせて、倍率を \(z.zoomLabel)× にしました", seconds: 3) }
             if reconfigured {
                 // 組み直しのあとで倍率を当てる（組み直しは今の倍率で行われるため）
                 engine.setZoom(display: z, ramp: false)
@@ -867,9 +942,16 @@ final class CameraModel {
     func chooseLUT(_ id: String?) {
         guard !cam.recording else { return }
         let wasActive = lutActive
+        let hadFilm = filmActive
         settings.lut = id
         pushLUT()
         if wasActive != lutActive { applyConfig() }
+        // フィルムと LUT は組めない。黙って外さない・黙って戻さない（A1）
+        if hadFilm, let b = filmRestingForLUT {
+            show(notice: "LUT のあいだ、フィルム「\(b.name)」は休みます")
+        } else if !hadFilm, filmActive, let b = lookSelection.body {
+            show(notice: "フィルム「\(b.name)」に戻しました")
+        }
     }
 
     /// 設定の LUT の管理（S-09）で LUT を消す。カメラで選んでいた LUT なら「なし」にして、
@@ -973,6 +1055,7 @@ final class CameraModel {
         var notes: [String] = []
         if lutRecordsHEVC, proActive, proCodec != .hevc, !settings.video.log { notes.append("LUT のあいだは HEVC で録ります") }
         if let r = writerRateNote { notes.append(r) }
+        if let b = filmRestingForLUT { notes.append("LUT のあいだ、フィルム「\(b.name)」は休みます。LUT を「なし」にすると戻ります") }
         return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
