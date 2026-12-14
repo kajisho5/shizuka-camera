@@ -27,6 +27,8 @@ struct CameraScreen: View {
     @State private var lookOpen = false
     /// ヒストグラムとウェーブフォームを両方オンにしているとき、ウェーブフォームの側を出しているか（押すと入れ替える。B4）
     @State private var scopeSwap = false
+    /// プレビューの下の固まり（操作の帯・倍率・LUT・写りの行）の高さ。横に持ったプロの表示（proHUD）を、これに重ならない長さにする（B5）
+    @State private var clusterHeight: CGFloat = 0
     @State private var importingLUT = false
     @State private var lutError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -809,7 +811,7 @@ struct CameraScreen: View {
                     // 全面 4:3（F36）：9:16 と 16:9 の切り出しの目安
                     OpenGateGuides(landscape: model.capturesLandscape)
                 }
-                if model.proActive && model.cam.running && !stripOpen && !isDocument && !magnify && !model.dualRunning {
+                if showsAssignButtons && !proLandscape {
                     // 割り当てたボタン（F36）：プレビューの右端に縦に 3 つ。下の操作に隠れていない範囲の真ん中に置く（B4。スコープは左下なので重ならない）
                     HStack {
                         Spacer()
@@ -861,8 +863,14 @@ struct CameraScreen: View {
                         .id(model.focusStamp)
                         .allowsHitTesting(false)
                 }
+                if proLandscape {
+                    // 横に持ったプロ（B5）：数値の帯・2 行目・凡例・スコープ・下の情報の帯を、持ち方に合わせて回した 1 枚にまとめる
+                    proHUD(size: size, bottomInset: bottomInset)
+                }
                 VStack(spacing: 8) {
-                    if model.proActive && model.cam.running {
+                    if proLandscape {
+                        // 数値の帯などは proHUD に出している
+                    } else if model.proActive && model.cam.running {
                         // プロ（F21。案 A）：数値の帯を常に出し、左端にプロの切り替え
                         proBand(width: size.width)
                             // プレビューの上端に接する（LP のファインダーの上の行と同じ）
@@ -890,7 +898,7 @@ struct CameraScreen: View {
                         .padding(.horizontal, 12)
                     }
                     // 操作の帯を開いているあいだは、帯が収まるように凡例を隠す（B4）
-                    if model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil && !stripOpen {
+                    if showsLegend && !proLandscape {
                         FalseColorLegend()
                     }
                     if let f = desqueezeFactor, !model.proActive {
@@ -915,9 +923,11 @@ struct CameraScreen: View {
                     if isDocument && model.doc.waiting {
                         chip(Text("そのまま動かさないでください"))
                     }
-                    if showsScopes, let f = model.assistFrame {
+                    if showsScopes, !proLandscape, let f = model.assistFrame {
                         scopes(f)
                     }
+                    // ここから下の固まりの高さを測る（横に持ったプロの表示を、これに重ならない長さにする。B5）
+                    VStack(spacing: 8) {
                     if proPanel == .view, model.proActive, model.cam.running {
                         ProViewStrip(settings: settings, video: isVideo, assistNote: assistNote,
                                      orientationLocked: model.cam.pro.orientationLocked,
@@ -1016,16 +1026,11 @@ struct CameraScreen: View {
                     }
                     // 日付を写し込むあいだ（F20）は、プレビューの右下の日付を隠さないように下の行を上げる
                     .padding(.bottom, dateLift(size: size))
-                    if showsNumbers {
-                        // 傾き・音のレベルは細かく変わるので、小さな部品の中で読む（C4）
-                        LevelReader(level: level) { l in
-                            NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
-                                              // 角度の数字は、傾いているあいだだけ（水平のときは出さない。B4）
-                                              angle: settings.level && !l.flat && !l.isLevel ? l.angle : nil,
-                                              audio: isVideo && model.proActive ? model.audioLevels : nil,
-                                              ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
-                        }
+                    if showsNumbers && !proLandscape {
+                        bottomBand
                     }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { clusterHeight = $0 }
                 }
                 .padding(.top, 12)
                 .padding(.bottom, 12 + bottomInset)
@@ -1139,6 +1144,65 @@ struct CameraScreen: View {
     private var showsScopes: Bool {
         model.proActive && model.cam.running && (settings.histogram || settings.waveform)
             && !stripOpen && !magnify && !isDocument
+    }
+
+    /// 下の情報の帯（残り・電池・音のレベル・傾き）
+    private var bottomBand: some View {
+        // 傾き・音のレベルは細かく変わるので、小さな部品の中で読む（C4）
+        LevelReader(level: level) { l in
+            NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
+                              // 角度の数字は、傾いているあいだだけ（水平のときは出さない。B4）
+                              angle: settings.level && !l.flat && !l.isLevel ? l.angle : nil,
+                              audio: isVideo && model.proActive ? model.audioLevels : nil,
+                              ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
+        }
+    }
+
+    /// フォルスカラーの凡例を出すか。操作の帯を開いているあいだは、帯が収まるように隠す（B4）
+    private var showsLegend: Bool {
+        model.proActive && settings.falseColor && settings.falseColorLegend && model.assistFrame?.falseColor != nil && !stripOpen
+    }
+
+    /// 割り当てたボタン（F36）を出すか。帯を開いているあいだは隠す
+    private var showsAssignButtons: Bool {
+        model.proActive && model.cam.running && !stripOpen && !isDocument && !magnify && !model.dualRunning
+    }
+
+    /// 横に持ったプロ（B5）：プロの表示を持ち方に合わせて回す。上下逆さ（180 度）は縦の並びのまま
+    private var proLandscape: Bool {
+        model.proActive && model.cam.running && !isDocument && abs(deviceTurn) == 90
+    }
+
+    /// 横に持ったプロの表示（B5）。プレビューの「高さ×幅」の入れ物に、数値の帯・2 行目・凡例・割り当てたボタン・スコープ・下の情報の帯を横長に並べ、
+    /// 入れ物ごと持ち方の角度だけ回す（回した見た目のとおりに押せる）。長い辺は、下の固まり（操作の帯・倍率・LUT・写り）に重ならない長さにする。
+    /// 中の部品は入れ物といっしょに回るので、部品ごとの回転（rotatesWithDevice）は止める
+    private func proHUD(size: CGSize, bottomInset: CGFloat) -> some View {
+        let long = max(size.height - max(12 + bottomInset + clusterHeight + 8, 0), 240)
+        return VStack(spacing: 6) {
+            proBand(width: long)
+            if showsLegend {
+                FalseColorLegend()
+            }
+            Spacer(minLength: 0)
+            if showsScopes, let f = model.assistFrame {
+                scopes(f)
+            }
+            if showsNumbers {
+                bottomBand
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if showsAssignButtons {
+                AssignButtonsColumn(actions: settings.assignButtons, isOn: { model.assignOn($0) },
+                                    run: { runAssign($0) })
+                    .padding(.trailing, 12)
+            }
+        }
+        .environment(\.deviceTurn, 0)
+        .frame(width: long, height: size.width)
+        .rotationEffect(.degrees(deviceTurn))
+        .frame(width: size.width, height: long)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     /// 帯（プロの操作・表示、LUT、写り）を 1 つでも開いている
@@ -1602,7 +1666,7 @@ struct CameraScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("カメラを切り替え")
-                .accessibilityValue(model.cam.front ? "前面" : "背面")
+                .accessibilityValue(model.cam.front ? "前のカメラ" : "後ろのカメラ")
                 .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }
             } else {
                 Color.clear.frame(width: 48, height: 48)
