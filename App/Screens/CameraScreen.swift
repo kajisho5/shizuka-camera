@@ -38,11 +38,15 @@ struct CameraScreen: View {
             let previewHeight = min(width * (isVideo && !openGate ? 16 / 9 : 4 / 3), geo.size.height - Self.topBarHeight)
             // ビデオのプレビューは下の操作の後ろまで伸びるので、倍率などをその上に出す
             let controlsTop = geo.size.height - Self.controlsHeight
-            let covered = max(0, Self.topBarHeight + previewHeight - controlsTop)
+            // 写真（4:3）ではプレビューと下の操作のあいだに黒い帯が空く。倍率・LUT・写りの行と帯はそこへ下ろして、
+            // プレビューを覆う分を減らす（負の値＝空いている高さ。利用者の指摘 2026-12-14）
+            let covered = Self.topBarHeight + previewHeight - controlsTop
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
                     Color.clear.frame(height: Self.topBarHeight)
                     ZStack {
+                      // 切り取るのはプレビューと確認の表示だけ（下へはみ出す操作の行は切り取らない）
+                      ZStack {
                         preview
                             .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                             .scaleEffect(magnify ? 3 : 1)
@@ -70,10 +74,12 @@ struct CameraScreen: View {
                                 .scaleEffect(x: desqueezeScale.width, y: desqueezeScale.height)
                                 .scaleEffect(magnify ? 3 : 1)
                         }
-                        overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
+                      }
+                      .frame(width: width, height: previewHeight)
+                      .clipped()
+                      overlays(size: CGSize(width: width, height: previewHeight), bottomInset: covered)
                     }
                     .frame(width: width, height: previewHeight)
-                    .clipped()
                     // 写真（4:3）とビデオ（16:9）の切り替えで、プレビューの枠をいきなり変えずに伸び縮みさせる
                     // （そのあいだはカメラの組み直しをぼかしで隠している）
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isVideo)
@@ -379,11 +385,37 @@ struct CameraScreen: View {
 
     private func topBar(compact: Bool) -> some View {
         ZStack {
+            if compact {
+                topRow(compact: true, label: false, aspect: true)
+            } else {
+                // 入りきらないときは、つぶれた部品を出さずに「無音」の文字 → 縦横比のボタン → ボタンをまとめる、の順に外す
+                // （縦横比は記録形式のシートでも変えられる。ビルド 77 でフィルムを選ぶと縦横比のボタンが空のカプセルになった）
+                ViewThatFits(in: .horizontal) {
+                    topRow(compact: false, label: true, aspect: true)
+                    topRow(compact: false, label: false, aspect: true)
+                    topRow(compact: false, label: false, aspect: false)
+                    topRow(compact: true, label: false, aspect: false)
+                }
+            }
+            if isDocument && model.permission == .allowed {
+                Picker("撮り方", selection: $settings.docAuto) {
+                    Text("自動").tag(true)
+                    Text("手動").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 140)
+                .accessibilityHint("自動では、紙が止まったときに撮ります")
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func topRow(compact: Bool, label: Bool, aspect: Bool) -> some View {
             HStack(spacing: compact ? 8 : 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.slash.fill")
                     // 狭い画面では記号だけ（読み上げは下のラベルのまま。U1）
-                    if !compact { Text("無音") }
+                    if label { Text("無音").fixedSize() }
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
@@ -401,7 +433,7 @@ struct CameraScreen: View {
                 }
                 if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
                     formatChip
-                    if showsAspect { aspectChip }
+                    if showsAspect && aspect { aspectChip }
                     if isTimelapse { TimelapseIntervalChip(settings: settings) }
                 }
                 // 録画中の時間は同じ行に並べる（重ねると「無音・マイクなし」と重なる。U2）
@@ -412,17 +444,6 @@ struct CameraScreen: View {
                 Spacer(minLength: 4)
                 topButtons(compact: compact)
             }
-            if isDocument && model.permission == .allowed {
-                Picker("撮り方", selection: $settings.docAuto) {
-                    Text("自動").tag(true)
-                    Text("手動").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 140)
-                .accessibilityHint("自動では、紙が止まったときに撮ります")
-            }
-        }
-        .padding(.horizontal, 16)
     }
 
     /// 部品を回す角度（記録の向きから。前後同時撮影は縦のまま）
@@ -464,6 +485,8 @@ struct CameraScreen: View {
             Text(settings.aspect.rawValue)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
