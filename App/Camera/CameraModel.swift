@@ -97,6 +97,8 @@ final class CameraModel {
     private(set) var countdown: Int?
     /// 画面の上に一時的に出す知らせ（保存できなかったときなど）
     private(set) var notice: String?
+    /// 失敗の知らせ（A7）。時間で消さない（show(failure:)）
+    private(set) var failure: String?
 
     // ビデオ（F2）
     /// 録り始めた時刻（経過時間の表示に使う）。録画中でなければ nil
@@ -465,7 +467,10 @@ final class CameraModel {
 
     /// フィルム（F70）を、いまの撮り方で使えない理由。使えるときは nil。
     /// ProRAW で撮って現像するので、写真（ふつうの 1 枚）の背面のカメラで、ProRAW を撮れる機種だけ
-    func filmBlockedNote(_ b: BodyLook) -> String? {
+    func filmBlockedNote(_ b: BodyLook) -> String? { filmBlockedNote(b, ignoringLUT: false) }
+
+    /// ignoringLUT：LUT のほかに使えない理由があるか（LUT のせいで休んでいるだけかを見分ける。A1）
+    private func filmBlockedNote(_ b: BodyLook, ignoringLUT: Bool) -> String? {
         guard b.film != nil else { return nil }
         if !filmShown { return "この写りは使えません。" }
         if settings.mode != .photo { return "写真だけで使えます。" }
@@ -475,8 +480,78 @@ final class CameraModel {
         if settings.front { return "前のカメラでは使えません（ProRAW が要ります）。" }
         if !proRAWDevice { return "この機種では使えません（ProRAW が要ります）。" }
         if rawOn { return "ProRAW を選んでいるあいだは使えません。" }
-        if lutActive { return "LUT を使っているあいだは使えません。" }
+        if lutActive && !ignoringLUT { return "LUT を使っているあいだは使えません。" }
         return nil
+    }
+
+    /// LUT を当てているせいで休んでいるフィルム（A1。LUT を「なし」にすると戻る）。無ければ nil
+    var filmRestingForLUT: BodyLook? {
+        guard lutActive, lookAllowed, let b = settings.lookBody, b.film != nil, filmBlockedNote(b, ignoringLUT: true) == nil else { return nil }
+        return b
+    }
+
+    /// 選んであるが、いまの撮り方では当てていない本体と、その理由（A5。帯で「休み」と出す）。無ければ nil
+    var restingBody: (look: BodyLook, why: String)? {
+        guard lookAllowed, let b = settings.lookBody, lookSelection.body != b else { return nil }
+        let why = lookLimitNote ?? eraBlockedNote(b) ?? filmBlockedNote(b) ?? "いまの撮り方では使えません。"
+        return (b, why)
+    }
+
+    /// 選んであるが、いまの撮り方では当てていないレンズと、その理由（A5）。無ければ nil
+    var restingLens: (look: LensLook, why: String)? {
+        guard lookAllowed, let l = settings.lookLens, lookSelection.lens != l else { return nil }
+        let why = lookLimitNote ?? lensBlockedNote ?? computedLensBlockedNote(l) ?? "いまの撮り方では使えません。"
+        return (l, why)
+    }
+
+    /// 「写り」のボタンを薄くして残すときの理由（A2。押すと知らせに出す）。使えるとき・ボタンを出さない撮り方（書類など）では nil
+    var lookOffReason: String? {
+        guard !lookAllowed, LookKernels.shared != nil else { return nil }
+        switch settings.mode {
+        case .photo:
+            if rawOn { return "ProRAW では、写りを使えません" }
+            if bayerOn { return "Bayer RAW では、写りを使えません" }
+            if let name = framePhotoName ?? (panoramaOn ? "パノラマ" : nil) { return "\(name)では、写りを使えません" }
+            return nil
+        case .video:
+            if host.locked { return nil }
+            switch settings.videoKind {
+            case .slow: return "スローでは、写りを使えません"
+            case .spatial: return "空間ビデオでは、写りを使えません"
+            case .timelapse: return "タイムラプスでは、写りを使えません"
+            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、写りを使えません" : nil
+            case .normal:
+                if settings.video.log { return "ProRes Log では、写りを使えません" }
+                if settings.video.fps > 60 { return "\(settings.video.fps)fps では、写りを使えません" }
+                if proActive && proCodec == .prores { return "ProRes では、写りを使えません" }
+                return nil
+            }
+        case .document:
+            return nil
+        }
+    }
+
+    /// LUT のボタンを薄くして残すときの理由（A2）。LUT はプロだけなので、おまかせでは nil（ボタンを出さない）
+    var lutOffReason: String? {
+        guard proActive, !lutAllowed else { return nil }
+        switch settings.mode {
+        case .photo:
+            if rawOn { return "ProRAW では、LUT を使えません" }
+            if bayerOn { return "Bayer RAW では、LUT を使えません" }
+            if let name = framePhotoName ?? (panoramaOn ? "パノラマ" : nil) { return "\(name)では、LUT を使えません" }
+            return nil
+        case .video:
+            if host.locked { return nil }
+            switch settings.videoKind {
+            case .slow: return "スローでは、LUT を使えません"
+            case .spatial: return "空間ビデオでは、LUT を使えません"
+            case .timelapse: return "タイムラプスでは、LUT を使えません"
+            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、LUT を使えません" : nil
+            case .normal: return nil
+            }
+        case .document:
+            return nil
+        }
     }
 
     /// レンズ（計算）F71 の帯を出すか（実機で確かめるまで Experimental.enabled のときだけ）
@@ -603,7 +678,9 @@ final class CameraModel {
         // 写りを当て始める・やめるときと、ポートレートで粗い奥行き（プレビューのボケ）をつなぐ・外すときに組み直す
         let reconfigured = before != config
         if reconfigured { applyConfig() }
-        if changed, let z = l?.spec.zoom, !cam.front {
+        if changed, let l, let z = l.spec.zoom, !cam.front {
+            // 倍率を黙って変えない（A5）。いまと同じ倍率なら出さない
+            if abs(cam.displayZoom - z) >= 0.05 { show(notice: "\(l.name)に合わせて、倍率を \(z.zoomLabel)× にしました", seconds: 3) }
             if reconfigured {
                 // 組み直しのあとで倍率を当てる（組み直しは今の倍率で行われるため）
                 engine.setZoom(display: z, ramp: false)
@@ -646,7 +723,7 @@ final class CameraModel {
     /// 撮った写真がまだ届いていない（仕上げ中）なら知らせて true（D5）
     private func photosPending() -> Bool {
         guard inFlight > 0 else { return false }
-        show(notice: "写真を仕上げています。終わってから切り替えてください")
+        show(notice: "写真の仕上げが終わってから切り替えてください")
         return true
     }
 
@@ -867,9 +944,16 @@ final class CameraModel {
     func chooseLUT(_ id: String?) {
         guard !cam.recording else { return }
         let wasActive = lutActive
+        let hadFilm = filmActive
         settings.lut = id
         pushLUT()
         if wasActive != lutActive { applyConfig() }
+        // フィルムと LUT は組めない。黙って外さない・黙って戻さない（A1）
+        if hadFilm, let b = filmRestingForLUT {
+            show(notice: "LUT のあいだ、フィルム「\(b.name)」は休みます")
+        } else if !hadFilm, filmActive, let b = lookSelection.body {
+            show(notice: "フィルム「\(b.name)」に戻しました")
+        }
     }
 
     /// 設定の LUT の管理（S-09）で LUT を消す。カメラで選んでいた LUT なら「なし」にして、
@@ -973,6 +1057,7 @@ final class CameraModel {
         var notes: [String] = []
         if lutRecordsHEVC, proActive, proCodec != .hevc, !settings.video.log { notes.append("LUT のあいだは HEVC で録ります") }
         if let r = writerRateNote { notes.append(r) }
+        if let b = filmRestingForLUT { notes.append("LUT のあいだ、フィルム「\(b.name)」は休みます。LUT を「なし」にすると戻ります") }
         return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
@@ -1003,7 +1088,7 @@ final class CameraModel {
         if let c = MicRouter.find(id), MicRouter.apply(c, mix: settings.mixAudio) == nil { return }
         settings.mic = MicChoice.auto.id
         _ = MicRouter.apply(.auto, mix: settings.mixAudio)
-        show(notice: "前に選んだマイクが見つからないので、内蔵マイクにしました")
+        show(notice: "マイクが見つからないので、内蔵マイクにしました")
     }
 
     /// マイクの抜き差し（F17）。選んだマイクが外れたら内蔵（自動）に戻して知らせる
@@ -1027,7 +1112,7 @@ final class CameraModel {
             Task.detached(priority: .utility) { [weak self] in
                 let n = CameraModel.rescueStaleRecordings()
                 guard n > 0 else { return }
-                await self?.show(notice: "前に保存できなかったビデオ \(n) 本を、ファイルアプリの「Sotto」→「保存できなかったビデオ」に移しました", seconds: 8)
+                await self?.show(notice: "保存できなかったビデオ \(n) 本を、ファイルアプリの「Sotto」に移しました", seconds: 8)
             }
         }
         // ロック中の拡張は、録画を置き場へ直接書く（拡張が途中で終わらされても、書いた所まで残る。L6）
@@ -1116,9 +1201,9 @@ final class CameraModel {
         // プレビューのボケをやめたときは、理由を知らせる（黙ってやめない）。撮った写真には今までどおり付く
         if s.bokehPreview != cam.bokehPreview {
             if s.bokehPreview == .slow {
-                show(notice: "処理が重いので、背景のボケを画面に出すのをやめました。撮った写真には付きます")
+                show(notice: "背景のボケは画面に出しません。写真には付きます")
             } else if s.bokehPreview == .failed {
-                show(notice: "背景のボケを画面に出せませんでした。撮った写真には付きます")
+                show(notice: "背景のボケを画面に出せません。写真には付きます")
             }
         }
         // 録画の一時停止（F58）：本当に止まった・戻ったとき（録画の delegate）に時刻を合わせる
@@ -1158,33 +1243,33 @@ final class CameraModel {
            (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
             let name = settings.videoKind == .slow ? "スロー" : "空間ビデオ"
             settings.videoKind = .normal
-            show(notice: "この機種・構成では\(name)を使えませんでした。ふつうのビデオにします")
+            show(notice: "\(name)を使えません。ふつうのビデオにします")
             applyConfig()
         }
         // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）。
         // 選んだ側のカメラで有効にできなかったときも同じ（反対側が対応していても、そちらへ黙って移らない）
         if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable || s.cinematicFailed {
             settings.videoKind = .normal
-            show(notice: "この機種・構成ではシネマティックを使えませんでした。ふつうのビデオにします")
+            show(notice: "シネマティックを使えません。ふつうのビデオにします")
             applyConfig()
         }
         // 全レンズ（F55）をこの機種・構成で使えないと分かったら、1 枚に戻して知らせる（黙って 1 枚にしない）
         if s.running, s.mode == .photo, settings.allLenses, !s.allLensesAvailable {
             settings.allLenses = false
-            show(notice: "この機種では全レンズで撮れませんでした。1 枚ずつ撮ります")
+            show(notice: "全レンズを使えません。1 枚ずつ撮ります")
             applyConfig()
         }
         // あとからピント直し（F61）の情報をこの機種で入れられないと分かったら、ぼかして録る形に戻して知らせる
         if s.running, settings.cinematicRefocus, !s.cinematicRefocusAvailable {
             settings.cinematicRefocus = false
-            show(notice: "このカメラでは、あとからピント直しできる形で録れませんでした。ぼかして録ります")
+            show(notice: "あとからピント直しは使えません。ぼかして録ります")
             applyConfig()
         }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
         if s.running, settings.portrait, !s.portraitAvailable {
             settings.portrait = false
             // 黙って写真に戻さない（シネマティックと同じ。D9）
-            if s.mode == .photo { show(notice: "この機種ではポートレートを使えませんでした。ふつうの写真にします") }
+            if s.mode == .photo { show(notice: "ポートレートを使えません。ふつうの写真にします") }
             if s.mode == .photo { applyConfig() }
         }
         // ポートレートの 48MP を撮れないカメラでは（奥行きつきの 48MP のフォーマットが無い・断られた）、12MP で撮って知らせる（D8）。
@@ -1192,7 +1277,7 @@ final class CameraModel {
         if s.running, s.mode == .photo, s.portrait, settings.portrait48, !s.portrait48Available {
             if portrait48Noted != s.front {
                 portrait48Noted = s.front
-                show(notice: "このカメラではポートレートを 48MP で撮れません。12MP で撮ります")
+                show(notice: "ポートレートは 12MP で撮ります（48MP は使えません）")
             }
         } else if s.portrait48Available {
             portrait48Noted = nil
@@ -1205,7 +1290,7 @@ final class CameraModel {
                 sideFallbackNoted = true
                 // 何が使えないのかを名前で伝える（ポートレート・シネマティック）
                 let feature = s.cinematic ? "シネマティック" : "ポートレート"
-                show(notice: s.front ? "\(feature)は後ろのカメラでは使えないので、前のカメラで撮ります" : "\(feature)は前のカメラでは使えないので、後ろのカメラで撮ります")
+                show(notice: s.front ? "\(feature)は、前のカメラで撮ります" : "\(feature)は、後ろのカメラで撮ります")
             } else if !fellBack {
                 sideFallbackNoted = false
             }
@@ -1402,7 +1487,7 @@ final class CameraModel {
     /// 文は PhotoLibrary.SaveError が持つ（許可がない・ビデオをどこに残したか）。reason は録画を止めた理由（あれば前に添える）
     func saveFailed(_ error: Error, reason: String? = nil) {
         let text = saveFailureText(error)
-        show(notice: [reason, text].compactMap { $0 }.joined(), seconds: reason == nil ? 6 : 8)
+        show(failure: [reason, text].compactMap { $0 }.joined())
     }
 
     /// 保存の失敗を知らせる文（許可がないときは、撮る前の注意も出す）
@@ -1459,7 +1544,7 @@ final class CameraModel {
     private func photoStoreBlocked() -> Bool {
         refreshSaveStatus()
         guard photoSaveDenied else { return false }
-        show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
+        show(notice: "写真に保存できません。設定アプリで許可してください")
         return true
     }
 
@@ -1603,7 +1688,7 @@ final class CameraModel {
                 Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1
-                self.show(notice: text)
+                self.show(failure: text)
             }
         })
     }
@@ -1618,7 +1703,7 @@ final class CameraModel {
             guard let self else { return }
             guard let data else {
                 self.inFlight -= 1
-                self.show(notice: "写真を撮れませんでした")
+                self.show(failure: "写真を撮れませんでした")
                 return
             }
             var photo = CapturedPhoto(data: data, isProxy: false)
@@ -1638,7 +1723,7 @@ final class CameraModel {
             guard let self else { return }
             self.inFlight += shots.count - 1
             if !missing.isEmpty {
-                self.show(notice: shots.isEmpty ? "写真を撮れませんでした" : "\(missing.map(\.name).joined(separator: "・"))のカメラでは撮れませんでした")
+                self.show(failure: shots.isEmpty ? "写真を撮れませんでした" : "\(missing.map(\.name).joined(separator: "・"))のカメラでは撮れませんでした")
             }
             for shot in shots {
                 Task { await self.finish(CapturedPhoto(data: shot.data, isProxy: false), style) }
@@ -1660,7 +1745,7 @@ final class CameraModel {
             guard let self else { return }
             // 届かなかった分を戻す
             self.inFlight -= max(0, n - got)
-            if let error { self.show(notice: got > 0 ? "AE ブラケットの一部を撮れませんでした。" : error) }
+            if let error { self.show(failure: got > 0 ? "AE ブラケットの一部を撮れませんでした" : error) }
         })
     }
 
@@ -1688,7 +1773,7 @@ final class CameraModel {
             guard let self else { return }
             self.inFlight -= max(0, n - got)
             if let error {
-                self.show(notice: got > 0 ? "一部のレンズで撮れませんでした。" : error)
+                self.show(failure: got > 0 ? "一部のレンズで撮れませんでした" : error)
             } else {
                 self.show(notice: "\(got) つのレンズで 1 枚ずつ撮りました", seconds: 2)
             }
@@ -1854,7 +1939,7 @@ final class CameraModel {
                 Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1
-                self.show(notice: text)
+                self.show(failure: text)
             case .cancelled:
                 self.inFlight -= 1
                 self.show(notice: "パノラマをやめました")
@@ -1887,11 +1972,11 @@ final class CameraModel {
             switch result {
             case .done(let photo, let candidates, let faces):
                 self.signalCaptured()
-                self.show(notice: faces ? "\(candidates) 枚から、顔の写りとぶれで選びました" : "\(candidates) 枚から、ぶれのいちばん少ない 1 枚を選びました")
+                self.show(notice: faces ? "\(candidates) 枚から、顔とぶれで選びました" : "\(candidates) 枚から、ぶれの少ない 1 枚を選びました")
                 Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1
-                self.show(notice: text)
+                self.show(failure: text)
             case .cancelled:
                 self.inFlight -= 1
             }
@@ -1957,7 +2042,7 @@ final class CameraModel {
                 Task { await self.finish(photo, style) }
             case .failure(let text):
                 self.inFlight -= 1
-                self.show(notice: text)
+                self.show(failure: text)
             case .cancelled:
                 self.inFlight -= 1
                 self.show(notice: "\(plan.name)をやめました")
@@ -2086,14 +2171,14 @@ final class CameraModel {
                             self.saveFailed(error)
                         }
                     } else {
-                        self.show(notice: "書類の画像を仕上げられませんでした")
+                        self.show(failure: "書類の画像を仕上げられませんでした")
                     }
                     self.inFlight -= 1
                 }
             case .failure(let text):
                 self.doc.cancelShot()
                 self.inFlight -= 1
-                self.show(notice: text)
+                self.show(failure: text)
             }
         })
     }
@@ -2125,10 +2210,10 @@ final class CameraModel {
                     photo = CapturedPhoto(data: out, isProxy: false, finished: true)
                 case .failure(let error):
                     // 撮ったものは失わない：DNG のまま保存して、理由を知らせる
-                    show(notice: error.message + "ProRAW（DNG）のまま保存します")
+                    show(failure: error.message + "ProRAW（DNG）のまま保存します")
                 }
             } else {
-                show(notice: "ProRAW で撮れなかったので、フィルムを当てずに保存します")
+                show(failure: "ProRAW で撮れなかったので、フィルムを当てずに保存します")
             }
         } else if !look.isEmpty && !photo.isRAW && !photo.isProxy && !photo.finished {
             let cube = style.lutID.flatMap { LUTStore.shared.cube($0) }
@@ -2140,7 +2225,7 @@ final class CameraModel {
                 photo = CapturedPhoto(data: out, isProxy: false, finished: true)
                 if let note { show(notice: note) }
             case .failed:
-                show(notice: "写りを当てられなかったので、そのまま保存します")
+                show(failure: "写りを当てられなかったので、そのまま保存します")
             }
         }
         // LUT（F15）：当てた画素だけを保存する。ProRAW と仮の画像（24MP）には当てない。
@@ -2152,7 +2237,7 @@ final class CameraModel {
             if let out = await LookWorker.shared.applyLUT(src, cube: cube, strength: strength, aspect: style.aspect) {
                 photo = CapturedPhoto(data: out, isProxy: false, finished: true)
             } else {
-                show(notice: "LUT を当てられなかったので、そのまま保存します")
+                show(failure: "LUT を当てられなかったので、そのまま保存します")
             }
         }
         // 縦横比（F14）：4:3 以外は中央を切り抜く。ProRAW と仮の画像（24MP）は切り抜かない
@@ -2162,7 +2247,7 @@ final class CameraModel {
             if let cropped = await LookWorker.shared.crop(src, to: aspect) {
                 photo = CapturedPhoto(data: cropped, isProxy: false)
             } else {
-                show(notice: "\(aspect.rawValue) に切り抜けなかったので、4:3 のまま保存します")
+                show(failure: "\(aspect.rawValue) に切り抜けなかったので、4:3 のまま保存します")
             }
         }
         // サムネイルは保存を待たずに出す（体感で待たせない。F1）
@@ -2216,7 +2301,7 @@ final class CameraModel {
     private func beginRecording() async {
         // 外部ストレージに録る設定なのに、つながっていない：本体に録ることを先に知らせる（黙って本体に録らない。T7）
         if proActive, settings.recordExternal, external.device == nil {
-            show(notice: "外部ストレージがつながっていないので、本体に録ります")
+            show(notice: "外部ストレージが無いので、この iPhone に録ります")
         }
         // 録ったあとで保存できないと分かるのを防ぐため、先に保存の許可を確かめる。
         // 外部ストレージ・ファイルアプリに入れるときは写真アプリを使わないので確かめない（T7）
@@ -2225,7 +2310,7 @@ final class CameraModel {
         guard canStore else {
             recordBusy = false
             refreshSaveStatus()
-            show(notice: "写真アプリに保存する許可がありません。設定アプリで許可してください。")
+            show(notice: "写真に保存できません。設定アプリで許可してください")
             return
         }
         // マイクの許可は初めて録るときに求める（design-spec §2）。断られたら音なしで録る
@@ -2250,9 +2335,9 @@ final class CameraModel {
                 recordBusy = false
                 // 何をすればよいかを添える（D8）。許可の理由はすでに「設定アプリで許可してください」まで書いてある
                 if case ExternalStorage.Failure.denied = error {
-                    show(notice: error.localizedDescription, seconds: 6)
+                    show(failure: error.localizedDescription)
                 } else {
-                    show(notice: "\(error.localizedDescription)つなぎ直すか、記録形式の「記録先」を「本体」にしてください", seconds: 6)
+                    show(failure: "\(error.localizedDescription)つなぎ直すか、記録形式の「保存先」を「この iPhone」にしてください")
                 }
                 return
             }
@@ -2345,7 +2430,7 @@ final class CameraModel {
                 if let note { recordingAlert = note }
                 show(notice: "\(external.name)に保存しました（\(url.lastPathComponent)）", seconds: 6)
             case .failure(let text):
-                show(notice: text)
+                show(failure: text)
             }
             return
         }
@@ -2373,7 +2458,7 @@ final class CameraModel {
             }
             updateLowSpace()
         case .failure(let text):
-            show(notice: text)
+            show(failure: text)
         }
         // ProRes 用の領域（F60）を使った録画なら、写真アプリに入れ終えたので領域を戻す（使っていなければ何もしない）
         engine.replenishProVideoStorageIfUsed()
@@ -2617,7 +2702,7 @@ final class CameraModel {
                 guard let self else { return }
                 guard let data else {
                     self.inFlight -= 1
-                    self.show(notice: "静止画を撮れませんでした")
+                    self.show(failure: "静止画を撮れませんでした")
                     return
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
@@ -2636,7 +2721,7 @@ final class CameraModel {
                 guard let self else { return }
                 guard let data else {
                     self.inFlight -= 1
-                    self.show(notice: "静止画を撮れませんでした")
+                    self.show(failure: "静止画を撮れませんでした")
                     return
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
@@ -2648,22 +2733,34 @@ final class CameraModel {
         takePhoto()
     }
 
+    /// 失敗の知らせ（保存できなかった・撮れなかったなど。A7）。時間では消さず、次の知らせにも上書きされない琥珀の帯に出す。
+    /// 利用者が閉じるか、次の失敗で入れ替わるまで残す
+    func show(failure text: String) {
+        failure = text
+        announce(text)
+    }
+
+    func clearFailure() { failure = nil }
+
     func show(notice text: String, seconds: Double = 4) {
         notice = text
-        // 画面の知らせは VoiceOver でも読む（チップは時間で消えるので、読み上げないと伝わらない）。
-        // マイクで録っているあいだは読み上げの声が録画に入るので、止めたあとにまとめて読む（A3）
-        if UIAccessibility.isVoiceOverRunning {
-            if recordingWithMic {
-                if !pendingAnnouncements.contains(text) { pendingAnnouncements.append(text) }
-            } else {
-                UIAccessibility.post(notification: .announcement, argument: text)
-            }
-        }
+        announce(text)
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
+        }
+    }
+
+    /// 画面の知らせは VoiceOver でも読む（チップは時間で消えるので、読み上げないと伝わらない）。
+    /// マイクで録っているあいだは読み上げの声が録画に入るので、止めたあとにまとめて読む（A3）
+    private func announce(_ text: String) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        if recordingWithMic {
+            if !pendingAnnouncements.contains(text) { pendingAnnouncements.append(text) }
+        } else {
+            UIAccessibility.post(notification: .announcement, argument: text)
         }
     }
 

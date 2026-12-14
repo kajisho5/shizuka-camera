@@ -5,9 +5,11 @@ import SwiftUI
 struct LookButton: View {
     let look: LookSelection
     let open: Bool
+    /// いまの撮り方では使えない理由（A2。薄くして残し、押すと理由を知らせる）。使えるときは nil
+    var off: String? = nil
     let toggle: () -> Void
 
-    private var on: Bool { !look.isEmpty }
+    private var on: Bool { !look.isEmpty && off == nil }
 
     private var summary: String {
         if look.isEmpty { return "なし" }
@@ -29,13 +31,14 @@ struct LookButton: View {
                 .frame(width: 58, height: 34)
                 .camGlass(Capsule(), fill: on ? Theme.ink : nil, interactive: true)
                 .overlay(Capsule().strokeBorder(Theme.ink.opacity(open && !on ? 0.9 : 0), lineWidth: 1))
+                .opacity(off == nil ? 1 : 0.45)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("写り")
-        .accessibilityValue(summary + (open ? "、開いています" : ""))
-        .accessibilityHint(open ? "もう一度ダブルタップで閉じます" : "写りを選ぶ帯を開きます")
+        .accessibilityValue(off.map { "使用できません。" + $0 } ?? summary + (open ? "、開いています" : ""))
+        .accessibilityHint(off != nil ? "ダブルタップで理由を出します" : open ? "もう一度ダブルタップで閉じます" : "写りを選ぶ帯を開きます")
         .accessibilityShowsLargeContentViewer {
             Text("写り　" + summary)
         }
@@ -71,6 +74,9 @@ struct LookStrip: View {
     let chooseLens: (LensLook?) -> Void
     let setStrength: (Double) -> Void
     let setDate: (Bool) -> Void
+    /// 選んであるが、いまの撮り方では当てていない本体・レンズと理由（A5。「なし」に枠を付けず、「休み」と出す）
+    var restingBody: (look: BodyLook, why: String)? = nil
+    var restingLens: (look: LensLook, why: String)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 使えない見本を押したときに、説明の行に出す理由
     @State private var note: String?
@@ -94,7 +100,8 @@ struct LookStrip: View {
     }
 
     private func detail(_ l: LensLook) -> String {
-        if bokeh { return l.detail }
+        // ポートレートでは、画面のボケの様子を添える（プレビューのチップは 4 秒で消えるので、理由はここで読める。A9）
+        if bokeh { return lensNote.map { l.detail + "。" + $0 } ?? l.detail }
         return lensNote.map { l.detailWithoutDepth + "。" + $0 } ?? l.detailWithoutDepth
     }
 
@@ -102,14 +109,16 @@ struct LookStrip: View {
     private var sideBlocked: String? { blocked ?? (lensSide ? lensBlocked : nil) }
 
     private var line: String {
+        if let note { return note }
+        // 選んであるが休んでいる写り（A5）。あとで勝手に戻るように見えないよう、理由を出す
+        if lensSide, let r = restingLens { return "「\(r.look.name)」は選んだままですが、いまは休みです。\(r.why)" }
+        if !lensSide, let r = restingBody { return "「\(r.look.name)」は選んだままですが、いまは休みです。\(r.why)" }
         if let sideBlocked { return sideBlocked }
         if lensSide {
-            if let note { return note }
             // レンズ（計算）F71 のプレビューは近似（撮ったあとに光線を追った表で計算する）
             if let l = look.lens, l.computed != nil { return detail(l) + "。プレビューは目安です" }
-            return look.lens.map(detail) ?? "レンズの写りを当てません"
+            return look.lens.map(detail) ?? (bokeh ? lensNote.map { "レンズの写りを当てません。" + $0 } : nil) ?? "レンズの写りを当てません"
         }
-        if let note { return note }
         // フィルム（F70）のプレビューは、撮ったあとの現像の目安（画面のコマから計算するため）
         if let b = look.body, b.film != nil { return b.detail + "。プレビューは目安です" }
         return look.body?.detail ?? "本体の写りを当てません"
@@ -127,11 +136,15 @@ struct LookStrip: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             if lensSide {
+              ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .bottom, spacing: Self.spacing) {
-                        sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil, action: { note = nil; chooseLens(nil) }) { NoneFigure() }
+                        sample(name: "なし", detail: "レンズの写りを当てません", on: look.lens == nil && restingLens == nil, action: { note = nil; chooseLens(nil) }) { NoneFigure() }
+                            .id(Self.noneID)
                         ForEach(LensLook.effects) { l in
-                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                            sample(name: l.name, detail: detail(l), on: look.lens == l, off: sideBlocked, resting: restingLens?.look == l,
+                                   action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                                .id(l.rawValue)
                         }
                         if showsComputed {
                             Rectangle().fill(Theme.faint)
@@ -142,7 +155,8 @@ struct LookStrip: View {
                             ForEach(LensLook.computedLenses) { l in
                                 let off = sideBlocked ?? computedBlocked(l)
                                 let figure = sample(name: l.name, detail: detail(l), on: look.lens == l, off: off,
-                                                    explain: off != nil, action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
+                                                    explain: off != nil, resting: restingLens?.look == l,
+                                                    action: { note = nil; chooseLens(l) }) { LensFigure(lens: l) }
                                 if l == LensLook.computedLenses.first {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text("計算")
@@ -154,14 +168,20 @@ struct LookStrip: View {
                                             .accessibilityAddTraits(.isHeader)
                                         figure
                                     }
+                                    .id(l.rawValue)
                                 } else {
-                                    figure
+                                    figure.id(l.rawValue)
                                 }
                             }
                         }
                     }
                     .padding(.horizontal, Self.inset)
                 }
+                .onAppear {
+                    // 開いたとき：選んでいる見本が見える位置まで送っておく（本体の列と同じ。A6）
+                    proxy.scrollTo((look.lens ?? restingLens?.look)?.rawValue ?? Self.noneID, anchor: .center)
+                }
+              }
             } else {
                 bodyRow
             }
@@ -224,11 +244,11 @@ struct LookStrip: View {
                 HStack(alignment: .bottom, spacing: Self.spacing) {
                     VStack(alignment: .leading, spacing: 4) {
                         header("いま", shift: nowShift) { scroll(proxy, to: Self.noneID) }
-                        sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil, action: { pick(nil) }) { NoneFigure() }
+                        sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil && restingBody == nil, action: { pick(nil) }) { NoneFigure() }
                             .id(Self.noneID)
                     }
                     ForEach(BodyLook.current) { b in
-                        sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked, action: { pick(b) }) { BodyFigure(look: b) }
+                        sample(name: b.name, detail: b.detail, on: look.body == b, off: sideBlocked, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
                             .id(b.rawValue)
                     }
                     // 並びの間の細い線（色だけでなく見出しの文字でも分ける）
@@ -242,7 +262,7 @@ struct LookStrip: View {
                         let small = b.era?.isSmall == true
                         let off = small ? eraBlocked(b) : sideBlocked
                         let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
-                                            explain: small && off != nil, action: { pick(b) }) { BodyFigure(look: b) }
+                                            explain: small && off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
                         if b == BodyLook.eras.first {
                             VStack(alignment: .leading, spacing: 4) {
                                 header("年代", shift: eraShift) { scroll(proxy, to: b.rawValue) }
@@ -262,7 +282,7 @@ struct LookStrip: View {
                         ForEach(BodyLook.films) { b in
                             let off = sideBlocked ?? filmBlocked(b)
                             let figure = sample(name: b.name, detail: b.detail, on: look.body == b, off: off,
-                                                explain: off != nil, action: { pick(b) }) { BodyFigure(look: b) }
+                                                explain: off != nil, resting: restingBody?.look == b, action: { pick(b) }) { BodyFigure(look: b) }
                             if b == BodyLook.films.first {
                                 VStack(alignment: .leading, spacing: 4) {
                                     header("フィルム", shift: filmShift) { scroll(proxy, to: b.rawValue) }
@@ -282,7 +302,7 @@ struct LookStrip: View {
             }
             .onAppear {
                 // 開いたとき：選んでいる見本が見える位置まで送っておく（列の送りは保存しない）
-                proxy.scrollTo(look.body?.rawValue ?? Self.noneID, anchor: .center)
+                proxy.scrollTo((look.body ?? restingBody?.look)?.rawValue ?? Self.noneID, anchor: .center)
             }
         }
     }
@@ -422,7 +442,9 @@ struct LookStrip: View {
 
     /// off は、この見本を使えない理由（薄くする）。explain が true なら押せるままにして、押すと説明の行に理由を出す（選ばない）。
     /// explain が false なら押せなくする
+    /// resting は、選んであるが今は当てていない見本（点線の枠と「休み」。A5）
     private func sample<Figure: View>(name: String, detail: String, on: Bool, off: String? = nil, explain: Bool = false,
+                                      resting: Bool = false,
                                       action: @escaping () -> Void, @ViewBuilder figure: () -> Figure) -> some View {
         Button {
             if let off, explain {
@@ -436,21 +458,28 @@ struct LookStrip: View {
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink, lineWidth: on ? 2 : 0))
-                Text(name)
-                    .font(.caption2.weight(on ? .bold : .regular))
-                    .foregroundStyle(on ? Theme.ink : Theme.dim)
+                    .overlay {
+                        if resting {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                        }
+                    }
+                Text(resting ? "休み・" + name : name)
+                    .font(.caption2.weight(on || resting ? .bold : .regular))
+                    .foregroundStyle(on || resting ? Theme.ink : Theme.dim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
             }
             .frame(width: Self.sampleWidth)
             .contentShape(Rectangle())
-            .opacity(off == nil ? 1 : 0.35)
+            // 休みの見本は、選んであることが読めるように薄くしすぎない
+            .opacity(off == nil ? 1 : resting ? 0.6 : 0.35)
         }
         .buttonStyle(.plain)
         .disabled(off != nil && !explain)
         .accessibilityLabel(name + "。" + detail)
-        .accessibilityValue(off.map { "使用できません。" + $0 } ?? "")
+        .accessibilityValue((resting ? "選んでありますが、いまは休みです。" : "") + (off.map { "使用できません。" + $0 } ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text(name + "\n" + detail)

@@ -8,6 +8,8 @@ struct FormatSheet: View {
     @Bindable var model: CameraModel
     @Bindable var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
+    /// 選んだことで外れたもの（ProRAW・夜など）を、注記の頭に 1 行出す（A4。黙って外さない）
+    @State private var dropped: String?
 
     var body: some View {
         NavigationStack {
@@ -150,15 +152,16 @@ struct FormatSheet: View {
                 Text(photoNote)
                     .foregroundStyle(Theme.secondaryText)
             }
-            if model.nightChoice {
+            // フィルム（F70）のあいだは ProRAW の 1 枚で撮るので、食い違う選択肢（夜・形式・撮り方）を出さない（A3）
+            if model.nightChoice && !model.filmActive {
                 Section {
                     Toggle("夜（重ね撮り）", isOn: nightBinding)
                 } footer: {
-                    Text(nightNote)
+                    Text(withDropped(nightNote, when: model.nightOn))
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn && !model.dualPhotoOn {
+            if (cam.rawAvailable || bayerChoice) && !cam.portrait && !model.panoramaOn && !model.dualPhotoOn && !model.filmActive {
                 Section {
                     Picker("形式", selection: formatBinding) {
                         Text("HEIF").tag(PhotoFileKind.heif)
@@ -174,7 +177,7 @@ struct FormatSheet: View {
                 } header: {
                     Text("形式")
                 } footer: {
-                    Text(formatNote)
+                    Text(withDropped(formatNote, when: model.rawOn || model.bayerWanted))
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
@@ -192,7 +195,7 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !cam.portrait && !model.nightOn && !model.panoramaOn && !model.dualPhotoOn {
+            if !cam.portrait && !model.nightOn && !model.panoramaOn && !model.dualPhotoOn && !model.filmActive {
             Section {
                 // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
                 Picker("撮り方", selection: shootBinding) {
@@ -221,7 +224,7 @@ struct FormatSheet: View {
             } header: {
                 Text("撮り方")
             } footer: {
-                Text(shootNote)
+                Text(withDropped(shootNote, when: model.longExposureOn || model.bestShotOn || model.allLensesWanted))
                     .foregroundStyle(Theme.secondaryText)
             }
             }
@@ -260,6 +263,10 @@ struct FormatSheet: View {
             if model.rawOn { return .proRAW }
             return model.bayerWanted ? .bayer : .heif
         } set: { kind in
+            let name = kind == .proRAW ? "ProRAW" : "Bayer RAW"
+            let lost = [model.nightOn ? "夜" : nil, model.longExposureOn ? "長時間露光" : nil,
+                        model.bestShotOn ? "ベストショット" : nil, model.allLensesWanted ? "全レンズ" : nil].compactMap { $0 }
+            dropped = kind != .heif && !lost.isEmpty ? "\(name) にしたので、\(lost.joined(separator: "・"))を外しました（HEIF だけで使えます）。" : nil
             settings.raw = kind == .proRAW
             settings.proBayer = kind == .bayer
             // 夜（重ね撮り）・長時間露光・全レンズは HEIF だけ
@@ -280,6 +287,10 @@ struct FormatSheet: View {
             if Experimental.enabled && !SilentFallback.framesOnly && model.proActive && settings.bracket { return .bracket }
             return settings.burst ? .burst : .single
         } set: { kind in
+            let heifOnly = kind == .longExposure || kind == .bestShot || kind == .allLenses
+            let name = kind == .longExposure ? "長時間露光" : kind == .bestShot ? "ベストショット" : "全レンズ"
+            let raw = model.rawOn ? "ProRAW" : model.bayerWanted ? "Bayer RAW" : nil
+            dropped = heifOnly ? raw.map { "\(name)は HEIF だけなので、\($0) を外しました。" } : nil
             settings.burst = kind == .burst
             settings.bracket = kind == .bracket
             settings.longExposure = kind == .longExposure
@@ -301,6 +312,8 @@ struct FormatSheet: View {
         Binding {
             settings.night && model.nightAllowed
         } set: { on in
+            let raw = model.rawOn ? "ProRAW" : model.bayerWanted ? "Bayer RAW" : nil
+            dropped = on ? raw.map { "夜は HEIF だけなので、\($0) を外しました。" } : nil
             if on {
                 settings.raw = false
                 settings.proBayer = false
@@ -326,9 +339,15 @@ struct FormatSheet: View {
         """
     }
 
+    /// 外れたものの 1 行（A4）を、その区画の注記の頭に付ける。その区画で選んだものが効いているあいだだけ
+    private func withDropped(_ note: String, when shown: Bool) -> String {
+        guard shown, let dropped else { return note }
+        return dropped + "\n" + note
+    }
+
     private var formatNote: String {
         if model.rawOn {
-            return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
+            return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。写りと LUT は使えません。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
         }
         if model.bayerWanted {
             return cam.pro.bayer
@@ -384,7 +403,7 @@ struct FormatSheet: View {
 
     private var photoNote: String {
         if model.filmActive {
-            return "フィルムのあいだは ProRAW で撮り、撮ったあとに現像して HEIF で保存します（ProRAW のファイルは残しません）。現像には数秒かかり、そのあいだも撮れます。連写は使えません。"
+            return "フィルムのあいだは ProRAW で撮り、撮ったあとに現像して HEIF で保存します（ProRAW のファイルは残しません）。現像には数秒かかり、そのあいだも撮れます。\n形式（HEIF・ProRAW）・夜・連写などは選べません。選ぶには、「写り」でフィルムを外してください。"
         }
         if model.quadOn {
             return "カメラごとのあいだは、それぞれのカメラのコマの中央 3:4 で 1 枚ずつ保存します（上の大きさは広角の値。広角を使わないときは最初のカメラの値で、ほかのカメラも同じくらいの大きさ）。縦横比・写りは 1 枚ずつ当てます。ProRAW・24MP・48MP・夜・長時間露光・ベストショット・連写は使えません。"
@@ -521,6 +540,15 @@ struct FormatSheet: View {
         }
     }
 
+    /// 写り・LUT を当てて録るので、60fps などが選べなくなっているときの 1 行（A4。理由なしに消さない）。そうでなければ nil
+    var writerRatesNote: String? {
+        guard sdrOnly, !model.eraSmallActive else { return nil }
+        let hidden = cam.videoOptions.contains {
+            $0.resolution == current.resolution && $0.log == current.log && !CameraModel.writerFrameRates.contains($0.fps)
+        }
+        return hidden ? "写り・LUT を当てているあいだは 24・30fps だけです。外すと、ほかのフレームレートも選べます。" : nil
+    }
+
     private var hdrAvailable: Bool {
         !current.log && cam.videoOptions.contains(VideoSpec(resolution: current.resolution, fps: current.fps, hdr: true))
     }
@@ -627,17 +655,24 @@ struct FormatSheet: View {
                     Text("形式")
                 } footer: {
                     Text(current.log
-                         ? "ProRes 422 HQ・Apple Log で記録します。24・30fps だけです。ファイルがとても大きくなり、色は編集アプリで仕上げる前提の淡い色になります。"
+                         ? "ProRes 422 HQ・Apple Log で記録します。24・30fps だけです。ファイルがとても大きくなり、色は編集アプリで仕上げる前提の淡い色になります。写りは使えません。"
                          : "ふだんは HEVC がおすすめです。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            Section("フレームレート") {
+            Section {
                 Picker("フレームレート", selection: Binding(get: { current.fps }, set: { choose(fps: $0) })) {
                     ForEach(frameRates, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+            } header: {
+                Text("フレームレート")
+            } footer: {
+                if let note = writerRatesNote {
+                    Text(note)
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             if hdrAvailable && !model.eraSmallActive && sdrOnly {
                 // 写り・LUT を当てる録画は SDR だけ（F15・F19）。HDR を選べるように見せない（B12）

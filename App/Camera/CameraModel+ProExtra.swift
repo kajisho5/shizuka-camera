@@ -137,7 +137,7 @@ extension CameraModel {
             } else {
                 // VideoFiles の文は「空き容量を確かめてください」まで書いてある
                 let text = (error as? VideoFiles.FileError)?.errorDescription ?? "ファイルアプリにビデオを保存できませんでした。空き容量を確かめてください。"
-                show(notice: [reason, text].compactMap { $0 }.joined(), seconds: 8)
+                show(failure: [reason, text].compactMap { $0 }.joined())
             }
             return (false, notes)
         }
@@ -160,7 +160,7 @@ extension CameraModel {
             lastTake = take
         } catch {
             // 知らせの文は PhotoLibrary.SaveError が持つ（何をすればよいかも含む）
-            show(notice: error.localizedDescription, seconds: 6)
+            show(failure: error.localizedDescription)
         }
     }
 
