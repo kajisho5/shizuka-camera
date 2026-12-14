@@ -195,7 +195,8 @@ struct FormatSheet: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            if !cam.portrait && !model.nightOn && !model.panoramaOn && !model.dualPhotoOn && !model.filmActive {
+            // パノラマ（B1）はここで選ぶので、パノラマのあいだも出す（ほかの撮り方へ戻れるように）
+            if (!cam.portrait && !model.nightOn && !model.dualPhotoOn && !model.filmActive) || model.panoramaOn {
             Section {
                 // 撮り方が 4 つ以上になったので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）
                 Picker("撮り方", selection: shootBinding) {
@@ -210,6 +211,9 @@ struct FormatSheet: View {
                     }
                     if bracketChoice {
                         Text("AE ブラケット").tag(ShootKind.bracket)
+                    }
+                    if panoramaChoice {
+                        Text("パノラマ").tag(ShootKind.panorama)
                     }
                 }
                 .pickerStyle(.inline)
@@ -234,7 +238,10 @@ struct FormatSheet: View {
     // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
 
     private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
-    private enum ShootKind: Hashable { case single, burst, bracket, longExposure, bestShot, allLenses }
+    private enum ShootKind: Hashable { case single, burst, bracket, longExposure, bestShot, allLenses, panorama }
+
+    /// パノラマ（F45）を出すか：後ろのカメラだけ（C10）。ロック中の拡張では出さない。選んでいるあいだは、外せるように出す
+    private var panoramaChoice: Bool { model.panoramaOn || (!model.host.locked && !settings.front && !cam.portrait) }
 
     /// 全レンズ（F55）を出すか：背面のまとめたカメラがあり、おまかせ（プロはレンズ 1 本で撮る）・ロック中の拡張以外のとき
     private var allLensesChoice: Bool {
@@ -281,6 +288,7 @@ struct FormatSheet: View {
 
     private var shootBinding: Binding<ShootKind> {
         Binding {
+            if model.panoramaOn { return .panorama }
             if model.longExposureOn { return .longExposure }
             if model.bestShotOn { return .bestShot }
             if model.allLensesWanted { return .allLenses }
@@ -302,6 +310,8 @@ struct FormatSheet: View {
                 settings.proBayer = false
                 settings.night = false
             }
+            // パノラマ（B1）：モードの列にあったときと同じ道（setPanorama）で入り、ほかを選んだら出る
+            if kind == .panorama { model.setPanorama() } else { model.clearPanorama() }
         }
     }
 
@@ -415,7 +425,7 @@ struct FormatSheet: View {
             return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、撮り方を 1 枚にすると元に戻ります。"
         }
         if model.panoramaOn {
-            return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。"
+            return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。やめるには、下の「枚数と重ね方」でほかを選びます。"
         }
         if model.framePhotoOn {
             let name = model.framePhotoName ?? ""
@@ -559,6 +569,33 @@ struct FormatSheet: View {
     /// Log（ProRes）を選べるか。機種が対応しないときは行ごと出さない（F13）
     var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
 
+    /// ビデオの種類（B1。以前はモードの列にあった）。機種が対応するものだけ（F13）。タイムラプスは Experimental.enabled のときだけ
+    private var videoKinds: [VideoKind] {
+        var list: [VideoKind] = [.normal]
+        if cam.slowAvailable { list.append(.slow) }
+        if !model.host.locked && Experimental.enabled { list.append(.timelapse) }
+        if cam.spatialAvailable { list.append(.spatial) }
+        if cam.cinematicAvailable && !model.host.locked { list.append(.cinematic) }
+        // 選んでいる種類は、いつでも出す（選択中が一覧に無い、という形にしない）
+        if !list.contains(settings.videoKind) { list.append(settings.videoKind) }
+        return list
+    }
+
+    /// 「種類」の行（ビデオのシートのいちばん上）。選ぶと、モードの列で選んだときと同じ道（setVideoKind）で切り替える
+    @ViewBuilder
+    var videoKindSection: some View {
+        let kinds = videoKinds
+        if kinds.count > 1 {
+            Section {
+                Picker("種類", selection: Binding(get: { settings.videoKind }, set: { model.setVideoKind($0) })) {
+                    ForEach(kinds) { Text($0.kindName).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(model.recordBusy)
+            }
+        }
+    }
+
     @ViewBuilder
     private var videoForm: some View {
         switch settings.videoKind {
@@ -566,6 +603,7 @@ struct FormatSheet: View {
             timelapseForm
         case .slow, .spatial:
             List {
+                videoKindSection
                 Section {
                     fixedRow(title: current.label, detail: "\(current.resolution.width) × \(current.resolution.height)・\(current.fps)fps")
                 } footer: {
@@ -579,6 +617,7 @@ struct FormatSheet: View {
             }
         case .cinematic:
             List {
+                videoKindSection
                 Section {
                     ForEach(cam.videoOptions, id: \.self) { s in
                         row(title: "\(s.resolution.rawValue) \(s.fps)", detail: "\(s.resolution.width) × \(s.resolution.height)・\(s.fps)fps",
@@ -606,6 +645,7 @@ struct FormatSheet: View {
         case .normal:
             if cam.videoOptions.isEmpty {
                 List {
+                    videoKindSection
                     Text("このカメラで録れる記録形式が見つかりません。")
                         .foregroundStyle(Theme.secondaryText)
                     micSection
@@ -621,6 +661,7 @@ struct FormatSheet: View {
 
     private var normalVideoForm: some View {
         Form {
+            videoKindSection
             if model.dualRunning {
                 Section {
                     EmptyView()

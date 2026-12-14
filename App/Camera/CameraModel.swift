@@ -720,6 +720,21 @@ final class CameraModel {
         }
     }
 
+    /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮り方は変えない（記録形式のシートで選ぶ）
+    func setPhoto() {
+        guard !cam.recording, panoramaStatus == nil, !(settings.mode == .photo && !settings.portrait) else { return }
+        // setPortrait と同じ（D5）
+        guard !photosPending() else { return }
+        settings.portrait = false
+        if settings.mode == .photo {
+            cancelCountdown()
+            focusPoint = nil
+            applyConfig()
+        } else {
+            setMode(.photo)
+        }
+    }
+
     /// 撮った写真がまだ届いていない（仕上げ中）なら知らせて true（D5）
     private func photosPending() -> Bool {
         guard inFlight > 0 else { return false }
@@ -1419,7 +1434,7 @@ final class CameraModel {
 
     // MARK: - モード・記録形式（F2・F3）
 
-    /// モードの列のビデオ・スロー・空間ビデオ（F13）
+    /// ビデオの種類（ふつう・スロー・タイムラプス・空間ビデオ・シネマティック。F13）。記録形式のシートの「種類」から（B1。以前はモードの列にあった）
     func setVideoKind(_ k: VideoKind) {
         guard Experimental.enabled || k != .timelapse else { return }
         guard !cam.recording, !recordBusy, !(settings.mode == .video && settings.videoKind == k) else { return }
@@ -1897,7 +1912,18 @@ final class CameraModel {
     /// 撮っているあいだの様子（撮っていなければ nil）
     private(set) var panoramaStatus: PanoramaStatus?
 
-    /// モードの列の「パノラマ」
+    /// 記録形式のシートの「枚数と重ね方」でパノラマをやめる（B1。ほかの撮り方を選んだとき）
+    func clearPanorama() {
+        guard !cam.recording, panoramaStatus == nil, settings.panorama else { return }
+        settings.panorama = false
+        if settings.mode == .photo {
+            cancelCountdown()
+            focusPoint = nil
+            applyConfig()
+        }
+    }
+
+    /// 記録形式のシートの「パノラマ」（B1。以前はモードの列にあった）
     func setPanorama() {
         guard !cam.recording, !panoramaOn else { return }
         settings.portrait = false

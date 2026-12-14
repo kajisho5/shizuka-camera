@@ -7,6 +7,7 @@ extension FormatSheet {
 
     var proVideoForm: some View {
         Form {
+            videoKindSection
             // 平成デジカメ風・ガラケー風（F20）は 1080p の 24／30fps・SDR で録る。おまかせのシートと同じく理由を出す（B11）
             if model.eraSmallActive, let name = model.lookSelection.body?.name {
                 Section {
@@ -59,6 +60,7 @@ extension FormatSheet {
 
     var timelapseForm: some View {
         Form {
+            videoKindSection
             Section {
                 // タイムラプスの解像度は、ふつうのビデオとは別に覚える（T10）
                 ForEach(cam.videoOptions, id: \.self) { s in

@@ -99,6 +99,17 @@ enum VideoKind: String, CaseIterable, Identifiable {
         case .timelapse: return "タイムラプス"
         }
     }
+
+    /// 記録形式のシートの「種類」に出す名前（B1）
+    var kindName: String {
+        switch self {
+        case .normal: return "ふつう"
+        case .slow: return "スロー"
+        case .spatial: return "空間ビデオ"
+        case .cinematic: return "シネマティック"
+        case .timelapse: return "タイムラプス"
+        }
+    }
 }
 
 /// ビデオの記録形式：解像度・フレームレート・色（SDR／HDR／Log）・種類
@@ -128,10 +139,11 @@ struct VideoSpec: Hashable {
         ntsc ? String(format: "%.2f", Double(fps) * 1000 / 1001) : "\(fps)"
     }
 
-    /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」「4K 30 Log」「スロー 240」）
+    /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」「4K 30 Log」「スロー 1080p 240」）。
+    /// ふつうのビデオでなければ、頭に種類を出す（モードの列に種類が無いので、ここで見えるようにする。B1）
     var label: String {
         switch kind {
-        case .slow: return "スロー \(fps)"
+        case .slow: return "スロー \(resolution.rawValue) \(fps)"
         case .spatial: return "空間 \(resolution.rawValue) \(fps)"
         case .cinematic: return "シネマ \(resolution.rawValue) \(fps)"
         case .timelapse: return "タイムラプス \(resolution.rawValue)"

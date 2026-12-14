@@ -1327,7 +1327,7 @@ struct CameraScreen: View {
 
     // MARK: - 下
 
-    /// モードの列。機種が対応するモードだけを並べる（F13）。入りきらないときは左右にスクロールする（design-spec §3）
+    /// モードの列。機種が対応するモードだけを並べる（F13）。入りきらないとき（大きな画面の分割など）は左右にスクロールする（design-spec §3）
     private var modeRow: some View {
         ViewThatFits(in: .horizontal) {
             modeItems
@@ -1356,52 +1356,27 @@ struct CameraScreen: View {
     private var selectedModeTitle: String {
         if isDocument { return "書類" }
         if model.portraitOn { return "ポートレート" }
-        if model.panoramaOn { return "パノラマ" }
-        guard isVideo else { return "写真" }
-        switch settings.videoKind {
-        case .normal: return "ビデオ"
-        case .slow: return "スロー"
-        case .timelapse: return "タイムラプス"
-        case .spatial: return "空間ビデオ"
-        case .cinematic: return "シネマティック"
-        }
+        return isVideo ? "ビデオ" : "写真"
     }
 
+    /// モードは 書類・写真・ビデオ・ポートレート の 4 つまで（B1）。パノラマは写真の記録形式の「枚数と重ね方」、
+    /// スロー・タイムラプス・空間ビデオ・シネマティックはビデオの記録形式の「種類」で選ぶ（いまの種類は上の行の記録形式のボタンに出る）
     private var modeItems: some View {
         HStack(spacing: 8) {
             // 書類（PDF の共有）はロック中は使わない（F10）
-            if !model.host.locked { modeButton("書類", .document) }
+            if !model.host.locked { modeLabel("書類", on: isDocument) { model.setMode(.document) } }
+            modeLabel("写真", on: settings.mode == .photo && !model.portraitOn) { model.setPhoto() }
+            // 種類（スローなど）は前に選んだまま（最後にシネマティックで終えた人は、ビデオの種類＝シネマティックで始まる）
+            modeLabel("ビデオ", on: isVideo) { model.setMode(.video) }
             // ポートレート（F19）は奥行きを取れる機種だけ。ロック中の拡張では出さない
             if model.cam.portraitAvailable && !model.host.locked {
                 modeLabel("ポートレート", on: model.portraitOn) { model.setPortrait(true) }
             }
-            modeLabel("写真", on: settings.mode == .photo && !model.portraitOn && !model.panoramaOn) { model.setPortrait(false) }
-            // パノラマ（F45）。ロック中の拡張では出さない。後ろのカメラだけ（C10）
-            if !model.host.locked && !settings.front {
-                modeLabel("パノラマ", on: model.panoramaOn) { model.setPanorama() }
-            }
-            kindButton("ビデオ", .normal)
-            if model.cam.slowAvailable { kindButton("スロー", .slow) }
-            // タイムラプス（F33）。長く撮るものなので、ロック中の拡張では出さない
-            // 無音を確かめるまで Experimental.enabled のときだけ（A1）
-            if !model.host.locked && Experimental.enabled { kindButton("タイムラプス", .timelapse) }
-            if model.cam.spatialAvailable { kindButton("空間ビデオ", .spatial) }
-            // シネマティックビデオ（F19）は録れる機種だけ。ロック中の拡張では出さない
-            if model.cam.cinematicAvailable && !model.host.locked { kindButton("シネマティック", .cinematic) }
         }
         .padding(.horizontal, 8)
         .camGlass(Capsule())
         .opacity(model.permission == .allowed ? 1 : 0.4)
         .disabled(model.permission != .allowed)
-    }
-
-    private func modeButton(_ title: String, _ mode: CaptureMode) -> some View {
-        modeLabel(title, on: settings.mode == mode) { model.setMode(mode) }
-    }
-
-    /// ビデオ・スロー・空間ビデオ（どれもビデオのモードで、記録の種類だけが違う）
-    private func kindButton(_ title: String, _ kind: VideoKind) -> some View {
-        modeLabel(title, on: isVideo && settings.videoKind == kind) { model.setVideoKind(kind) }
     }
 
     private func modeLabel(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
