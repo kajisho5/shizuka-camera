@@ -92,7 +92,7 @@ else:
     print(f"価格を読めない：{st} {ps.get('error', '')}")
     missing.append("価格（読めなかった）")
 
-st, av = call("GET", f"/v1/apps/{app}/appAvailabilityV2", params={"include": "territoryAvailabilities", "limit[territoryAvailabilities]": 200})
+st, av = call("GET", f"/v1/apps/{app}/appAvailabilityV2", params={"include": "territoryAvailabilities", "limit[territoryAvailabilities]": 50})
 if st == 200:
     on = [i["relationships"]["territory"]["data"]["id"] for i in av.get("included", [])
           if i["type"] == "territoryAvailabilities" and i["attributes"].get("available") and (i["relationships"].get("territory") or {}).get("data")]
