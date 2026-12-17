@@ -4,6 +4,7 @@
       https://developer.apple.com/documentation/appstoreconnectapi/app-screenshot-sets
       https://developer.apple.com/documentation/appstoreconnectapi/app-store-review-details
 """
+import base64, json
 from asc_api import call, app_id
 
 missing = []
@@ -94,8 +95,13 @@ else:
 
 st, av = call("GET", f"/v1/apps/{app}/appAvailabilityV2", params={"include": "territoryAvailabilities", "limit[territoryAvailabilities]": 50})
 if st == 200:
-    on = [i["relationships"]["territory"]["data"]["id"] for i in av.get("included", [])
-          if i["type"] == "territoryAvailabilities" and i["attributes"].get("available") and (i["relationships"].get("territory") or {}).get("data")]
+    # 国の名前は関係に入っていない。id が {"s": アプリ, "t": 国} を base64 にしたものなので、そこから読む
+    def territory(i):
+        try:
+            return json.loads(base64.b64decode(i["id"] + "=" * (-len(i["id"]) % 4))).get("t", "?")
+        except ValueError:
+            return "?"
+    on = [territory(i) for i in av.get("included", []) if i["type"] == "territoryAvailabilities" and i["attributes"].get("available")]
     print(f"出す国・地域：{len(on)} か所 {sorted(on)[:10]}　新しい国に自動で出す={av['data']['attributes'].get('availableInNewTerritories')}")
     need(on, "出す国・地域")
 else:
