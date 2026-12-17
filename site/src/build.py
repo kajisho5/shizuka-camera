@@ -29,6 +29,11 @@ T = {
  ),
 }
 
+# 共有したときに出る画像（site/src/og/make.js で作る。1200×630）の説明
+OG_ALT = {"ja": "Sotto。寝顔を、起こさずに。シャッターの音を鳴らさずに撮れる、iPhone のカメラ。白い鏡筒のレンズの絵",
+          "en": "Sotto. Capture the moment. Keep the quiet. Photos and video on iPhone with no shutter sound. A drawing of a white lens barrel"}
+PAGES = []  # 書き出したページの住所（sitemap.xml 用）
+
 def head(t, title, desc, path, theme):
     url = BASE + path
     alt_ja = BASE + (path[3:] if path.startswith("/en/") else path)
@@ -45,14 +50,21 @@ def head(t, title, desc, path, theme):
 <meta property="og:url" content="{url}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sotto">
-<meta property="og:image" content="{BASE}/icon.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:locale" content="{'ja_JP' if t['lang'] == 'ja' else 'en_US'}">
+<meta property="og:image" content="{BASE}/og-{t['lang']}.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{escape(OG_ALT[t['lang']])}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{BASE}/og-{t['lang']}.png">
 <link rel="canonical" href="{url}">
 <link rel="alternate" hreflang="ja" href="{alt_ja}">
 <link rel="alternate" hreflang="en" href="{alt_en}">
 <link rel="alternate" hreflang="x-default" href="{alt_ja}">
-<link rel="icon" href="/icon.png">
-<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" type="image/png" sizes="48x48" href="/icon-48.png">
+<link rel="icon" type="image/png" sizes="96x96" href="/icon-96.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/site.css?v={ver('site.css')}">
 </head>
 <body class="{theme}">
@@ -100,6 +112,7 @@ def page(lang, path, title, desc, theme, current, body):
         f = OUT / rel / "index.html"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(html)
+    PAGES.append(path)
     print("wrote", f.relative_to(OUT))
 
 # ---------------- おまかせ（Auto）LP ----------------
@@ -462,3 +475,7 @@ if __name__ == "__main__":
     for lang in ("ja", "en"):
         auto_page(lang); help_page(lang); support_page(lang); privacy_page(lang)
         if PRO_SHOWN: pro_page(lang)
+    # 検索エンジン向け：ページの一覧と、読んでよい範囲
+    urls = "".join(f"  <url><loc>{BASE}{p}</loc></url>\n" for p in PAGES)
+    (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
+    (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {BASE}/sitemap.xml\n")
