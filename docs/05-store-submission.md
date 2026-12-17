@@ -249,3 +249,6 @@ such as recitals and meetings without disturbing others.
   - iPad の互換表示での見え方は確かめていない（アプリは iPhone 用・縦だけ）。
   - サイトの lp.js に Pro のページ用のコードが残っている（画面には出ない）。
   - キーワード（ja）は UTF-8 で 102 バイト・40 文字。App Store Connect の API は受け付けた。
+- 提出用のビルド：**1.0（82）**（Actions「testflight」を「提出用」で。コミット c6e763d、Xcode 27.2）。これを実機で確かめてから、App Store Connect で選ぶ。
+- 審査へのメモの新しい文は、まだ App Store Connect に入っていない（審査の連絡先が空のあいだは API が書き換えを断る。409）。持ち主が連絡先を入れたあと、metadata-request.txt に 1 行足して push する。
+- ビルドに使う Xcode を 27.2 に固定した（ランナーに 27.3 のリリース候補が入り、いちばん新しいものを選ぶ作りが拾って失敗したため）。
