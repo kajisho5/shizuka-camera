@@ -523,71 +523,211 @@ private struct NoneFigure: View {
     }
 }
 
-/// 本体の見本：色の四角。粒のあるものは点を重ねる（写真や製品の絵は使わない）。
-/// 年代の写り（F20）は、特徴を図で重ねる（粒＝点、四隅の暗さ＝周りを暗く、フラッシュ＝中央の明るい丸、
-/// 平成デジカメ風・ガラケー風＝画素のます目）。80年代風は赤と濃い青緑の 2 色の斜め分け
+/// 見本の図を描く道具。位置は 112 のます目で書き、図の短い辺に合わせて縮める（design/look-icons の見本と同じ数字）
+private struct FigurePen {
+    let ctx: GraphicsContext
+    let size: CGSize
+    let u: Double
+    let dx: Double
+    let dy: Double
+
+    init(_ ctx: GraphicsContext, size: CGSize) {
+        self.ctx = ctx
+        self.size = size
+        u = Double(min(size.width, size.height)) / 112
+        dx = (Double(size.width) - 112 * u) / 2
+        dy = (Double(size.height) - 112 * u) / 2
+    }
+
+    static func rgb(_ hex: UInt32, _ opacity: Double = 1) -> Color {
+        Color(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255).opacity(opacity)
+    }
+    func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: dx + x * u, y: dy + y * u) }
+    func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
+        CGRect(x: dx + x * u, y: dy + y * u, width: w * u, height: h * u)
+    }
+    private var whole: Path { Path(CGRect(origin: .zero, size: size)) }
+
+    func ground(_ hex: UInt32) { ctx.fill(whole, with: .color(Self.rgb(hex))) }
+    /// 上から下への色の移り変わりで全体を塗る
+    func ground(top: UInt32, bottom: UInt32) {
+        ctx.fill(whole, with: .linearGradient(Gradient(colors: [Self.rgb(top), Self.rgb(bottom)]),
+                                              startPoint: CGPoint(x: size.width / 2, y: 0), endPoint: CGPoint(x: size.width / 2, y: size.height)))
+    }
+    func rect(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ hex: UInt32, _ opacity: Double = 1) {
+        ctx.fill(Path(box(x, y, w, h)), with: .color(Self.rgb(hex, opacity)))
+    }
+    func oval(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double, _ hex: UInt32, _ opacity: Double = 1) {
+        ctx.fill(Path(ellipseIn: box(x - rx, y - ry, rx * 2, ry * 2)), with: .color(Self.rgb(hex, opacity)))
+    }
+    func dot(_ x: Double, _ y: Double, _ r: Double, _ hex: UInt32, _ opacity: Double = 1) { oval(x, y, r, r, hex, opacity) }
+    func ring(_ x: Double, _ y: Double, _ r: Double, _ hex: UInt32, width: Double, _ opacity: Double = 1) {
+        ctx.stroke(Path(ellipseIn: box(x - r, y - r, r * 2, r * 2)), with: .color(Self.rgb(hex, opacity)), lineWidth: max(0.75, width * u))
+    }
+    func line(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ hex: UInt32, width: Double, _ opacity: Double = 1) {
+        var path = Path()
+        path.move(to: at(x1, y1))
+        path.addLine(to: at(x2, y2))
+        ctx.stroke(path, with: .color(Self.rgb(hex, opacity)), style: StrokeStyle(lineWidth: max(0.5, width * u), lineCap: .round))
+    }
+    func shape(_ points: [(Double, Double)], _ hex: UInt32, _ opacity: Double = 1) {
+        var path = Path()
+        for (i, p) in points.enumerated() {
+            if i == 0 { path.move(to: at(p.0, p.1)) } else { path.addLine(to: at(p.0, p.1)) }
+        }
+        path.closeSubpath()
+        ctx.fill(path, with: .color(Self.rgb(hex, opacity)))
+    }
+    /// まん中が濃く、外へ消える丸い光
+    func glow(_ x: Double, _ y: Double, _ r: Double, _ hex: UInt32, _ opacity: Double) {
+        let rect = box(x - r, y - r, r * 2, r * 2)
+        ctx.fill(Path(ellipseIn: rect), with: .radialGradient(
+            Gradient(colors: [Self.rgb(hex, opacity), Self.rgb(hex, 0)]),
+            center: CGPoint(x: rect.midX, y: rect.midY), startRadius: 0, endRadius: rect.width / 2))
+    }
+    /// 上から下へ色が移る丸
+    func disc(_ x: Double, _ y: Double, _ r: Double, top: UInt32, bottom: UInt32) {
+        let rect = box(x - r, y - r, r * 2, r * 2)
+        ctx.fill(Path(ellipseIn: rect), with: .linearGradient(Gradient(colors: [Self.rgb(top), Self.rgb(bottom)]),
+                                                              startPoint: CGPoint(x: rect.midX, y: rect.minY), endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+    }
+    /// 四隅の暗さ
+    func vignette(_ opacity: Double) {
+        ctx.fill(whole, with: .radialGradient(
+            Gradient(colors: [.black.opacity(0), .black.opacity(opacity)]),
+            center: CGPoint(x: size.width / 2, y: size.height / 2), startRadius: 32 * u, endRadius: 81 * u))
+    }
+    /// 粒（毎回同じ並び）
+    func grain(_ count: Int, seed: UInt32, radius: Double, _ opacity: Double) {
+        var state = seed
+        func next() -> Double {
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return Double(state >> 8 & 0xFFFF) / 65535
+        }
+        for _ in 0..<count {
+            let x = next() * 112, y = next() * 112
+            dot(x, y, radius, next() < 0.5 ? 0xFFFFFF : 0x000000, opacity)
+        }
+    }
+}
+
+/// 本体の見本：写りごとに 1 つずつ違う図（写真や製品の絵は使わない）。
+/// いま＝ふんわり肌色（やわらかい光とほほの赤み）・硬めの報道（新聞の網点）・澄んだ青空（空と雲と草）・深みの色（重なる濃い 3 色）・
+/// 粒のフィルム（あせた景色と粒）。年代＝60年代風（あせた暖色と縦の傷）・70年代風（茶と橙の弧）・80年代風（縞の入った夕日と格子）・
+/// 90年代風（緑かぶりとフラッシュと橙の日付）・平成デジカメ風（白とびと緑のピント枠と画素のます目）・ガラケー風（粗いモザイク）。
+/// フィルム（F70）はパトローネ
 struct BodyFigure: View {
     let look: BodyLook
 
     var body: some View {
-        let c = look.swatch
-        let era = look.era
         Canvas { ctx, size in
-            let w = size.width, h = size.height
             if let film = look.film {
-                // フィルム（F70）：パトローネ（フィルムの缶）の図
                 Self.drawCanister(look, film: film, in: &ctx, size: size)
-                return
-            }
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: c[0], green: c[1], blue: c[2])))
-            if look == .era80 {
-                var tri = Path()
-                tri.move(to: CGPoint(x: w, y: 0))
-                tri.addLine(to: CGPoint(x: w, y: h))
-                tri.addLine(to: CGPoint(x: 0, y: h))
-                tri.closeSubpath()
-                ctx.fill(tri, with: .color(Color(red: 0.05, green: 0.33, blue: 0.36)))
-            }
-            if let era, era.flashStops > 0 {
-                ctx.fill(Path(ellipseIn: CGRect(x: w * 0.2, y: h * 0.2, width: w * 0.6, height: h * 0.6)), with: .radialGradient(
-                    Gradient(colors: [.white.opacity(0.55), .white.opacity(0)]),
-                    center: CGPoint(x: w / 2, y: h / 2), startRadius: 0, endRadius: w * 0.3))
-            }
-            let grain = era?.grain ?? look.film.map { $0.grain } ?? look.grain
-            if grain > 0 {
-                // 決まった並びの点（描くたびに変わらないよう、乱数は使わない）。粒が強いほど多く
-                var seed: UInt32 = 12345
-                let count = era == nil ? 70 : Int(40 + grain * 1000)
-                for _ in 0..<count {
-                    seed = seed &* 1_664_525 &+ 1_013_904_223
-                    let x = Double(seed >> 16 & 0xFF) / 255 * w
-                    seed = seed &* 1_664_525 &+ 1_013_904_223
-                    let y = Double(seed >> 16 & 0xFF) / 255 * h
-                    seed = seed &* 1_664_525 &+ 1_013_904_223
-                    let light = seed >> 16 & 1 == 0
-                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.4, height: 1.4)),
-                             with: .color((light ? Color.white : Color.black).opacity(0.35)))
-                }
-            }
-            if let era, era.isSmall {
-                // 画素のます目（ガラケー風は粗く）
-                let cell = look == .keitai ? w / 6 : w / 10
-                var grid = Path()
-                var x = cell
-                while x < w { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: h)); x += cell }
-                var y = cell
-                while y < h { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: w, y: y)); y += cell }
-                ctx.stroke(grid, with: .color(.black.opacity(0.22)), lineWidth: 1)
-            }
-            if let era, era.vignetteStops > 0 {
-                let dark = min(era.vignetteStops / 1.5, 1) * 0.75
-                let start = era.vignetteStart.map { w * (0.2 + 0.2 * $0) } ?? w * 0.3
-                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
-                    Gradient(colors: [.black.opacity(0), .black.opacity(dark)]),
-                    center: CGPoint(x: w / 2, y: h / 2), startRadius: start, endRadius: w * 0.75))
+            } else {
+                Self.drawBody(look, pen: FigurePen(ctx, size: size))
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private static func drawBody(_ look: BodyLook, pen: FigurePen) {
+        switch look {
+        case .skin:
+            pen.ground(top: 0xFFE3D3, bottom: 0xF6B9A5)
+            pen.glow(38, 36, 52, 0xFFFFFF, 0.75)
+            pen.dot(60, 66, 26, 0xF8C9B4)
+            pen.glow(72, 72, 17, 0xFF7F86, 0.6)
+        case .press:
+            pen.ground(0xF2F2EE)
+            for j in 0..<9 {
+                for i in 0..<9 {
+                    let x = 6 + Double(i) * 12.5 + (j % 2 == 1 ? 6.25 : 0), y = 6 + Double(j) * 12.5
+                    let t = min(1, max(0, (x + y) / 224))
+                    pen.dot(x, y, 0.8 + 5.6 * t, 0x111111)
+                }
+            }
+        case .sky:
+            pen.ground(top: 0x2F7FE0, bottom: 0xA9D6FF)
+            pen.oval(56, 122, 84, 34, 0x3FA05A)
+            pen.dot(38, 52, 14, 0xFFFFFF)
+            pen.dot(54, 44, 18, 0xFFFFFF)
+            pen.dot(70, 53, 13, 0xFFFFFF)
+            pen.rect(38, 52, 32, 14, 0xFFFFFF)
+        case .deep:
+            pen.ground(0x120C18)
+            pen.dot(42, 44, 27, 0x8C1238, 0.92)
+            pen.dot(72, 50, 27, 0x0D5A63, 0.92)
+            pen.dot(56, 74, 27, 0x2B2A7A, 0.92)
+            pen.vignette(0.7)
+        case .grain:
+            pen.ground(0xCFC3AA)
+            pen.dot(74, 38, 15, 0xE9A96A)
+            var hill = Path()
+            hill.move(to: pen.at(0, 78))
+            hill.addQuadCurve(to: pen.at(62, 74), control: pen.at(30, 54))
+            hill.addQuadCurve(to: pen.at(112, 66), control: pen.at(90, 90))
+            hill.addLine(to: pen.at(112, 112))
+            hill.addLine(to: pen.at(0, 112))
+            hill.closeSubpath()
+            pen.ctx.fill(hill, with: .color(FigurePen.rgb(0x8F9A78)))
+            pen.grain(70, seed: 7, radius: 1.5, 0.4)
+        case .era60:
+            pen.ground(0xC39F6C)
+            pen.glow(56, 56, 58, 0xF0DCAE, 0.9)
+            pen.line(31, 0, 30, 112, 0xFFFFFF, width: 1.2, 0.55)
+            pen.line(82, 0, 83, 112, 0xFFFFFF, width: 0.8, 0.4)
+            pen.grain(40, seed: 3, radius: 1.6, 0.35)
+            pen.vignette(0.85)
+        case .era70:
+            pen.ground(0xF3E2BD)
+            let arcs: [(Double, UInt32)] = [(104, 0x7A4A1E), (84, 0xC9651B), (64, 0xE8922A), (44, 0xF2C14E), (24, 0xF3E2BD)]
+            for (r, c) in arcs { pen.dot(0, 112, r, c) }
+        case .era80:
+            pen.ground(top: 0x1B1040, bottom: 0x4A1466)
+            pen.disc(56, 50, 29, top: 0xFFD23F, bottom: 0xFF3D7F)
+            pen.rect(20, 52, 72, 3, 0x2A1050)
+            pen.rect(20, 60, 72, 4, 0x2A1050)
+            pen.rect(20, 69, 72, 5, 0x2A1050)
+            pen.rect(0, 79, 112, 33, 0x150A30)
+            pen.line(0, 79, 112, 79, 0xFF4FD8, width: 2)
+            for x in [-40.0, -4, 28, 56, 84, 116, 152] { pen.line(56, 79, x, 112, 0xFF4FD8, width: 1.4, 0.9) }
+            for y in [88.0, 99] { pen.line(0, y, 112, y, 0xFF4FD8, width: 1.4, 0.9) }
+        case .era90:
+            pen.ground(0x5F8A62)
+            pen.glow(56, 48, 46, 0xFFFFFF, 0.95)
+            pen.vignette(0.75)
+            for x in [64.0, 76, 88] { pen.rect(x, 88, 8, 12, 0xFF8A1F) }
+            pen.rect(57, 88, 3, 5, 0xFF8A1F)
+        case .heisei:
+            pen.ground(top: 0x6FA8EA, bottom: 0xD6E8FA)
+            pen.dot(80, 32, 17, 0xFFFFFF)
+            pen.rect(0, 80, 112, 32, 0x24405C)
+            pen.shape([(0, 80), (26, 58), (44, 74), (62, 62), (86, 80)], 0x24405C)
+            for k in 1..<14 {
+                let v = Double(k) * 8
+                pen.line(v, 0, v, 112, 0x000000, width: 0.8, 0.16)
+                pen.line(0, v, 112, v, 0x000000, width: 0.8, 0.16)
+            }
+            for (sx, sy) in [(1.0, 1.0), (-1, 1), (1, -1), (-1, -1)] {
+                let x = 56 - sx * 20, y = 52 - sy * 15
+                pen.line(x, y, x + sx * 9, y, 0x37E04A, width: 2.6)
+                pen.line(x, y, x, y + sy * 9, 0x37E04A, width: 2.6)
+            }
+        case .keitai:
+            let cells: [UInt32] = [0x7F9FC4, 0x89A8CB, 0x94B0D0, 0x9DB7D4, 0xA6BDD6, 0xAEC3D9,
+                                   0x8EACCF, 0x98B4D3, 0xA2BBD7, 0xB0C4DA, 0xE8D98A, 0xB6C8DA,
+                                   0xA0B9D4, 0xAAC0D7, 0xB3C6DA, 0xBCCBDB, 0xC2CFDC, 0xC6D1DC,
+                                   0x6F9470, 0x7B9D78, 0xA9BFC4, 0xB2C5C9, 0x7FA07A, 0x6C9069,
+                                   0x5C8560, 0x668C66, 0x73966F, 0x6A8F68, 0x5F8862, 0x55805B,
+                                   0x8A7A5C, 0x94835F, 0x8F7E5D, 0x99875F, 0x8C7C5B, 0x857657]
+            let cell = 112.0 / 6
+            for (k, c) in cells.enumerated() {
+                pen.rect(Double(k % 6) * cell, Double(k / 6) * cell, cell + 0.3, cell + 0.3, c)
+            }
+        default:
+            // フィルムはパトローネで描くので、ここへは来ない
+            pen.ground(0x1C1C1F)
+        }
     }
 
     /// パトローネの図：フィルムごとにラベルの柄を変える（自然ネガ＝丘と日、暖色ネガ＝夕焼け、高感度ネガ＝夜の粒、
@@ -712,68 +852,73 @@ struct BodyFigure: View {
     }
 }
 
-/// レンズの見本：暗い面に、ボケの形（小さい丸・大きい丸・やわらかい丸・輪・縦長の楕円）と四隅の暗さを描いた図。
-/// 計算するレンズ（F71）は、処方から描いた断面の線
+/// レンズの見本：レンズごとに 1 つずつ違う図。計算するレンズ（F71）は、処方から描いた断面の線
 struct LensFigure: View {
     let lens: LensLook
 
     var body: some View {
         Canvas { ctx, size in
-            let w = size.width, h = size.height
             if let design = lens.computed {
                 // 計算するレンズ（F71）：処方から描いた断面の線
                 Self.drawSection(design, lens: lens, in: &ctx, size: size)
                 return
             }
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.16, green: 0.17, blue: 0.19)))
-            let ink = Color.white
-            func rect(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> CGRect {
-                CGRect(x: cx * w - rx * w, y: cy * h - ry * h, width: rx * w * 2, height: ry * h * 2)
-            }
-            let spots: [(Double, Double, Double)] = [(0.36, 0.42, 1), (0.68, 0.60, 0.8), (0.60, 0.26, 0.6)]
-            for (x, y, k) in spots {
-                switch lens.sample {
-                case .small:
-                    ctx.fill(Path(ellipseIn: rect(x, y, 0.09 * k, 0.09 * k)), with: .color(ink.opacity(0.55)))
-                case .large:
-                    ctx.fill(Path(ellipseIn: rect(x, y, 0.2 * k, 0.2 * k)), with: .color(ink.opacity(0.4)))
-                case .soft:
-                    let r = rect(x, y, 0.22 * k, 0.22 * k)
-                    ctx.fill(Path(ellipseIn: r), with: .radialGradient(
-                        Gradient(colors: [ink.opacity(0.55), ink.opacity(0)]),
-                        center: CGPoint(x: r.midX, y: r.midY), startRadius: 0, endRadius: r.width / 2))
-                case .ring:
-                    let r = rect(x, y, 0.17 * k, 0.17 * k)
-                    ctx.fill(Path(ellipseIn: r), with: .color(ink.opacity(0.2)))
-                    ctx.stroke(Path(ellipseIn: r.insetBy(dx: 1, dy: 1)), with: .color(ink.opacity(0.75)), lineWidth: 1.5)
-                case .oval:
-                    ctx.fill(Path(ellipseIn: rect(x, y, 0.12 * k, 0.18 * k)), with: .color(ink.opacity(0.4)))
-                case .polygon:
-                    // 計算するレンズ（F71）：絞りの羽根の多角形のボケ
-                    let r = rect(x, y, 0.16 * k, 0.16 * k)
-                    let n = lens.computed?.blades ?? 7
-                    var poly = Path()
-                    for i in 0..<n {
-                        let a = Double(i) / Double(n) * 2 * Double.pi - Double.pi / 2
-                        let pt = CGPoint(x: r.midX + cos(a) * r.width / 2, y: r.midY + sin(a) * r.height / 2)
-                        if i == 0 { poly.move(to: pt) } else { poly.addLine(to: pt) }
-                    }
-                    poly.closeSubpath()
-                    ctx.fill(poly, with: .color(ink.opacity(0.45)))
-                }
-            }
-            if lens.sample == .oval {
-                // 横に伸びる光の筋
-                ctx.fill(Path(CGRect(x: 0, y: 0.42 * h - 0.5, width: w, height: 1)),
-                         with: .color(Color(red: 0.55, green: 0.75, blue: 1).opacity(0.8)))
-            }
-            // 四隅の暗さ（数値の段に合わせて濃くする）
-            let dark = min(lens.spec.vignetteStops / 1.5, 1) * 0.75
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
-                Gradient(colors: [.black.opacity(0), .black.opacity(dark)]),
-                center: CGPoint(x: w / 2, y: h / 2), startRadius: w * 0.3, endRadius: w * 0.75))
+            Self.drawEffect(lens, pen: FigurePen(ctx, size: size))
         }
         .accessibilityHidden(true)
+    }
+
+    /// ふつうのレンズの図：街角風＝奥へ続く道と街灯の小さなボケ、F1.4 風＝大きな丸いボケとピントの点、
+    /// やわらか人物風＝人の影のまわりのにじむ光、昔のレンズ風＝色のずれた輪のボケと暗い四隅、映画風＝縦長のボケと青い光の筋
+    private static func drawEffect(_ lens: LensLook, pen: FigurePen) {
+        switch lens {
+        case .street35:
+            pen.ground(0x1C1C1F)
+            pen.line(0, 52, 112, 52, 0xFFFFFF, width: 1, 0.25)
+            pen.line(56, 52, 8, 112, 0xFFFFFF, width: 2, 0.6)
+            pen.line(56, 52, 104, 112, 0xFFFFFF, width: 2, 0.6)
+            pen.line(56, 60, 56, 70, 0xFFFFFF, width: 2, 0.6)
+            pen.line(56, 80, 56, 98, 0xFFFFFF, width: 3, 0.6)
+            for (x, y, r) in [(16.0, 40.0, 7.0), (30, 32, 6), (43, 26, 5), (69, 26, 5), (82, 32, 6), (96, 40, 7)] {
+                pen.dot(x, y, r, 0xFFC56B, 0.75)
+            }
+            pen.vignette(0.45)
+        case .fast50:
+            pen.ground(0x1C1C1F)
+            pen.dot(38, 44, 31, 0x7FD0FF, 0.34)
+            pen.dot(78, 68, 25, 0x7FD0FF, 0.30)
+            pen.dot(74, 28, 14, 0x7FD0FF, 0.30)
+            pen.dot(56, 60, 5, 0xFFFFFF)
+            pen.ring(56, 60, 10, 0xFFFFFF, width: 1.6, 0.8)
+        case .softPortrait:
+            pen.ground(0x1C1C1F)
+            pen.glow(56, 52, 56, 0xFF9FBA, 0.75)
+            pen.oval(56, 98, 32, 24, 0x2A2A30)
+            pen.dot(56, 46, 15, 0x2A2A30)
+            pen.ring(56, 46, 15, 0xFFE3EC, width: 1.6, 0.7)
+        case .vintage:
+            pen.ground(0x2A2018)
+            for (x, y, r) in [(40.0, 44.0, 19.0), (74, 62, 15), (66, 28, 11)] {
+                pen.ring(x - 2, y, r, 0xFF5A4A, width: 2.2, 0.8)
+                pen.ring(x + 2, y, r, 0x4AD8FF, width: 2.2, 0.8)
+                pen.ring(x, y, r, 0xFFE9C4, width: 2.2, 0.95)
+                pen.dot(x, y, r, 0xFFE9C4, 0.14)
+            }
+            pen.vignette(0.9)
+        case .cinema:
+            pen.ground(0x1C1C1F)
+            for (x, y, k) in [(36.0, 60.0, 1.0), (70, 70, 0.85), (62, 34, 0.65)] {
+                pen.oval(x, y, 10 * k, 18 * k, 0xFFB86B, 0.55)
+            }
+            pen.rect(0, 44, 112, 9, 0x5FB0FF, 0.28)
+            pen.rect(0, 47.5, 112, 2, 0x8FCAFF)
+            pen.dot(84, 48.5, 4, 0xFFFFFF)
+            pen.rect(0, 0, 112, 13, 0x000000)
+            pen.rect(0, 99, 112, 13, 0x000000)
+        default:
+            // 計算するレンズは断面で描くので、ここへは来ない
+            pen.ground(0x1C1C1F)
+        }
     }
 
     /// 断面の図：処方の面（曲がり・間隔・有効半径）をそのまま縮めて、ガラスの輪郭を白い線で描く。
