@@ -409,13 +409,12 @@ PRIV = {
 <li><strong>位置情報</strong>：設定で「撮影場所を記録」をオンにしたときだけ、撮った写真とビデオに撮影場所を記録するために使います。初めはオフです。</li>
 <li><strong>画面に写ったものの判定</strong>：顔・体・犬猫の枠、QR コードやバーコード、写真の中の文字、書類の四隅、構図のアドバイスなどは、端末の中の仕組み（Apple の Vision など）で判定します。画像を外へ送ることはありません。</li>
 <li><strong>動きのセンサー</strong>：水準器、手ぶれの判定、三脚に置いたかどうかの判定に使います。記録はしません。</li>
-<li><strong>外のマイク・AirPods・外部ストレージ</strong>：つないだときだけ、録音や保存先として使います。</li>
-<li><strong>読み込んだ LUT（.cube）</strong>：利用者が選んだファイルを、本アプリの中に写して使います。外へは送りません。</li>
+<li><strong>外のマイク・AirPods</strong>：つないだときだけ、録音に使います。</li>
 <li><strong>ロック画面から撮ったもの</strong>：いったん本アプリの中に置き、次に本アプリを開いたときに写真アプリへ移します。</li>
 <li><strong>設定</strong>：選んだ設定は、端末の中に保存します。</li>
 </ul>
 <p>これらは端末の中だけで扱い、外へは送りません。使うかどうかは、iPhone の「設定」アプリでいつでも変えられます。</p>
-<p>撮った写真とビデオは写真アプリ（またはファイルアプリ・外部ストレージ）に残り、そこで消せます。本アプリの中に置いたもの（設定・読み込んだ LUT・ロック中に撮って移す前のもの）は、本アプリを削除すると消えます。</p>
+<p>撮った写真とビデオは写真アプリ（またはファイルアプリ）に残り、そこで消せます。本アプリの中に置いたもの（設定・ロック中に撮って移す前のもの）は、本アプリを削除すると消えます。</p>
 <h2>3. 第三者への提供</h2>
 <p>本アプリは、利用者の情報を第三者に提供しません。広告、利用状況の解析、落ちたときの記録を集める外部の仕組みは入っていません。</p>
 <p>Apple の「App Store」や「TestFlight」を通じて、Apple が利用者の同意のもとで集める情報（クラッシュの報告など）は、Apple のプライバシーポリシーに従います。開発者が受け取るのは、個人を特定しない形のものだけです。</p>
@@ -423,7 +422,7 @@ PRIV = {
 <p>内容を変えるときは、このページで知らせます。</p>
 <h2>5. お問い合わせ</h2>
 <div class="contact"><a href="mailto:info@seventh-well.com?subject=Sotto">info@seventh-well.com</a></div>
-<p class="note">制定日：2026 年 12 月 11 日<br>改定日：2026 年 12 月 12 日（端末の中で使う情報を詳しく書き、アプリ名を Sotto に改めました）</p>
+<p class="note">制定日：2026 年 12 月 11 日<br>改定日：2026 年 12 月 17 日（最初のリリースに入らない機能の記述を外しました）</p>
 """),
  "en": ("Sotto Privacy Policy", "Privacy policy for Sotto.", """
 <p>Sotto (“the app”) does not collect any information about you.</p>
@@ -436,13 +435,12 @@ PRIV = {
 <li><strong>Location</strong>: only when you turn on “Record location” in Settings, to tag your photos and videos. Off by default.</li>
 <li><strong>On-device recognition</strong>: face, body and pet boxes, QR codes and barcodes, text in photos, document edges and composition tips are detected on your iPhone (for example with Apple's Vision). Images are never sent anywhere.</li>
 <li><strong>Motion sensors</strong>: for the level, camera-shake detection and tripod detection. Nothing is recorded.</li>
-<li><strong>External mics, AirPods and external storage</strong>: used for recording or saving only when connected.</li>
-<li><strong>Imported LUTs (.cube)</strong>: files you choose are copied into the app. They are not sent anywhere.</li>
+<li><strong>External mics and AirPods</strong>: used for recording only when connected.</li>
 <li><strong>Shots taken from the Lock Screen</strong>: kept inside the app until you next open it, then moved to Photos.</li>
 <li><strong>Settings</strong>: stored on your device.</li>
 </ul>
 <p>All of this stays on your device. You can change access any time in the iPhone Settings app.</p>
-<p>Your photos and videos stay in Photos (or the Files app or external storage), where you can delete them. Anything kept inside the app (settings, imported LUTs, shots waiting to move from the Lock Screen) is removed when you delete the app.</p>
+<p>Your photos and videos stay in Photos (or the Files app), where you can delete them. Anything kept inside the app (settings, shots waiting to move from the Lock Screen) is removed when you delete the app.</p>
 <h2>3. Sharing with third parties</h2>
 <p>The app does not share your information with anyone. It contains no advertising, analytics or third-party crash reporting.</p>
 <p>Information Apple collects with your consent through the App Store or TestFlight (such as crash reports) is governed by Apple's privacy policy. The developer receives only non-identifying data.</p>
@@ -450,7 +448,7 @@ PRIV = {
 <p>Any changes will be posted on this page.</p>
 <h2>5. Contact</h2>
 <div class="contact"><a href="mailto:info@seventh-well.com?subject=Sotto">info@seventh-well.com</a></div>
-<p class="note">Effective: December 11, 2026<br>Updated: December 12, 2026</p>
+<p class="note">Effective: December 11, 2026<br>Updated: December 17, 2026</p>
 """),
 }
 
