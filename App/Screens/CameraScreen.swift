@@ -1648,8 +1648,13 @@ struct CameraScreen: View {
                 .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
                 .accessibilityShowsLargeContentViewer { Label("前後を入れ替え", systemImage: "rectangle.2.swap") }
             } else if model.cam.recording {
-                // 録画中は「画面を暗くする」（F33。カメラ切替の場所）
-                DimButton { model.dimScreen() }
+                // 録画中は「画面を暗くする」（F33。カメラ切替の場所）。プロのときだけ出す：
+                // 音を鳴らさないカメラで画面まで暗くできると、録画していることが周りに分かりにくくなる（審査の決まり 2.5.14）
+                if model.proActive {
+                    DimButton { model.dimScreen() }
+                } else {
+                    Color.clear.frame(width: 48, height: 48)
+                }
             } else if isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial) {
                 // スロー・空間ビデオは背面だけ（F13）
                 Color.clear.frame(width: 48, height: 48)

@@ -604,8 +604,12 @@ final class AppSettings {
         dualQuad = defaults.bool(forKey: Key.dualQuad)
         dualLenses = defaults.array(forKey: Key.dualLenses) as? [Int]
         dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
-        lookBody = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
-        lookLens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
+        // フィルム（F70）とレンズ（計算）（F71）は Experimental.enabled のときだけ。提出用のビルドでは、覚えていても外す
+        // （一覧に出ないのに「選んだままですが、いまは休みです」と出るのを防ぐ。タイムラプスと同じ扱い）
+        let body = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
+        lookBody = body?.film != nil && !Experimental.enabled ? nil : body
+        let lens = defaults.string(forKey: Key.lookLens).flatMap(LensLook.init(rawValue:))
+        lookLens = lens?.computed != nil && !Experimental.enabled ? nil : lens
         lookStrengths = (defaults.dictionary(forKey: Key.lookStrengths) as? [String: Double]) ?? [:]
         lookLensSide = defaults.bool(forKey: Key.lookSide)
         eraDate = defaults.bool(forKey: Key.eraDate)

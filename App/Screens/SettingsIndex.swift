@@ -53,7 +53,7 @@ enum SettingsPage: String, CaseIterable {
         case .guideLines: return ["構図の線", "グリッド"]
         case .guideFrames: return ["枠", "SNS", "セーフエリア"]
         case .lut: return ["ラット", "色", "読み込む"]
-        case .looks: return ["写り", "フィルム", "年代", "レンズ"]
+        case .looks: return Experimental.enabled ? ["写り", "フィルム", "年代", "レンズ"] : ["写り", "年代", "レンズ"]
         case .about: return ["バージョン", "サポート", "プライバシー"]
         case .notice: return ["注意"]
         case .root: return []
@@ -88,7 +88,7 @@ enum SettingsRow: String, CaseIterable {
     func title(pro: Bool) -> String {
         switch self {
         case .proMode: return "撮り方"
-        case .photoResolution: return "写真の解像度（おまかせ）"
+        case .photoResolution: return Experimental.naming("写真の解像度（おまかせ）", "写真の解像度")
         case .mirrorFront: return "自撮りを左右反転して保存"
         case .contentAware: return "顔のゆがみ補正"
         case .distortion: return "レンズの歪み補正"

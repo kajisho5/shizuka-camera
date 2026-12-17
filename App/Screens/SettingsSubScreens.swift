@@ -97,7 +97,7 @@ struct VideoSettingsScreen: View {
                                   isOn: $settings.autoVideoFrameRate)
                 }
                 SettingPicker(row: .autoStill, ctx: ctx,
-                              detail: "録画中の白い丸のボタンと同じ写真を、決まった間隔で撮ります（タイムラプスでは撮りません）。",
+                              detail: "録画中の白い丸のボタンと同じ写真を、決まった間隔で撮ります" + (Experimental.enabled ? "（タイムラプスでは撮りません）。" : "。"),
                               selection: $settings.autoStill) {
                     ForEach(AppSettings.autoStillChoices, id: \.self) { s in
                         Text(s == 0 ? "オフ" : s < 60 ? "\(Int(s)) 秒ごと" : "\(Int(s / 60)) 分ごと").tag(s)
@@ -198,8 +198,9 @@ struct DisplaySettingsScreen: View {
                 }
                 SettingPicker(row: .subjectBoxes, ctx: ctx,
                               detail: "写真・ビデオ・シネマティックで、見つけた物に薄い枠を出します。枠をタップすると、そこにピントと明るさを合わせます。",
-                              selection: $settings.subjectBoxes) {
-                    ForEach(SubjectBoxesMode.allCases) { Text($0.name).tag($0) }
+                              selection: Binding(get: { SubjectBoxesMode.offered.contains(settings.subjectBoxes) ? settings.subjectBoxes : .off },
+                                                 set: { settings.subjectBoxes = $0 })) {
+                    ForEach(SubjectBoxesMode.offered) { Text($0.name).tag($0) }
                 }
                 SettingToggle(row: .compositionCoach, ctx: ctx,
                               detail: "写真のとき、傾き・余白・被写体の位置を見て、短い助言を 1 つ出します。計算は端末の中だけで行います。",

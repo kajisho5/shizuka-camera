@@ -86,7 +86,7 @@ struct SettingsScreen: View {
                 Button("最初に戻す", role: .destructive) { resetSettings?() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("読み込んだ LUT、プリセット、スレートと通しのタイムコード、ロック中に撮った写真とビデオは消えません。")
+                Text(Experimental.naming("読み込んだ LUT、プリセット、スレートと通しのタイムコード、ロック中に撮った写真とビデオは消えません。", "ロック中に撮った写真とビデオは消えません。"))
             }
             .onChange(of: settings.location, initial: true) { _, on in checkLocation(turnedOn: on) }
             .onChange(of: location.status) { _, _ in checkLocation(turnedOn: settings.location) }
@@ -179,7 +179,7 @@ extension SettingsScreen {
                     .disabled(recording)
                     .id(SettingsRow.reset.rawValue)
             } footer: {
-                Text(recording ? "録画中は戻せません。" : "撮り方はおまかせに戻り、撮影場所の記録はオフになります。記録形式・表示・マイクなども、入れたときの状態に戻ります。")
+                Text(recording ? "録画中は戻せません。" : Experimental.naming("撮り方はおまかせに戻り、撮影場所の記録はオフになります。記録形式・表示・マイクなども、入れたときの状態に戻ります。", "撮影場所の記録はオフになります。記録形式・表示・マイクなども、入れたときの状態に戻ります。"))
                     .foregroundStyle(Theme.secondaryText)
             }
         }

@@ -410,7 +410,7 @@ struct FormatSheet: View {
         押すと約 1〜3 秒のあいだに最大 \(NightStacker.targetFrames) コマを受け取り、位置を合わせて重ねます。そのあいだは端末を動かさないでください。もう一度押すとやめます。
         1 コマの明るさは変わらないので、明るくなるより、ざらつきが減る写りです。暗い場面では少し持ち上げます。動いている物は重ねません。
         三脚や置いた状態で押すと、「三脚を検出」と出して \(Int(CameraModel.astroSeconds)) 秒まで集め、星空のような暗い場面のざらつきをさらに減らします。
-        大きさはプレビューのコマと同じで、24MP・48MP は使いません。写り・LUT・連写は使えません。
+        大きさはプレビューのコマと同じで、24MP・48MP は使いません。\(Experimental.naming("写り・LUT", "写り"))・連写は使えません。
         """
     }
 
@@ -422,7 +422,7 @@ struct FormatSheet: View {
 
     private var formatNote: String {
         if model.rawOn {
-            return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。写りと LUT は使えません。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
+            return "ProRAW は DNG で保存します。色を後で整えられますが、1 枚が大きくなります（48MP で約 75MB）。縦横比は 4:3 だけです。\(Experimental.naming("写りと LUT", "写り"))は使えません。" + (cam.photoResolution == .mp48 ? "\n2 倍で撮ると、センサーの中央だけを使うので 12MP の ProRAW になります。" : "")
         }
         if model.bayerWanted {
             return cam.pro.bayer
@@ -444,14 +444,14 @@ struct FormatSheet: View {
         if model.bestShotOn {
             return """
             押す前の約 1 秒と押したあとの約 0.5 秒のコマから、ぶれの少なさと、顔があれば目の開き・向きなどの写りで、いちばん良い 1 枚を選んで保存します。
-            選んでいるあいだはプレビューのコマを受け取り続けるので、電池を少し多く使います。大きさはプレビューのコマと同じで、写り・LUT は使えません。
+            選んでいるあいだはプレビューのコマを受け取り続けるので、電池を少し多く使います。大きさはプレビューのコマと同じで、\(Experimental.naming("写り・LUT", "写り"))は使えません。
             """
         }
         if model.longExposureOn {
             return """
             押すと \(settings.longExposureSeconds) 秒のあいだのコマを全部平均して 1 枚にします。動く光は筋に、流れる水はなめらかになります。もう一度押すとやめます。
             三脚や置いた状態なら位置を合わせずに重ね、手持ちなら位置を合わせて重ねます。そのあいだはシャッター速度を長くします。
-            明るい場所ではシャッター速度を長くできず、動きが途切れて写ることがあります。大きさはプレビューのコマと同じで、写り・LUT は使えません。
+            明るい場所ではシャッター速度を長くできず、動きが途切れて写ることがあります。大きさはプレビューのコマと同じで、\(Experimental.naming("写り・LUT", "写り"))は使えません。
             """
         }
         if model.proActive && settings.bracket && !SilentFallback.framesOnly {
@@ -490,7 +490,7 @@ struct FormatSheet: View {
             return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、「枚数と重ね方」を 1 枚にすると元に戻ります。"
         }
         if model.panoramaOn {
-            return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・写り・LUT・タイマーは使いません。やめるには、下の「枚数と重ね方」でほかを選びます。"
+            return "縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと、そこまでをつないで保存します。上下にずれたり速すぎたりすると、そこで終えます。縦横比・\(Experimental.naming("写り・LUT", "写り"))・タイマーは使いません。やめるには、下の「枚数と重ね方」でほかを選びます。"
         }
         if model.framePhotoOn {
             let name = model.framePhotoName ?? ""
@@ -515,7 +515,7 @@ struct FormatSheet: View {
                 : "プロでは\(lens.name)のレンズ 1 本で撮ります。このレンズは \(megapixels)MP で記録します。"
         }
         if model.lockedStandard {
-            return "ロック画面から開いたときは、写り・LUT・4:3 以外の縦横比で撮る写真を \(megapixels)MP で記録します。24MP・48MP で撮るには、ロックを外してアプリを開いてください。"
+            return "ロック画面から開いたときは、\(Experimental.naming("写り・LUT", "写り"))・4:3 以外の縦横比で撮る写真を \(megapixels)MP で記録します。24MP・48MP で撮るには、ロックを外してアプリを開いてください。"
         }
         if cam.front {
             return "前のカメラは \(megapixels)MP で記録します。24MP・48MP は後ろのカメラで選べます。"
@@ -621,7 +621,7 @@ struct FormatSheet: View {
         let hidden = cam.videoOptions.contains {
             $0.resolution == current.resolution && $0.log == current.log && !CameraModel.writerFrameRates.contains($0.fps)
         }
-        return hidden ? "写り・LUT を当てているあいだは 24・30fps だけです。外すと、ほかのフレームレートも選べます。" : nil
+        return hidden ? "\(Experimental.naming("写り・LUT", "写り"))を当てているあいだは 24・30fps だけです。外すと、ほかのフレームレートも選べます。" : nil
     }
 
     private var hdrAvailable: Bool {
@@ -706,7 +706,7 @@ struct FormatSheet: View {
                     Section {
                         Toggle("あとからピント直し", isOn: $settings.cinematicRefocus)
                     } footer: {
-                        Text("オンにすると、ピントの情報もファイルに入れ、対応するアプリであとからピントの位置やボケの量を変えられる形で録ります。写り・LUT は当たらず、録画中の静止画は撮れません。")
+                        Text("オンにすると、ピントの情報もファイルに入れ、対応するアプリであとからピントの位置やボケの量を変えられる形で録ります。\(Experimental.naming("写り・LUT", "写り"))は当たらず、録画中の静止画は撮れません。")
                             .foregroundStyle(Theme.secondaryText)
                     }
                     .disabled(cam.recording)
@@ -814,7 +814,7 @@ struct FormatSheet: View {
             if !logAvailable { lines.append("このカメラの形式は HEVC だけです。") }
             if hdrAvailable && sdrOnly {
                 // 写り・LUT を当てる録画は SDR だけ（F15・F19）。HDR を選べるように見せない（B12）
-                lines.append("写り・LUT を当てているあいだは SDR で録ります。外すと、選んでいた色に戻ります。")
+                lines.append("\(Experimental.naming("写り・LUT", "写り"))を当てているあいだは SDR で録ります。外すと、選んでいた色に戻ります。")
             } else if hdrAvailable {
                 lines.append("HDR は HLG で記録します。形式は HEVC です。")
             } else {

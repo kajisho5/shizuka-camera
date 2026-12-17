@@ -326,6 +326,9 @@ enum SubjectBoxesMode: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// 設定で選べるもの。プロを出さないあいだは「プロのときだけ」を並べない（選んでも何も起きないため。覚えている値が .pro なら「出さない」として見せる）
+    static var offered: [SubjectBoxesMode] { Experimental.proOffered ? allCases : [.off, .always] }
+
     var name: String {
         switch self {
         case .off: return "出さない"

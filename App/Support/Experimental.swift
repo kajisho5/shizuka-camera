@@ -20,4 +20,7 @@ enum Experimental {
     /// コードは残してある。戻すときは true（確認用のビルドだけなら enabled）にする。
     /// false のとき：プロへの切り替え（カメラ画面と設定）とプロの試験の入口を出さず、覚えていた「プロ」も使わない（いつもおまかせで開く）
     static let proOffered = false
+
+    /// 画面の文で LUT やプロに触れる所の言い分け。プロを出さないあいだは、無い機能の名前を画面に出さない（審査の決まり 2.3.1）
+    static func naming(_ withPro: String, _ withoutPro: String) -> String { proOffered ? withPro : withoutPro }
 }

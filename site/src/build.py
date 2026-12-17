@@ -319,9 +319,9 @@ HELP = {
  "ja": ("Sotto ヘルプ", "Sotto の使い方。", [
   ("はじめに", ["初めて開くと、カメラの許可を聞かれます。写真アプリへの保存の許可は初めて撮ったとき、マイクの許可は初めて録画するときに聞きます。写真アプリへの保存を許可しないと、撮ったものを保存できません。マイクを許可しないと、ビデオは音なしで録れます。",
                "許可は iPhone の「設定」→「Sotto」でいつでも変えられます。"]),
-  ("撮る", ["下のモードの列で、写真・ビデオ・書類などを選びます。対応する機種では、ポートレート・シネマティック・スロー・空間ビデオ・パノラマも並びます。",
+  ("撮る", ["下のモードの列で、書類・写真・ビデオを選びます。対応する機種ではポートレートも並びます。スロー・空間ビデオ・シネマティックはビデオの記録形式の「種類」で、パノラマは写真の記録形式の「枚数と重ね方」で選びます。",
             "シャッターは画面のボタンのほか、音量ボタン、カメラコントロール、AirPods（対応する機種と地域のみ）でも押せます。",
-            "上の記録形式のボタンから、解像度（12MP・24MP・48MP）、ProRAW、縦横比、ビデオの解像度とフレームレート、HDR などを選びます。機種が対応しないものは出ません。"]),
+            "上の記録形式のボタンから、解像度（24MP・48MP）、ProRAW、縦横比、ビデオの解像度とフレームレート、HDR などを選びます。機種が対応しないものは出ません。"]),
   ("音を鳴らさないしくみ", ["日本で売られている iPhone でも、シャッターの音を鳴らさずに撮れるように作っています。海外で売られているモデルでは、使える場合は Apple が用意している正式な消音の仕組みも使います。",
             "iOS の更新で動きが変わる可能性があります。音が鳴ったときは、機種・iOS のバージョン・撮り方を添えて<a href=\"/support\">サポート</a>にお知らせください。",
             "人の迷惑になる撮影や、許可のない人の撮影、撮影が禁止された場所での撮影はしないでください。"]),
@@ -331,15 +331,15 @@ HELP = {
   ("撮ったものの保存先", ["写真とビデオは、ふだんは写真アプリの「Sotto」アルバムに入ります。アプリの中に別の複製は残しません。",
             "写真アプリに保存できなかったビデオは、ファイルアプリの「Sotto」→「保存できなかったビデオ」に残ります。"]),
   ("困ったとき", ["<strong>画面が真っ暗</strong>：設定でカメラが許可されているか確かめてください。ほかのアプリがカメラを使っていると映りません。",
-            "<strong>録画が止まった</strong>：空き容量が足りないか、本体が熱くなっています。設定の「数値を表示」をオンにすると、残りの時間が画面の下に出ます。",
+            "<strong>録画が止まった</strong>：空き容量が足りないか、本体が熱くなっています。設定の「画面の表示」→「ISO などの数値を表示」をオンにすると、残りの時間が画面の下に出ます。",
             "<strong>撮影場所が付かない</strong>：設定の「撮影場所を記録」は初めはオフです。"]),
  ]),
  "en": ("Sotto Help", "How to use Sotto.", [
   ("Getting started", ["The app's screens are in Japanese; this help gives the on-screen Japanese labels in brackets. On first launch, Sotto asks for camera access. It asks to save to Photos the first time you shoot, and for the microphone the first time you record video. Without Photos access your shots can't be saved; without the microphone, videos are recorded without sound.",
                "You can change access any time in the iPhone Settings app → Sotto."]),
-  ("Shooting", ["Choose Photo, Video, Document and more from the mode row. On supported models you'll also see Portrait, Cinematic, Slo-mo, Spatial video and Panorama.",
+  ("Shooting", ["Choose Document, Photo or Video from the mode row (plus Portrait on supported models). Slo-mo, Spatial video and Cinematic are under “Kind” (種類) in the video format sheet. Panorama is under “Shots” (枚数と重ね方) in the photo format sheet.",
             "Besides the on-screen button, you can shoot with the volume buttons, Camera Control and AirPods (supported models and regions only).",
-            "The format button at the top sets resolution (12, 24 or 48 MP), ProRAW, aspect ratio, video resolution and frame rate, HDR and more. Options your iPhone doesn't support are hidden."]),
+            "The format button at the top sets resolution (24 or 48 MP), ProRAW, aspect ratio, video resolution and frame rate, HDR and more. Options your iPhone doesn't support are hidden."]),
   ("How silence works", ["Sotto is built to shoot without the shutter sound, including on iPhones sold in Japan. On iPhones sold outside Japan, it also uses Apple's official shutter-sound suppression where available.",
             "An iOS update may change this behavior. If you hear a sound, please tell <a href=\"/en/support\">Support</a> your model, iOS version and how you were shooting.",
             "Please don't photograph people without their permission or shoot where photography is prohibited."]),
@@ -349,7 +349,7 @@ HELP = {
   ("Where your shots go", ["Photos and videos normally go to the “Sotto” album in Photos, with no extra copy inside the app.",
             "A video that couldn't be saved to Photos is kept in the Files app under Sotto → 保存できなかったビデオ (Unsaved videos)."]),
   ("Troubleshooting", ["<strong>Black screen</strong>: check that camera access is on in Settings. The camera won't show while another app is using it.",
-            "<strong>Recording stopped</strong>: storage is low or the iPhone is too warm. Turn on “Show values” (数値を表示) in Settings to see remaining time at the bottom.",
+            "<strong>Recording stopped</strong>: storage is low or the iPhone is too warm. Turn on “ISO などの数値を表示” under Settings → 画面の表示 to see remaining time at the bottom.",
             "<strong>No location</strong>: “Record location” in Settings is off by default."]),
  ]),
 }
@@ -401,20 +401,20 @@ PRIV = {
  "ja": ("Sotto プライバシーポリシー", "Sotto のプライバシーポリシー。", """
 <p>Sotto（以下「本アプリ」。旧称：しずかカメラ）は、利用者の情報を集めません。</p>
 <h2>1. 集める情報</h2>
-<p>本アプリは、個人を特定できる情報、写真、ビデオ、撮影場所、使い方の記録などを、開発者や第三者へ送りません。アカウントの登録もありません。本アプリはインターネットに接続しません（お問い合わせのリンクを押したときに、メールアプリやブラウザが開くだけです）。</p>
+<p>本アプリは、個人を特定できる情報、写真、ビデオ、撮影場所、使い方の記録などを、開発者や第三者へ送りません。アカウントの登録もありません。本アプリはインターネットに接続しません（お問い合わせやサポートのリンク、読み取った QR コードの「開く」を押したときに、メールアプリやブラウザが開くだけです）。</p>
 <h2>2. 端末の中で使う情報</h2>
 <ul>
 <li><strong>カメラとマイク</strong>：写真とビデオを撮るために使います。</li>
 <li><strong>写真ライブラリ</strong>：撮った写真とビデオを写真アプリに保存し、アプリの中で見返したり削除したりするために使います。</li>
 <li><strong>位置情報</strong>：設定で「撮影場所を記録」をオンにしたときだけ、撮った写真とビデオに撮影場所を記録するために使います。初めはオフです。</li>
-<li><strong>画面に写ったものの判定</strong>：顔・体・犬猫の枠、QR コードやバーコード、写真の中の文字、書類の四隅、構図のアドバイスなどは、端末の中の仕組み（Apple の Vision など）で判定します。画像を外へ送ることはありません。</li>
+<li><strong>画面に写ったものの判定</strong>：顔・体・犬猫の枠、QR コードやバーコード、写真の中の文字、書類の四隅、構図のアドバイス、手のひら（タイマーの合図）、レンズの汚れなどは、端末の中の仕組み（Apple の Vision など）で判定します。画像を外へ送ることはありません。</li>
 <li><strong>動きのセンサー</strong>：水準器、手ぶれの判定、三脚に置いたかどうかの判定に使います。記録はしません。</li>
 <li><strong>外のマイク・AirPods</strong>：つないだときだけ、録音に使います。</li>
 <li><strong>ロック画面から撮ったもの</strong>：いったん本アプリの中に置き、次に本アプリを開いたときに写真アプリへ移します。</li>
 <li><strong>設定</strong>：選んだ設定は、端末の中に保存します。</li>
 </ul>
 <p>これらは端末の中だけで扱い、外へは送りません。使うかどうかは、iPhone の「設定」アプリでいつでも変えられます。</p>
-<p>撮った写真とビデオは写真アプリ（またはファイルアプリ）に残り、そこで消せます。本アプリの中に置いたもの（設定・ロック中に撮って移す前のもの）は、本アプリを削除すると消えます。</p>
+<p>撮った写真とビデオは写真アプリ（またはファイルアプリ）に残り、そこで消せます。本アプリの中に置いたもの（設定・ロック中に撮って移す前のもの・ファイルアプリの「Sotto」に残ったビデオ）は、本アプリを削除すると消えます。</p>
 <h2>3. 第三者への提供</h2>
 <p>本アプリは、利用者の情報を第三者に提供しません。広告、利用状況の解析、落ちたときの記録を集める外部の仕組みは入っていません。</p>
 <p>Apple の「App Store」や「TestFlight」を通じて、Apple が利用者の同意のもとで集める情報（クラッシュの報告など）は、Apple のプライバシーポリシーに従います。開発者が受け取るのは、個人を特定しない形のものだけです。</p>
@@ -427,20 +427,20 @@ PRIV = {
  "en": ("Sotto Privacy Policy", "Privacy policy for Sotto.", """
 <p>Sotto (“the app”) does not collect any information about you.</p>
 <h2>1. Information we collect</h2>
-<p>The app does not send personal information, photos, videos, locations or usage records to the developer or anyone else. There is no account. The app does not connect to the internet (contact links only open your mail app or browser).</p>
+<p>The app does not send personal information, photos, videos, locations or usage records to the developer or anyone else. There is no account. The app does not connect to the internet (contact and support links, and “Open” on a scanned QR code, only open your mail app or browser).</p>
 <h2>2. Information used on your device</h2>
 <ul>
 <li><strong>Camera and microphone</strong>: to take photos and videos.</li>
 <li><strong>Photo library</strong>: to save your photos and videos to Photos, and to view or delete them in the app.</li>
 <li><strong>Location</strong>: only when you turn on “Record location” in Settings, to tag your photos and videos. Off by default.</li>
-<li><strong>On-device recognition</strong>: face, body and pet boxes, QR codes and barcodes, text in photos, document edges and composition tips are detected on your iPhone (for example with Apple's Vision). Images are never sent anywhere.</li>
+<li><strong>On-device recognition</strong>: face, body and pet boxes, QR codes and barcodes, text in photos, document edges, composition tips, an open palm (timer gesture) and lens smudges are detected on your iPhone (for example with Apple's Vision). Images are never sent anywhere.</li>
 <li><strong>Motion sensors</strong>: for the level, camera-shake detection and tripod detection. Nothing is recorded.</li>
 <li><strong>External mics and AirPods</strong>: used for recording only when connected.</li>
 <li><strong>Shots taken from the Lock Screen</strong>: kept inside the app until you next open it, then moved to Photos.</li>
 <li><strong>Settings</strong>: stored on your device.</li>
 </ul>
 <p>All of this stays on your device. You can change access any time in the iPhone Settings app.</p>
-<p>Your photos and videos stay in Photos (or the Files app), where you can delete them. Anything kept inside the app (settings, shots waiting to move from the Lock Screen) is removed when you delete the app.</p>
+<p>Your photos and videos stay in Photos (or the Files app), where you can delete them. Anything kept inside the app (settings, shots waiting to move from the Lock Screen, and videos kept under “Sotto” in Files) is removed when you delete the app.</p>
 <h2>3. Sharing with third parties</h2>
 <p>The app does not share your information with anyone. It contains no advertising, analytics or third-party crash reporting.</p>
 <p>Information Apple collects with your consent through the App Store or TestFlight (such as crash reports) is governed by Apple's privacy policy. The developer receives only non-identifying data.</p>

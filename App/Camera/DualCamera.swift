@@ -970,7 +970,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.eraStart = nil
                 self.heldFrame = nil
                 self.recordingDate = date ? EraDate.text(for: Date()) : nil
-                let effect = !hasLook ? "LUT" : hasLUT ? "写りと LUT" : "写り"
+                let effect = !hasLook ? (hasLUT ? "LUT" : "同時撮影") : hasLUT ? "写りと LUT" : "写り"
                 // 縦向きのコマをそのまま記録する（回さない）
                 self.writer = LUTMovieWriter(url: url, rotation: 0, audioSettings: audio, effect: effect, dropAction: dropAction, onDrop: {
                     self.notice(CaptureEngine.dropNote)

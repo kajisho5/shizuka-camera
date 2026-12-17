@@ -268,7 +268,7 @@ enum GuideFrame: String, CaseIterable, Identifiable {
         case .landscape2x1: return "2:1"
         case .cinema: return "2.39:1"
         case .inner: return "93% と 90% の二重の枠"
-        case .safe: return "点線の枠。大きさは 5〜100%（プロの表示の帯で変える）"
+        case .safe: return Experimental.naming("点線の枠。大きさは 5〜100%（プロの表示の帯で変える）", "画面の少し内側に点線の枠")
         case .tiktok, .shorts: return "ビデオで、文字やボタンに隠れやすい所（公式の型紙の値）"
         case .reels: return "ビデオで、文字やボタンに隠れやすい所（広く使われている目安）"
         }

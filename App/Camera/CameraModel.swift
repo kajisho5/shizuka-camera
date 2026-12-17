@@ -1056,7 +1056,7 @@ final class CameraModel {
         let want = settings.video.fps
         let got = Self.writerFps(want)
         guard got != want else { return nil }
-        return "LUT・写りを当てるあいだは \(want)fps では録れないので、\(got)fps で録ります"
+        return "\(Experimental.naming("LUT・写り", "写り"))を当てるあいだは \(want)fps では録れないので、\(got)fps で録ります"
     }
 
     /// LUT を当てて録るとき、選んだ形式（ProRes・H.264・Log）ではなく HEVC で録る（T3）
