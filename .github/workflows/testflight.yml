@@ -25,7 +25,8 @@ jobs:
       bundle_id: com.seventhwell.ShizukaCamera
       project: ShizukaCamera.xcodeproj
       scheme: ShizukaCamera
-      xcode: "27"
+      # 27.2 に固定する（27 だけだと、ランナーに入ったリリース候補の 27.3 を拾う。build.yml と同じ）
+      xcode: "27.2"
       runner: xcode-27
       # 拡張 2 つの Bundle ID を登録し（登録済みなら何もしない）、署名用の設定ファイルを先に置く
       # （scripts/preload-profiles.py の説明を参照）

@@ -24,11 +24,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 27
+      # Xcode は 27.2 に固定する。いちばん新しいものを選ぶと、ランナーに入ったリリース候補（27.3 RC。Metal の道具が無い）を拾って失敗する（2026-12-17）
+      - name: Select Xcode 27.2
         run: |
           set -euo pipefail
           ls -d /Applications/Xcode*.app
-          xcode=$(ls -d /Applications/Xcode_27*.app | grep -vi beta | sort -V | tail -n 1)
+          xcode=$(ls -d /Applications/Xcode_27.2*.app | grep -vi -e beta -e candidate | sort -V | tail -n 1)
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
       - name: Hide experimental (for store)
