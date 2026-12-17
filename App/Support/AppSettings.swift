@@ -612,7 +612,8 @@ final class AppSettings {
         portrait = defaults.bool(forKey: Key.portrait)
         portrait48 = defaults.bool(forKey: Key.portrait48)
         cinematic4K = defaults.bool(forKey: Key.cinematic4K)
-        pro = defaults.bool(forKey: Key.pro)
+        // 提出用のビルドはおまかせだけ（覚えていた値は消さない。プロを出すビルドに戻れば、また使う）
+        pro = Experimental.proOffered && defaults.bool(forKey: Key.pro)
         proLens = CameraLens(rawValue: defaults.string(forKey: Key.proLens) ?? "") ?? .wide
         proPhoto48 = defaults.bool(forKey: Key.proPhoto48)
         peaking = defaults.bool(forKey: Key.peaking)

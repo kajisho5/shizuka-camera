@@ -285,12 +285,12 @@ final class CameraModel {
     var proActive: Bool { settings.pro && proAllowedMode }
 
     /// プロの切り替えを出すか。録画中は出さない（docs/06 §8.2）
-    var showsProToggle: Bool { proAllowedMode && !cam.recording && permission == .allowed && cam.running }
+    var showsProToggle: Bool { Experimental.proOffered && proAllowedMode && !cam.recording && permission == .allowed && cam.running }
 
     /// おまかせ ↔ プロ。プロに入るときは、いまの倍率に近いレンズにする。値は自動から（手動の値は持ち越さない）
     /// fromSettings：設定（S-07）の「撮り方」から。録画中でなければ、切り替えを出していないモードでも選んだことを覚える
     func setPro(_ on: Bool, fromSettings: Bool = false) {
-        guard fromSettings ? !cam.recording : showsProToggle, settings.pro != on else { return }
+        guard Experimental.proOffered || !on, fromSettings ? !cam.recording : showsProToggle, settings.pro != on else { return }
         cancelCountdown()
         if burstTask != nil { burstEnd() }
         focusPoint = nil

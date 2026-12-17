@@ -327,7 +327,8 @@ struct CameraScreen: View {
 
     /// 設定の「撮り方」（ロック中の拡張では出さない）
     private var settingsSetPro: (@MainActor (Bool) -> Void)? {
-        if model.host.locked { return nil }
+        // 提出用のビルドはおまかせだけ（撮り方の行を出さない）
+        if model.host.locked || !Experimental.proOffered { return nil }
         let m = model
         return { on in m.setPro(on, fromSettings: true) }
     }
