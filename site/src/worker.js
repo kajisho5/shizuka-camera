@@ -10,6 +10,10 @@ export default {
       url.hostname = NEW_HOST;
       return Response.redirect(url.toString(), 301);
     }
+    // Pro のページはいったん無くした（2026-12-17）。古いリンクから来た人は最初のページへ送る（戻すかもしれないので 302）
+    const path = url.pathname.replace(/\/$/, "");
+    if (path === "/pro" || path === "/pro.html") return Response.redirect(new URL("/", url).toString(), 302);
+    if (path === "/en/pro" || path === "/en/pro.html") return Response.redirect(new URL("/en/", url).toString(), 302);
     return env.ASSETS.fetch(request);
   },
 };

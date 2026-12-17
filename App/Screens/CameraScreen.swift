@@ -303,7 +303,7 @@ struct CameraScreen: View {
         SettingsScreen(settings: settings, photoOptions: model.cam.photoOptions, location: model.location,
                        openSystemSettings: model.openSystemSettings, deleteLUT: model.deleteLUT,
                        // プロの試験は写真の出力で撮るので、無音の備え（F69）では出さない
-                       proTest: model.host.locked || !Experimental.enabled || SilentFallback.framesOnly ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
+                       proTest: model.host.locked || !Experimental.enabled || !Experimental.proOffered || SilentFallback.framesOnly ? nil : ProTestHooks(library: model.library, begin: model.beginProTest, end: model.endProTest),
                        setPro: settingsSetPro,
                        controlsSupported: model.cam.pro.controlsSupported,
                        distortionSupported: model.cam.distortionCorrectionAvailable,

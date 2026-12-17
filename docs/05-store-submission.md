@@ -176,6 +176,7 @@ such as recitals and meetings without disturbing others.
    - 文面：store/metadata.json の説明・キーワード・審査へのメモからプロと LUT を外した（上の §2 の古い文面ではなく、store/metadata.json が正）。サイトは Pro のページを残し、「準備中。最初のリリースには入っていません」と書いた。
    - プロをあとでどう出すか（同じアプリに足すか、別のアプリか）は未定。別のアプリにするときは、審査の決まり 4.3(a)（同じアプリを複数の Bundle ID で出さない）に当たらないよう、中身を作り分ける必要がある。https://developer.apple.com/app-store/review/guidelines/
    - スクリーンショットはおまかせの画面だけで撮る。
+   - 同じ日の追加（利用者「pro を一回無くそう」）：確認用のビルドでもプロを出さない（`Experimental.proOffered = false`）。サイトも Pro のページと入口を外した（site/src/build.py の `PRO_SHOWN = False`。/pro に来た人は最初のページへ 302 で送る）。コードと Pro のページの文面は消していないので、2 つの値を戻せば元に戻る。
 
 ## 8. 未確認のこと
 

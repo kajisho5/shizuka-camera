@@ -58,13 +58,17 @@ def head(t, title, desc, path, theme):
 <body class="{theme}">
 """
 
+# Pro のページと入口を出すか。2026-12-17：利用者の決定で、いったん無くした（アプリもおまかせだけ）。
+# 戻すときは True にする（Pro のページの文面と動く見本は、このファイルと lp.js に残してある）
+PRO_SHOWN = False
+
 def topbar(t, current, lang_path):
     r = t["root"]
     def a(href, label, key):
         cur = ' aria-current="page"' if key == current else ""
         return f'<a href="{href}"{cur}>{label}</a>'
     mode = ""
-    if current in ("auto", "pro"):
+    if PRO_SHOWN and current in ("auto", "pro"):
         mode = f"""<div class="mode" role="group" aria-label="{'モード' if t['lang']=='ja' else 'Mode'}">{a(r, t['auto'], 'auto')}{a(r+'pro', t['pro'], 'pro')}</div>"""
     return f"""<header class="bar">
   <a class="brand" href="{r}"><img src="/icon.png" alt="" width="32" height="32"><span>Sotto</span></a>
@@ -75,8 +79,9 @@ def topbar(t, current, lang_path):
 
 def footer(t):
     r = t["root"]
+    pro_link = f"""<a href="{r}pro">{t['pro']}</a>""" if PRO_SHOWN else ""
     return f"""<footer class="foot">
-  <nav><a href="{r}">{t['auto']}</a><a href="{r}pro">{t['pro']}</a><a href="{r}help">{t['help']}</a><a href="{r}support">{t['support']}</a><a href="{r}privacy">{t['privacy']}</a></nav>
+  <nav><a href="{r}">{t['auto']}</a>{pro_link}<a href="{r}help">{t['help']}</a><a href="{r}support">{t['support']}</a><a href="{r}privacy">{t['privacy']}</a></nav>
   <p>{t['foot']}</p>
 </footer>
 </body>
@@ -170,6 +175,16 @@ def lut_plate(lang, key, note=None):
 
 def auto_page(lang):
     c = AUTO[lang]; t = T[lang]
+    # Pro への案内と LUT の見本（Pro を出すときだけ）
+    tease = f"""<section class="tease">
+  <h2>{c['pro_h']}</h2>
+  <p>{c['pro_p']}</p>
+  <div class="lutsec">
+{lut_plate(lang, 'a', note=c['lut_note'])}
+  </div>
+  <a class="btn" href="{t['root']}pro">{c['pro_a']}</a>
+</section>
+""" if PRO_SHOWN else ""
     scenes = "".join(f"<li><span>{a}</span><small>{b}</small></li>" for a, b in c["scenes"])
     feats = "".join(f"<div><h3>{a}</h3><p>{b}</p></div>" for a, b in c["feats"])
     body = f"""<main class="lp">
@@ -193,15 +208,7 @@ def auto_page(lang):
   <h2>{c['feat_h']}</h2>
   <div class="feats">{feats}</div>
 </section>
-<section class="tease">
-  <h2>{c['pro_h']}</h2>
-  <p>{c['pro_p']}</p>
-  <div class="lutsec">
-{lut_plate(lang, 'a', note=c['lut_note'])}
-  </div>
-  <a class="btn" href="{t['root']}pro">{c['pro_a']}</a>
-</section>
-</main>
+{tease}</main>
 {SCRIPT}"""
     page(lang, t["root"], c["title"], c["desc"], "soft", "auto", body)
 
@@ -318,10 +325,7 @@ HELP = {
   ("音を鳴らさないしくみ", ["日本で売られている iPhone でも、シャッターの音を鳴らさずに撮れるように作っています。海外で売られているモデルでは、使える場合は Apple が用意している正式な消音の仕組みも使います。",
             "iOS の更新で動きが変わる可能性があります。音が鳴ったときは、機種・iOS のバージョン・撮り方を添えて<a href=\"/support\">サポート</a>にお知らせください。",
             "人の迷惑になる撮影や、許可のない人の撮影、撮影が禁止された場所での撮影はしないでください。"]),
-  ("おまかせと Pro", ["最初のリリースは「おまかせ」だけです。開いてすぐ撮れる簡単な画面で、写りや年代の写りもここで選べます。",
-            "シャッター速度・ISO・フォーカス・ホワイトバランスを手動で決める「Pro」（確認の表示と LUT を含みます）は準備中です。"]),
-  ("写り・年代の写り・LUT", ["右下の「写り」で、カメラ本体の画づくりとレンズの効果を組み合わせます。年代の写りは 60年代風からガラケー風まで。平成デジカメ風とガラケー風は、当時の大きさで小さく保存します。",
-            "LUT は、準備中の Pro で使えるようにします。最初のリリースには入っていません。"]),
+  ("写り・年代の写り", ["右下の「写り」で、カメラ本体の画づくりとレンズの効果を組み合わせます。年代の写りは 60年代風からガラケー風まで。平成デジカメ風とガラケー風は、当時の大きさで小さく保存します。"]),
   ("書類", ["書類モードで紙に向けると、四隅に枠が付きます。止めると自動で撮れます。まっすぐに直したページは写真アプリに保存し、PDF にして共有できます。"]),
   ("ロック画面から撮る", ["ロック画面・コントロールセンター・カメラコントロールに Sotto を置くと、ロックしたまま撮れます。ロック中に撮ったものも写真アプリに入ります。入れられないときは、いったん Sotto の中に置き、次に開いたときに移します。"]),
   ("撮ったものの保存先", ["写真とビデオは、ふだんは写真アプリの「Sotto」アルバムに入ります。アプリの中に別の複製は残しません。",
@@ -339,10 +343,7 @@ HELP = {
   ("How silence works", ["Sotto is built to shoot without the shutter sound, including on iPhones sold in Japan. On iPhones sold outside Japan, it also uses Apple's official shutter-sound suppression where available.",
             "An iOS update may change this behavior. If you hear a sound, please tell <a href=\"/en/support\">Support</a> your model, iOS version and how you were shooting.",
             "Please don't photograph people without their permission or shoot where photography is prohibited."]),
-  ("Auto and Pro", ["The first release is Auto only: the simple screen where you open and shoot. You can also pick Looks and Era looks here.",
-            "Pro, with manual shutter speed, ISO, focus and white balance, scopes and LUTs, is in the works."]),
-  ("Looks, Era looks and LUTs", ["“Looks” (写り) at the bottom right combines a camera body's rendering with a lens effect. Era looks range from the '60s to early flip phones; the 2000s compact and flip-phone looks are saved at their original small size.",
-            "LUTs will come with Pro, which is in the works. They are not in the first release."]),
+  ("Looks and Era looks", ["“Looks” (写り) at the bottom right combines a camera body's rendering with a lens effect. Era looks range from the '60s to early flip phones; the 2000s compact and flip-phone looks are saved at their original small size."]),
   ("Documents", ["In Document mode, a frame snaps to the page corners and shoots automatically when you hold still. Straightened pages go to Photos, and you can share them as a PDF."]),
   ("Shooting from the Lock Screen", ["Add Sotto to the Lock Screen, Control Center or Camera Control to shoot while locked. Shots taken while locked go to Photos; if that isn't possible, they wait inside Sotto and move to Photos the next time you open it."]),
   ("Where your shots go", ["Photos and videos normally go to the “Sotto” album in Photos, with no extra copy inside the app.",
@@ -461,4 +462,5 @@ if __name__ == "__main__":
     shutil.copyfile(SRC / "lp.js", OUT / "lp.js")
     SCRIPT = f'<script src="/lp.js?v={ver("lp.js")}" defer></script>\n'
     for lang in ("ja", "en"):
-        auto_page(lang); pro_page(lang); help_page(lang); support_page(lang); privacy_page(lang)
+        auto_page(lang); help_page(lang); support_page(lang); privacy_page(lang)
+        if PRO_SHOWN: pro_page(lang)
