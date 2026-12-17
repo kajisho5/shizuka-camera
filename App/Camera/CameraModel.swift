@@ -3062,7 +3062,7 @@ struct SubjectBox: Identifiable, Equatable {
 // MARK: - App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）
 
 extension CameraModel {
-    /// カメラを動かさずに、決めた状態を画面に出す。値は iPhone 17 Pro の背面カメラでふつうに出るもの
+    /// カメラを動かさずに、決めた状態を画面に出す。値は Pro の機種の背面カメラでふつうに出るもの。モードは ShizukaCameraApp.init で決めてある
     func applyStoreDemo(_ scene: Int) {
         permission = .allowed
         var s = CameraState()
@@ -3075,11 +3075,8 @@ extension CameraModel {
         s.photoResolution = .mp24
         s.photoWidth = 5712
         s.photoHeight = 4284
-        settings.zoom = 1
-        settings.mode = .photo
         switch scene {
         case 2:
-            settings.mode = .video
             let v = VideoSpec(resolution: .uhd, fps: 30, hdr: false)
             s.mode = .video
             s.videoOptions = [v]
@@ -3090,7 +3087,6 @@ extension CameraModel {
             s.recording = true
             recordStart = Date().addingTimeInterval(-12)
         case 4:
-            settings.mode = .document
             s.mode = .document
             doc.storeDemo(quad: DocQuad(topLeft: CGPoint(x: 0.17, y: 0.83), topRight: CGPoint(x: 0.84, y: 0.86),
                                         bottomRight: CGPoint(x: 0.88, y: 0.17), bottomLeft: CGPoint(x: 0.12, y: 0.14)))

@@ -9,8 +9,13 @@ struct ShizukaCameraApp: App {
 
     init() {
         let s = AppSettings()
-        // App Store のスクリーンショット用の場面（シミュレータだけ）では、初回案内を出さない
-        if StoreDemo.active { s.onboarded = true }
+        // App Store のスクリーンショット用の場面（シミュレータだけ）：初回案内を出さず、画面を出す前にモードを決めておく
+        //（出したあとでモードを変えると、開いておいた「写り」の帯が閉じる）
+        if let scene = StoreDemo.scene {
+            s.onboarded = true
+            s.zoom = 1
+            s.mode = scene == 2 ? .video : scene == 4 ? .document : .photo
+        }
         _settings = State(initialValue: s)
         _model = State(initialValue: CameraModel(settings: s, host: .app))
     }
