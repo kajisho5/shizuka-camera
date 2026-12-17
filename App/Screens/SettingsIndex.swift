@@ -70,7 +70,7 @@ enum SettingsRow: String, CaseIterable {
     case lockWB, dropAction, lowLightNR, autoFrameRate, autoStill
     case fileNaming, proxy, timecode, slateInFile
     // 音
-    case micChannels, audioZoom, windNoise, mixAudio
+    case mic, micChannels, audioZoom, windNoise, mixAudio
     case audioFormat, audioChannels, audioRate, audioMeter, audioReference
     // 画面の表示
     case numbers, level, subjectBoxes, compositionCoach, smudge
@@ -80,7 +80,7 @@ enum SettingsRow: String, CaseIterable {
     // ボタンと操作
     case volumeUp, handTimer, lensAuto, controlAssignment, assign1, assign2, assign3
     // 保存先
-    case location, album, videoDestination
+    case location, album, videoDestination, externalStorage
     // このアプリについて
     case support, privacy, version
 
@@ -108,6 +108,7 @@ enum SettingsRow: String, CaseIterable {
         case .micChannels: return "内蔵マイクの録り方"
         case .audioZoom: return "音をズームに合わせる"
         case .windNoise: return "風の音を減らす"
+        case .mic: return "マイク"
         case .mixAudio: return "音楽を止めずに録画"
         case .audioFormat: return "音の形式"
         case .audioChannels: return "チャンネル"
@@ -135,6 +136,7 @@ enum SettingsRow: String, CaseIterable {
         case .location: return "撮影場所を記録"
         case .album: return "写真とビデオの保存先"
         case .videoDestination: return "ビデオの保存先"
+        case .externalStorage: return "外部ストレージ"
         case .support: return "サポート・お問い合わせ"
         case .privacy: return "プライバシーポリシー"
         case .version: return "バージョン"
@@ -165,6 +167,7 @@ enum SettingsRow: String, CaseIterable {
         case .micChannels: return ["モノラル", "ステレオ", "空間オーディオ"]
         case .audioZoom: return ["ズーム", "オーディオズーム"]
         case .windNoise: return ["風", "ウインド"]
+        case .mic: return ["外付け", "ピンマイク", "AirPods", "USB"]
         case .mixAudio: return ["音楽", "BGM", "ミックス"]
         case .audioFormat: return ["形式", "AAC", "PCM", "リニア PCM"]
         case .audioChannels: return ["モノラル", "ステレオ"]
@@ -190,6 +193,7 @@ enum SettingsRow: String, CaseIterable {
         case .location: return ["位置情報", "GPS", "場所"]
         case .album: return ["写真アプリ", "アルバム"]
         case .videoDestination: return ["ファイルアプリ", "写真アプリ", "記録先"]
+        case .externalStorage: return ["SSD", "USB", "ProRes", "記録先"]
         case .support: return ["問い合わせ", "ヘルプ"]
         case .privacy: return ["個人情報"]
         case .version: return ["ビルド"]
@@ -203,7 +207,7 @@ enum SettingsRow: String, CaseIterable {
             return .root
         case .lockWB, .dropAction, .lowLightNR, .autoFrameRate, .autoStill, .fileNaming, .proxy, .timecode, .slateInFile:
             return .video
-        case .micChannels, .audioZoom, .windNoise, .mixAudio, .audioFormat, .audioChannels, .audioRate, .audioMeter, .audioReference:
+        case .mic, .micChannels, .audioZoom, .windNoise, .mixAudio, .audioFormat, .audioChannels, .audioRate, .audioMeter, .audioReference:
             return .sound
         case .numbers, .level, .subjectBoxes, .compositionCoach, .smudge, .peakingColor, .zebraLevel, .falseColorLegend:
             return .display
@@ -211,7 +215,7 @@ enum SettingsRow: String, CaseIterable {
             return .guide
         case .volumeUp, .handTimer, .lensAuto, .controlAssignment, .assign1, .assign2, .assign3:
             return .controls
-        case .location, .album, .videoDestination:
+        case .location, .album, .videoDestination, .externalStorage:
             return .storage
         case .support, .privacy, .version:
             return .about
@@ -244,6 +248,8 @@ struct SettingsContext {
     var canReset = false
     /// プロの試験（確認用のビルドだけ）
     var hasProTest = false
+    /// カメラにつながっている（マイクと外部ストレージの行を出せる）
+    var hasCamera = false
 
     func shows(_ row: SettingsRow) -> Bool {
         switch row {
@@ -270,6 +276,8 @@ struct SettingsContext {
         case .smudge: return smudgeSupported
         case .reset: return canReset
         case .proTest: return hasProTest
+        case .mic: return hasCamera
+        case .externalStorage: return pro && hasCamera
         default: return true
         }
     }

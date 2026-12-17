@@ -38,6 +38,8 @@ struct SettingsScreen: View {
     var recording = false
     /// 設定を最初に戻す（CameraModel.resetSettings。F37）。ロック中の拡張では nil（行を出さない）
     var resetSettings: (@MainActor () -> Void)?
+    /// カメラ（マイクの選択と外部ストレージの保存先を設定の中でも選べるようにする。F17・F29）
+    var model: CameraModel?
     @Environment(\.dismiss) private var dismiss
 
     /// 位置情報が許可されていないまま「撮影場所を記録」をオンにしようとした（design-spec §2）。「保存先」の画面で出す
@@ -56,7 +58,7 @@ struct SettingsScreen: View {
                         audioZoomSupported: audioZoomSupported, autoFrameRateSupported: autoFrameRateSupported,
                         lensSwitchSupported: lensSwitchSupported, smudgeSupported: smudgeSupported,
                         recording: recording, canSetPro: setPro != nil, canReset: resetSettings != nil,
-                        hasProTest: proTest != nil)
+                        hasProTest: proTest != nil, hasCamera: model != nil)
     }
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -257,10 +259,10 @@ extension SettingsScreen {
         switch page {
         case .root: EmptyView()
         case .video: VideoSettingsScreen(settings: settings, ctx: ctx)
-        case .sound: SoundSettingsScreen(settings: settings, ctx: ctx, micChannelModes: micChannelModes)
+        case .sound: SoundSettingsScreen(settings: settings, ctx: ctx, micChannelModes: micChannelModes, model: model)
         case .display: DisplaySettingsScreen(settings: settings, ctx: ctx)
         case .controls: ControlsSettingsScreen(settings: settings, ctx: ctx)
-        case .storage: StorageSettingsScreen(settings: settings, ctx: ctx, notes: notes, openSystemSettings: openSystemSettings)
+        case .storage: StorageSettingsScreen(settings: settings, ctx: ctx, notes: notes, openSystemSettings: openSystemSettings, model: model)
         case .guide: GuideSettingsScreen(settings: settings)
         case .guideLines: GuideLineListScreen(settings: settings)
         case .guideFrames: GuideFrameListScreen(settings: settings)

@@ -315,7 +315,7 @@ struct CameraScreen: View {
                        lensSwitchSupported: model.cam.lensSwitchSettable,
                        smudgeSupported: model.cam.smudgeDetectionAvailable,
                        recording: model.cam.recording,
-                       resetSettings: settingsReset)
+                       resetSettings: settingsReset, model: model)
     }
 
     /// 設定の「設定を最初に戻す」（F37。ロック中の拡張では出さない。拡張の設定はアプリから渡されるため）

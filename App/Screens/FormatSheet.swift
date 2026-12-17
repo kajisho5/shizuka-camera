@@ -993,7 +993,7 @@ struct MicList: View {
 /// ProRes 用の領域（F60。AVProVideoStorage、iOS 27）：設定アプリで取っておいた大きさと残りを出し、設定アプリの画面を開ける。
 /// 領域があると、ProRes を本体に録るときにそこへ書く（CaptureEngine.applyProVideoStorage）
 /// https://developer.apple.com/documentation/avfoundation/avprovideostorage
-private struct ProVideoStorageSection: View {
+struct ProVideoStorageSection: View {
     @State private var initial = 0
     @State private var remaining = 0
     @Environment(\.scenePhase) private var scenePhase

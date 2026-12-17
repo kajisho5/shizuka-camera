@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // 設定の中の画面（docs/07 の B6）：ビデオ・音・画面の表示・ボタンと操作・保存先・このアプリについて。
@@ -119,9 +120,28 @@ struct SoundSettingsScreen: View {
     @Bindable var settings: AppSettings
     let ctx: SettingsContext
     let micChannelModes: [MicChannelMode]
+    /// カメラ（マイクを選ぶ行に使う。F17）
+    var model: CameraModel?
 
     var body: some View {
         Form {
+            if let model, ctx.shows(.mic) {
+                Section {
+                    NavigationLink {
+                        MicList(model: model)
+                    } label: {
+                        LabeledContent(SettingsRow.mic.title(pro: ctx.pro), value: model.currentMic.name)
+                    }
+                    if model.micDenied {
+                        Button("設定アプリを開く") { model.openSystemSettings() }
+                            .accessibilityHint("マイクの使用を許可します")
+                    }
+                } footer: {
+                    Text(model.micDenied ? "マイクの使用が許可されていないので、音なしで録ります。設定アプリで許可できます。"
+                                         : "ビデオのときの記録形式のボタンからも選べます。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
             Section {
                 if ctx.shows(.micChannels) {
                     SettingPicker(row: .micChannels, ctx: ctx,
@@ -141,8 +161,10 @@ struct SoundSettingsScreen: View {
                               isOn: $settings.mixAudio)
                     .disabled(ctx.recording)
             } footer: {
-                Text(ctx.recording ? "録画中は切り替えられません。" : "使うマイクは、ビデオのときの記録形式のボタンから選びます。")
-                    .foregroundStyle(Theme.secondaryText)
+                if ctx.recording {
+                    Text("録画中は切り替えられません。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             if ctx.shows(.audioFormat) {
                 ProAudioSettingsSections(settings: settings, ctx: ctx)
@@ -253,6 +275,8 @@ struct StorageSettingsScreen: View {
     let ctx: SettingsContext
     let notes: SettingsNotes
     let openSystemSettings: @MainActor () -> Void
+    /// カメラ（外部ストレージの保存先に使う。F29）
+    var model: CameraModel?
 
     var body: some View {
         Form {
@@ -280,15 +304,71 @@ struct StorageSettingsScreen: View {
                         ForEach(VideoDestination.allCases) { Text($0.name).tag($0) }
                     }
                 }
-            } footer: {
-                if ctx.pro {
-                    Text("外部ストレージと ProRes 用の領域は、ビデオのときの記録形式のボタンから選びます。")
-                        .foregroundStyle(Theme.secondaryText)
+            }
+            if let model, ctx.shows(.externalStorage) {
+                externalSection(model)
+                // ProRes 用の領域（F60）。ロック中の拡張では出さない
+                if !model.host.locked && AVProVideoStorage.isSupported {
+                    ProVideoStorageSection()
                 }
             }
         }
         .navigationTitle(SettingsPage.storage.title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// 外部ストレージ（F29）：つないでいるときはビデオをどちらに録るかを選ぶ。つないでいないときは、その旨を出す
+    @ViewBuilder
+    private func externalSection(_ model: CameraModel) -> some View {
+        Section {
+            if model.external.device == nil {
+                LabeledContent(SettingsRow.externalStorage.title(pro: ctx.pro), value: "つないでいません")
+            } else {
+                destinationRow("この iPhone", selected: !model.recordsExternal) { settings.recordExternal = false }
+                if model.externalRecordable {
+                    destinationRow(model.external.name, selected: model.recordsExternal) { settings.recordExternal = true }
+                }
+            }
+        } header: {
+            Text(SettingsRow.externalStorage.title(pro: ctx.pro))
+        } footer: {
+            Text(externalNote(model))
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .disabled(ctx.recording)
+    }
+
+    private func destinationRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func externalNote(_ model: CameraModel) -> String {
+        if model.external.device == nil {
+            return "USB-C の外部ストレージをつなぐと、プロのビデオをそこへ直接録れます。"
+        }
+        if !model.externalRecordable {
+            return "LUT・写りを当てて録るあいだは、この iPhone に保存します。"
+        }
+        var lines = ["外部ストレージに録ったビデオは、写真アプリには入りません。ファイルアプリなどで開けます。"]
+        if !model.external.notRecommended.isEmpty {
+            lines.append("この機器は録画に向かないとシステムが知らせています（\(model.external.notRecommended.joined(separator: "・"))）。途中で止まることがあります。")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
