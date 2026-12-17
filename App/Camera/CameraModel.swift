@@ -1135,7 +1135,7 @@ final class CameraModel {
             engine.setRecordingDirectory { try lockedStore.newVideoURL() }
         }
         engine.onState = { [weak self] s in
-            guard let self, !self.dualRunning else { return }
+            guard let self, !self.dualRunning, !StoreDemo.active else { return }
             self.apply(s)
         }
         engine.assist.onFrame = { [weak self] f in
@@ -1331,6 +1331,8 @@ final class CameraModel {
         // プロの試験のあいだは試験のセッションがカメラを使うので動かさない
         // ビューア・書類のまとめ・設定を出しているあいだは止めておく（閉じたら resumeFromOverlay で動かす。C1）
         guard !proTesting, !overlayPaused, !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
+        // App Store のスクリーンショット用の場面（シミュレータだけ。実機では scene は nil）
+        if let scene = StoreDemo.scene { applyStoreDemo(scene); return }
         starting = true
         // エンジン・同時撮影のキューは順に処理するので、止める途中でも、このあとの start は止めたあとで動く
         stopRequested = false
@@ -1477,7 +1479,7 @@ final class CameraModel {
     func applyConfig(zoom: Double? = nil) {
         // 録画を始める・止める途中（recordBusy）に組み直すと、録画の開始・保存とぶつかる（B3）
         // 止めているあいだ（C1）は組み直さない。閉じて動かすときに、そのときの構成で動かす
-        guard permission == .allowed, !cam.recording, !recordBusy, !overlayPaused else { return }
+        guard permission == .allowed, !cam.recording, !recordBusy, !overlayPaused, !StoreDemo.active else { return }
         pushTimelapse()
         pushLUT()
         pushLook()
@@ -3055,4 +3057,49 @@ struct SubjectBox: Identifiable, Equatable {
     let kind: DetectedSubject.Kind
     /// 見つけた物の番号（シネマティックでピントを合わせる。無ければ −1）
     let objectID: Int
+}
+
+// MARK: - App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）
+
+extension CameraModel {
+    /// カメラを動かさずに、決めた状態を画面に出す。値は iPhone 17 Pro の背面カメラでふつうに出るもの
+    func applyStoreDemo(_ scene: Int) {
+        permission = .allowed
+        var s = CameraState()
+        s.running = true
+        s.zoomPresets = [0.5, 1, 2, 4]
+        s.minDisplayZoom = 0.5
+        s.maxDisplayZoom = 40
+        s.torchAvailable = true
+        s.photoOptions = [.mp24, .mp48]
+        s.photoResolution = .mp24
+        s.photoWidth = 5712
+        s.photoHeight = 4284
+        settings.zoom = 1
+        settings.mode = .photo
+        switch scene {
+        case 2:
+            settings.mode = .video
+            let v = VideoSpec(resolution: .uhd, fps: 30, hdr: false)
+            s.mode = .video
+            s.videoOptions = [v]
+            s.video = v
+            s.videoWidth = 3840
+            s.videoHeight = 2160
+            s.audio = true
+            s.recording = true
+            recordStart = Date().addingTimeInterval(-12)
+        case 4:
+            settings.mode = .document
+            s.mode = .document
+            doc.storeDemo(quad: DocQuad(topLeft: CGPoint(x: 0.17, y: 0.83), topRight: CGPoint(x: 0.84, y: 0.86),
+                                        bottomRight: CGPoint(x: 0.88, y: 0.17), bottomLeft: CGPoint(x: 0.12, y: 0.14)))
+        case 5:
+            readCode = ReadCode(kind: .qr, text: "https://example.com/menu")
+        default:
+            break
+        }
+        thumbnail = StoreDemo.image
+        cam = s
+    }
 }

@@ -9,6 +9,8 @@ struct ShizukaCameraApp: App {
 
     init() {
         let s = AppSettings()
+        // App Store のスクリーンショット用の場面（シミュレータだけ）では、初回案内を出さない
+        if StoreDemo.active { s.onboarded = true }
         _settings = State(initialValue: s)
         _model = State(initialValue: CameraModel(settings: s, host: .app))
     }
@@ -53,6 +55,8 @@ struct ShizukaCameraApp: App {
     }
 
     private func importLocked() {
+        // スクリーンショット用の場面では、写真の許可を尋ねない
+        guard !StoreDemo.active else { return }
         Task {
             let out = await LockedImport.run(model.library)
             if out.moved > 0 {

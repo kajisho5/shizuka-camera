@@ -24,7 +24,7 @@ struct CameraScreen: View {
     /// ピントの目盛りに触れているあいだ、プレビューを 3 倍に拡大する（F23）
     @State private var magnify = false
     /// 「写り」を選ぶ帯を開いているか（F19）。LUT の帯とは同時に開かない
-    @State private var lookOpen = false
+    @State private var lookOpen = StoreDemo.scene == 3
     /// ヒストグラムとウェーブフォームを両方オンにしているとき、ウェーブフォームの側を出しているか（押すと入れ替える。B4）
     @State private var scopeSwap = false
     /// プレビューの下の固まり（操作の帯・倍率・LUT・写りの行）の高さ。横に持ったプロの表示（proHUD）を、これに重ならない長さにする（B5）
@@ -705,24 +705,34 @@ struct CameraScreen: View {
 
     // MARK: - プレビュー
 
+    /// カメラの画。App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）では、渡した画像を出す
+    @ViewBuilder
+    private var previewCore: some View {
+        if let image = StoreDemo.image {
+            Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }.clipped().accessibilityHidden(true)
+        } else {
+                PreviewView(
+                    session: model.engine.session,
+                    onLayer: { model.attach(previewLayer: $0) },
+                    onTap: { model.tap(at: $0, devicePoint: $1) },
+                    onLongPress: { model.longPress(at: $0, devicePoint: $1) },
+                    onVerticalDrag: { model.verticalDrag($0, ended: $1) },
+                    onPinch: { model.pinch($0, ended: $1) },
+                    switching: model.switching,
+                    flip: model.switchFlip,
+                    reduceMotion: reduceMotion,
+                    pro: model.proActive
+                )
+        }
+    }
+
     @ViewBuilder
     private var preview: some View {
         switch model.permission {
         case .denied:
             noPermission
         default:
-            PreviewView(
-                session: model.engine.session,
-                onLayer: { model.attach(previewLayer: $0) },
-                onTap: { model.tap(at: $0, devicePoint: $1) },
-                onLongPress: { model.longPress(at: $0, devicePoint: $1) },
-                onVerticalDrag: { model.verticalDrag($0, ended: $1) },
-                onPinch: { model.pinch($0, ended: $1) },
-                switching: model.switching,
-                flip: model.switchFlip,
-                reduceMotion: reduceMotion,
-                pro: model.proActive
-            )
+            previewCore
             .background(Theme.surf)
             .overlay {
                 // 前後同時撮影（F16）：2 つのカメラを合成したプレビュー

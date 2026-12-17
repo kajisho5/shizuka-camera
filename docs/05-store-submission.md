@@ -252,3 +252,13 @@ such as recitals and meetings without disturbing others.
 - 提出用のビルド：**1.0（82）**（Actions「testflight」を「提出用」で。コミット c6e763d、Xcode 27.2）。これを実機で確かめてから、App Store Connect で選ぶ。
 - 審査へのメモの新しい文は、まだ App Store Connect に入っていない（審査の連絡先が空のあいだは API が書き換えを断る。409）。持ち主が連絡先を入れたあと、metadata-request.txt に 1 行足して push する。
 - ビルドに使う Xcode を 27.2 に固定した（ランナーに 27.3 のリリース候補が入り、いちばん新しいものを選ぶ作りが拾って失敗したため）。
+
+## 12. スクリーンショットの作り方（2026-12-18）
+
+利用者は撮らない（決定）。シミュレータで、アプリそのものの画面を撮る。
+
+- シミュレータにはカメラが無いので、起動の引数 `-storeScene 1〜5` と `-storeImage <画像>` で、決めた状態の画面を出す（App/Support/StoreDemo.swift、CameraModel.applyStoreDemo）。実機のビルドでは scene は必ず nil で、何もしない。
+- プレビューの代わりに出す画像は design/store/demo/（design/store/demo.py で作る）。1・2 は利用者の鳥の写真（モニターの表示は塗って消した）、4（書類）・5（QR）は描いた絵で中身は架空。
+- 撮るのは Actions の store-shots（store-shots-request.txt に 1 行足して push）。提出用と同じ構成（Experimental.enabled = false）でビルドする。
+- 撮った画面を design/store/shots/ に置き、design/store/compose.js で 1290×2796 の 5 枚（日本語・英語）にして store/screenshots/ に書く。App Store Connect に入れるのは Actions の asc-screenshots（screenshots-request.txt）。
+- 画面の部品（ボタン・帯・枠）はアプリが描いた本物。写っている被写体と、機種の値（24MP、倍率 0.5〜4 など）は決めた値。

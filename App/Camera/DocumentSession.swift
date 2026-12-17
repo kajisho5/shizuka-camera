@@ -33,6 +33,8 @@ struct DocPage: Identifiable {
 final class DocumentSession {
     /// いま検出している四隅（無ければ nil）
     private(set) var quad: DocQuad?
+    /// App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）で、決めた四隅を出す
+    func storeDemo(quad: DocQuad) { self.quad = quad }
     /// 紙が止まっていて、自動撮影を待っているところ
     private(set) var waiting = false
     /// 撮ったページ（撮った順。S-05 で並べ替え・削除できる）
