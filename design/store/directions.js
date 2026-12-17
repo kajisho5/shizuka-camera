@@ -1,10 +1,10 @@
-// App Store のスクリーンショットの方向 3 案を、比べられる 1 枚にする（画面は仮：design/mocks の古い見本）。
+// App Store のスクリーンショットの方向 3 案を、比べられる 1 枚にする（画面は仮：design/mocks の古い見本に birds.py で写真を入れたもの）。
 // 使い方：node design/store/directions.js
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const root = path.resolve(__dirname, '../..');
 const b64 = f => 'data:image/png;base64,' + fs.readFileSync(path.join(root, f)).toString('base64');
-const shots = ['design/mocks/iphone-large-S-01.png', 'design/mocks/iphone-large-S-02-rec.png', 'design/mocks/iphone-large-S-01-look.png'].map(b64);
+const shots = ['design/store/work/shot-1.png', 'design/store/work/shot-2.png', 'design/store/work/shot-3.png'].map(b64);
 const lens = b64('design/mark/sotto-lens-light-clear.png');
 const copy = [['シャッター音なしで、<br>そっと撮る。', '写真もビデオも、音を鳴らしません'], ['発表会も、<br>静かに残す。', '4K ビデオ・録画しながら写真'], ['写りを選ぶ。', '肌色・青空・年代の写り']];
 const W = 1320, H = 2868;
