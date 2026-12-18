@@ -443,6 +443,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var focusPoint: CGPoint?
     private var pressureObservation: NSKeyValueObservation?
     private var rotationObservation: NSKeyValueObservation?
+    private var previewAngleObservation: NSKeyValueObservation?
+    /// このカメラを縦に持ったときの角度（コマが正立する角度）。ほとんどのカメラは 90。
+    /// iPhone 17 系の前のカメラ（正方形のセンサー）は 90 でないという報告がある（開発者フォーラム 813548。実機では確かめていない）ので、
+    /// 決め打ちにせず、プレビューを正立させる角度（画面は縦に固定）から決める。
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/rotationcoordinator/videorotationangleforhorizonlevelpreview
+    private var uprightAngle: CGFloat = 90
+    /// 縦の角度を直すための組み直しの回数（カメラごと。繰り返さないための上限）
+    private var uprightFixes: [String: Int] = [:]
+    /// 縦の角度が 90 でないことを知らせたカメラ（確認用のビルドだけ）
+    private var uprightTold: Set<String> = []
 
     /// 熱で録画を止めたときの知らせ（F19。写りを当てた録画）
     static let heatStopNote = "端末が熱くなったので、録画を止めました。"
@@ -1072,6 +1082,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             target = c.front ? virtualBack() : frontCamera()
         }
         guard let dev = target else { return }
+        uprightAngle = Self.uprightAngle(of: dev, layer: previewLayer)
 
         if photoOutput.isAutoDeferredPhotoDeliveryEnabled {
             photoOutput.isAutoDeferredPhotoDeliveryEnabled = false
@@ -1266,11 +1277,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             if session.outputs.contains(coach.output) {
                 coach.configureFormat()
-                if let conn = coach.output.connection(with: .video), conn.isVideoRotationAngleSupported(90) {
+                if let conn = coach.output.connection(with: .video), conn.isVideoRotationAngleSupported(uprightAngle) {
                     // 縦持ちの向きで受け取り、持ち方の向きへは Vision に向きを渡して立てる
-                    conn.videoRotationAngle = 90
+                    conn.videoRotationAngle = uprightAngle
                 }
-                coach.set(captureAngle: recordAngle() ?? 90)
+                coach.set(captureAngle: standardAngle() ?? 90)
             }
         } else if session.outputs.contains(coach.output) {
             session.removeOutput(coach.output)
@@ -1292,9 +1303,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if !session.outputs.contains(lut.videoOutput), session.canAddOutput(lut.videoOutput) {
                 session.addOutput(lut.videoOutput)
             }
-            if let conn = lut.videoOutput.connection(with: .video), conn.isVideoRotationAngleSupported(90) {
+            if let conn = lut.videoOutput.connection(with: .video), conn.isVideoRotationAngleSupported(uprightAngle) {
                 // 縦持ちの向きでフレームを受け取る（プレビューにそのまま重ねられる）
-                conn.videoRotationAngle = 90
+                conn.videoRotationAngle = uprightAngle
             }
         } else if session.outputs.contains(lut.videoOutput) {
             session.removeOutput(lut.videoOutput)
@@ -1323,8 +1334,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if let dc = depthOutput.connection(with: .depthData), session.outputs.contains(depthOutput) {
                 // コマと同じ向き・同じ左右で受け取る。回せないときは、読むときに回す
                 let vc = lut.videoOutput.connection(with: .video)
-                let rotated = dc.isVideoRotationAngleSupported(90)
-                if rotated { dc.videoRotationAngle = 90 }
+                let rotated = dc.isVideoRotationAngleSupported(uprightAngle)
+                if rotated { dc.videoRotationAngle = uprightAngle }
                 if dc.isVideoMirroringSupported {
                     dc.automaticallyAdjustsVideoMirroring = false
                     dc.isVideoMirrored = vc?.isVideoMirrored ?? false
@@ -1366,8 +1377,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 assist.output.automaticallyConfiguresOutputBufferDimensions = false
                 assist.output.deliversPreviewSizedOutputBuffers = true
                 // 縦持ちの向きで受け取る。回せないときは解析のときに回す
-                let upright = conn.isVideoRotationAngleSupported(90)
-                if upright { conn.videoRotationAngle = 90 }
+                let upright = conn.isVideoRotationAngleSupported(uprightAngle)
+                if upright { conn.videoRotationAngle = uprightAngle }
                 // プレビューと同じ左右（前面は鏡のように）
                 if conn.isVideoMirroringSupported {
                     conn.automaticallyAdjustsVideoMirroring = false
@@ -1808,8 +1819,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
         if c.mode == .document, let conn = dataOutput.connection(with: .video) {
             // 縦持ちの向きでフレームを受け取る（検出した四隅をそのままプレビューと写真に重ねられる）
-            let upright = conn.isVideoRotationAngleSupported(90)
-            if upright { conn.videoRotationAngle = 90 }
+            let upright = conn.isVideoRotationAngleSupported(uprightAngle)
+            if upright { conn.videoRotationAngle = uprightAngle }
             detector.frameIsUpright = upright
         }
 
@@ -2114,6 +2125,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lockedAngle ?? rotation?.videoRotationAngleForHorizonLevelCapture
     }
 
+    /// 記録の向きを「縦持ちが 90」にそろえた角度。持ち方を見分ける所（画面の部品を回す・横向きかどうか・コマの加工の向き）はこれを使う。
+    /// 出力のつながりに渡す角度は recordAngle()（カメラごとの値のまま）
+    private func standardAngle() -> CGFloat? {
+        recordAngle().map { standard($0) }
+    }
+
+    private func standard(_ angle: CGFloat) -> CGFloat {
+        var a = (angle - uprightAngle + 90).truncatingRemainder(dividingBy: 360)
+        if a < 0 { a += 360 }
+        return a
+    }
+
+    /// カメラを縦に持ったときの角度。プレビューの層がまだ無いときは 90（層が届いたら makeRotationCoordinator が確かめ直す）
+    private static func uprightAngle(of device: AVCaptureDevice, layer: AVCaptureVideoPreviewLayer?) -> CGFloat {
+        guard let layer else { return 90 }
+        let a = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer).videoRotationAngleForHorizonLevelPreview
+        return snap90(a)
+    }
+
+    private static func snap90(_ angle: CGFloat) -> CGFloat {
+        guard angle.isFinite else { return 90 }
+        var a = ((angle / 90).rounded() * 90).truncatingRemainder(dividingBy: 360)
+        if a < 0 { a += 360 }
+        return a
+    }
+
     /// 撮る向きを固定する・外す（F33）。固定するときは、いまの持ち方の向きにする
     func setOrientationLock(_ on: Bool) {
         queue.async {
@@ -2124,7 +2161,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 self.lockedAngle = nil
             }
             self.state.pro.orientationLocked = self.lockedAngle != nil
-            let angle = self.recordAngle()
+            let angle = self.standardAngle()
             let cb = self.onCaptureAngle
             if let angle { Task { @MainActor in cb?(Double(angle)) } }
             self.publish()
@@ -2248,12 +2285,30 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 // 撮る向きを固定しているあいだ（F33）は、持ち方が変わっても固定した向きのまま
-                let angle = self.lockedAngle ?? r.videoRotationAngleForHorizonLevelCapture
+                let angle = self.standard(self.lockedAngle ?? r.videoRotationAngleForHorizonLevelCapture)
                 self.lut.set(captureAngle: angle)
                 self.applyBestShotAngle()
                 self.coach.set(captureAngle: angle)
                 let cb = self.onCaptureAngle
                 Task { @MainActor in cb?(Double(angle)) }
+            }
+        }
+        // 縦の角度は、プレビューの層が画面に載ってから正しい値になることがある。組んだときの値と違っていたら、その値で組み直す
+        previewAngleObservation = layer == nil ? nil : r.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] r, _ in
+            guard let self else { return }
+            self.queue.async {
+                guard self.rotation === r, let id = self.device?.uniqueID else { return }
+                let now = Self.snap90(r.videoRotationAngleForHorizonLevelPreview)
+                if now != 90, Experimental.enabled, !self.uprightTold.contains(id) {
+                    // 確認用のビルド：報告のとおりかを実機で見るため
+                    self.uprightTold.insert(id)
+                    self.announce("（確認用）このカメラの縦の角度は \(Int(now)) です")
+                    self.publish()
+                }
+                guard now != self.uprightAngle, !self.isRecording, let c = self.config, self.uprightFixes[id, default: 0] < 2 else { return }
+                self.uprightFixes[id, default: 0] += 1
+                self.reconfigure(c, zoom: self.state.displayZoom)
+                self.publish()
             }
         }
     }
@@ -2862,7 +2917,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             // 空間ビデオは横向きで録る（Apple の決まり。縦では左右のカメラが上下に並び、立体にならない。B9）
             if self.state.video?.kind == .spatial {
-                let a = Int((self.recordAngle() ?? 90).rounded()) % 180
+                let a = Int((self.standardAngle() ?? 90).rounded()) % 180
                 guard a == 0 else {
                     self.externalURL = nil
                     Task { @MainActor in finished(.failure(Self.spatialLandscapeNote)) }
@@ -2941,7 +2996,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             Task { @MainActor in finished(.failure("端末が熱くなっているため、写りを当てた録画を始められません。少し待ってからお試しください。")) }
             return
         }
-        let angle = recordAngle() ?? 90
+        // コマは縦持ちの向きで届くので、そこからの回し方は「縦持ちが 90」にそろえた角度で渡す
+        let angle = standardAngle() ?? 90
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shizuka-\(UUID().uuidString).mov")
         let withAudio = audioInput != nil && session.outputs.contains(lut.audioOutput)
         lutRecording = true
@@ -3203,7 +3259,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         var portrait: Bool?
         if let conn = timelapse.output.connection(with: .video), conn.isVideoRotationAngleSupported(rotation) {
             if conn.videoRotationAngle != rotation { conn.videoRotationAngle = rotation }
-            portrait = Int(rotation.rounded()) % 180 == 90
+            portrait = Int(standard(rotation).rounded()) % 180 == 90
             rotation = 0
         }
         timelapseRecording = true
@@ -3604,7 +3660,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
             // 記録の向き（写真と同じ）でコマを受け取る。縦持ち（90・270 度）でなければ撮らない
-            guard let angle = self.recordAngle(), Int(angle.rounded()) % 180 == 90, conn.isVideoRotationAngleSupported(angle) else {
+            guard let angle = self.recordAngle(), Int(self.standard(angle).rounded()) % 180 == 90, conn.isVideoRotationAngleSupported(angle) else {
                 Task { @MainActor in done(.failure("縦に持って撮ってください")) }
                 return
             }
