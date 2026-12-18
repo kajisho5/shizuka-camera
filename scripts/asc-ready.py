@@ -107,5 +107,18 @@ if st == 200:
 else:
     print(f"出す国・地域を読めない：{st} {av.get('error', '')}")
 
+# 審査への提出（「審査用に追加」で下書きができ、「審査へ提出」で submitted が true になる）
+st, subs = call("GET", f"/v1/apps/{app}/reviewSubmissions", params={"filter[platform]": "IOS", "limit": 5, "include": "items"})
+if st == 200:
+    for x in subs["data"]:
+        xa = x["attributes"]
+        items = [i["attributes"].get("state") for i in subs.get("included", []) if i["type"] == "reviewSubmissionItems"
+                 and i["id"] in {d["id"] for d in (x["relationships"].get("items", {}).get("data") or [])}]
+        print(f"審査への提出：状態={xa.get('state')} 出した日時={xa.get('submittedDate')} 中身={items}")
+    if not subs["data"]:
+        print("審査への提出：まだ 1 つも無い")
+else:
+    print(f"審査への提出を読めない：{st} {subs.get('error', '')}")
+
 print("API で読めないもの（App Store Connect の画面で見る）：App のプライバシー（データを収集しない）、有料アプリの契約、Mac と Vision Pro での配信")
 print("足りないもの：" + ("なし" if not missing else " / ".join(missing)))
