@@ -381,6 +381,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var switching48 = false
     /// 標準の大きさに持ち替えたことを知らせた（アプリを開いているあいだ 1 回）
     private var told48 = false
+    /// 倍率を変えられない理由を知らせた構成（同じ構成のあいだは 1 回）
+    private var zoomStuckTold: Int?
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
     /// カメラコントロール（F30）に割り当てたつまみと、その範囲
@@ -2397,6 +2399,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         guard let device, !zoomLocked else { return }
         var clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
+        tellIfZoomStuck(device, asked: display, clamped: clamped)
         var factor = CGFloat(clamped / displayScale)
         var ramp = ramp
         if !depthZoom.isEmpty {
@@ -2421,6 +2424,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } catch {
             // 設定できなかったときは今の倍率のまま（表示も変えない）
         }
+    }
+
+    /// 倍率を変えようとしたのに、動かせる幅が無い（またはセンターフレームで狭くなっている）とき、理由を知らせる。
+    /// 同じ構成のあいだは 1 回だけ。センターフレームが働いているあいだ、カメラは倍率の幅を狭くする（Apple の説明）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/iscenterstageactive
+    private func tellIfZoomStuck(_ device: AVCaptureDevice, asked: Double, clamped: Double) {
+        guard abs(asked - clamped) > 0.1, zoomStuckTold != state.configGeneration else { return }
+        let narrow = state.maxDisplayZoom - state.minDisplayZoom < 0.05
+        let centerStage = device.isCenterStageActive
+        guard narrow || centerStage else { return }
+        zoomStuckTold = state.configGeneration
+        let numbers = String(format: "範囲 %.2f〜%.2f・カメラ %.2f〜%.2f・形式の上限 %.2f", state.minDisplayZoom, state.maxDisplayZoom,
+                             Double(device.minAvailableVideoZoomFactor), Double(device.maxAvailableVideoZoomFactor),
+                             Double(device.activeFormat.videoMaxZoomFactor))
+        AppLog.note("倍率を変えられない：\(numbers)・センターフレーム \(centerStage)")
+        var text = centerStage ? "センターフレームがオンのあいだは、倍率をあまり変えられません。コントロールセンターでオフにできます"
+                               : "このカメラの今の設定では、倍率を変えられません"
+        // 確認用のビルドでは、原因を調べるための数値も出す
+        if Experimental.enabled { text += "（\(numbers)）" }
+        announce(text)
     }
 
     /// 48MP の写真で、いま使っているカメラ（48MP を選んでいないとき・プロのレンズ 1 本のときは nil）
