@@ -1,4 +1,4 @@
-// App Store のスクリーンショットを作る（方向 A：白とローズ。1290×2796、日本語と英語）。
+// App Store のスクリーンショットを作る（白とローズ。最初の 3 枚はレンズの絵でつながる。1290×2796、日本語と英語）。
 // 画面は design/store/shots/1.png〜5.png（ビルドの実機のスクリーンショット）を使う。
 // 5 枚そろっていれば store/screenshots/ に、足りなければ「画面は仮」の札を付けて design/store/work/preview/ に書く。
 // 使い方：node design/store/compose.js
@@ -18,14 +18,20 @@ const real = [1, 2, 3, 4, 5].map(n => fs.existsSync(path.join(root, `design/stor
 const allReal = real.every(Boolean);
 const b64 = f => 'data:image/png;base64,' + fs.readFileSync(path.join(root, f)).toString('base64');
 const shots = real.map((r, i) => b64(r ? `design/store/shots/${i + 1}.png` : stand[i]));
+// 検索結果に並ぶ最初の 3 枚は、レンズの絵が横にまたがって 1 つの絵に見える（利用者の決定 2026-12-18）。4・5 枚目も同じ組み方。
+const lensFile = ['design/mark/sotto-lens-light-clear-2400.png', 'design/mark/sotto-lens-light-clear.png'].find(f => fs.existsSync(path.join(root, f)));
+const lens = b64(lensFile);
+const left = [120, 245, 370, 120, 370], tilt = [-3, 0, 3, -3, 3];
 const page = (lang, i) => `<!DOCTYPE html><html lang="${lang}"><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0}
-body{width:${W}px;height:${H}px;overflow:hidden;position:relative;background:#fff;color:#2a2424;font-family:${font}}</style>
-<div style="position:absolute;left:0;right:0;top:0;height:1460px;background:#faf5f2;border-radius:0 0 50% 50%/0 0 14% 14%"></div>
+body{width:${W}px;height:${H}px;overflow:hidden;position:relative;background:#f6efeb;color:#2a2424;font-family:${font}}</style>
+<div style="position:absolute;left:${-i * W}px;top:0;width:${3 * W}px;height:${H}px;background:radial-gradient(ellipse 60% 46% at 50% 80%,#fff 0,#fff 55%,rgba(255,255,255,0) 100%)"></div>
+${i < 3 ? `<img src="${lens}" style="position:absolute;width:3000px;left:${W * 1.5 - 1500 - i * W}px;top:1330px">` : ''}
 ${real[i] ? '' : `<div style="position:absolute;right:40px;top:40px;font:500 34px ${font};color:#fff;background:#a8485a;padding:6px 22px;border-radius:8px">画面は仮</div>`}
-<div style="position:absolute;left:80px;right:80px;top:185px;text-align:center"><h1 style="font:700 106px/1.25 ${font}">${copy[lang][i][0]}</h1>
-<p style="font:400 52px/1.5 ${font};color:#6b5f5c;margin-top:34px">${copy[lang][i][1]}</p></div>
-<div style="position:absolute;left:205px;top:740px;width:880px;border-radius:114px;padding:19px;background:#1b1818;box-shadow:0 30px 80px rgba(42,36,36,.18)">
-<img src="${shots[i]}" style="width:100%;display:block;border-radius:96px"></div></html>`;
+<div style="position:absolute;left:90px;right:60px;top:150px"><p style="font:700 60px ${font};color:#a8485a">0${i + 1}</p>
+<h1 style="font:700 106px/1.24 ${font};margin-top:14px">${copy[lang][i][0]}</h1>
+<p style="font:400 52px/1.5 ${font};color:#6b5f5c;margin-top:30px">${copy[lang][i][1]}</p></div>
+<div style="position:absolute;left:${left[i]}px;top:900px;width:800px;border-radius:104px;padding:18px;background:#1b1818;box-shadow:0 0 0 4px #4a4343,0 40px 90px rgba(42,36,36,.35);transform:rotate(${tilt[i]}deg)">
+<img src="${shots[i]}" style="width:100%;display:block;border-radius:88px"></div></html>`;
 (async () => {
   const out = allReal ? path.join(root, 'store/screenshots') : path.join(__dirname, 'work/preview');
   const b = await chromium.launch();
