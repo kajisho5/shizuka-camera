@@ -10,6 +10,7 @@
 - 2026-12-17 利用者の決定：**最初のリリースはおまかせだけ・約 1,000 円**。プロ（LUT を含む）はいったん無くした：確認用のビルドにも出さない（Experimental.proOffered = false）。サイトも Pro のページを外した（site/src/build.py の PRO_SHOWN）。コードは残してある。プロのあとの出し方は未定。docs/05 §7 の 5。
 - 2026-12-17 審査の前の点検と直し（画面に残っていた LUT・プロの文、録画中の「画面を暗くする」はプロだけに、ストアとサイトの文面）。足りないものは scripts/asc-ready.py で出す。docs/05 §11。実機では確かめていない。
 - 2026-12-14〜17：「写り」の帯の図 29 個を 1 つずつ描き分けた（LookControls.swift の FigurePen。見本は design/look-icons/）。設定の「音」にマイク、「保存先」に外部ストレージ（docs/03 の P306〜P311）。実機では確かめていない。
+- 2026-12-18 App Store の画像：スクリーンショット 5 枚（シミュレータで撮った実際の画面。App/Support/StoreDemo.swift・Actions「store-shots」→ design/store/compose.js → Actions「asc-screenshots」）と、ヘッダー・検索結果の画像（design/store/assets.js → Actions「asc-creative」）を日本語・英語で入れた。docs/05 §12。ストアでの見え方は確かめていない。
 
 ## 今どこか（2026-12-10）
 

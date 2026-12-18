@@ -262,3 +262,16 @@ such as recitals and meetings without disturbing others.
 - 撮るのは Actions の store-shots（store-shots-request.txt に 1 行足して push）。提出用と同じ構成（Experimental.enabled = false）でビルドする。
 - 撮った画面を design/store/shots/ に置き、design/store/compose.js で 1290×2796 の 5 枚（日本語・英語）にして store/screenshots/ に書く。App Store Connect に入れるのは Actions の asc-screenshots（screenshots-request.txt）。
 - 画面の部品（ボタン・帯・枠）はアプリが描いた本物。写っている被写体と、機種の値（24MP、倍率 0.5〜4 など）は決めた値。
+
+### 12.1 ヘッダーと検索結果の画像（2026-12-18）
+
+iOS 27 から、App Store の製品ページのいちばん上（ヘッダー）と、検索結果に出す専用の画像を入れられる（スクリーンショットとは別の欄）。
+
+- 寸法：ヘッダー 3840×1646（PNG）、検索結果 3840×2560。大事なものは Apple の「安全な範囲」の中に置く。透明は使えない。
+  出典：https://developer.apple.com/help/app-store-connect/reference/app-information/creative-assets-specifications
+- 決まり：価格・URL・© を入れない。文は短く、言語ごとに。出典：https://developer.apple.com/app-store/asset-best-practices/
+- 作り方：`node design/store/assets.js` → `store/creative/<言語>/header.png`・`search.png`（`--guide` を付けると安全な範囲の線つきの確認用）。
+- 入れ方：`creative-request.txt` に 1 行足して push（Actions「asc-creative」→ `scripts/asc-creative.py`。アセットライブラリの API）。
+  出典：https://developer.apple.com/documentation/appstoreconnectapi/app-asset-library
+- 状態：日本語・英語とも入れた（実行 50205112726）。App Store Connect の画面での見え方と、実際のストアでの切り抜かれ方は確かめていない。
+- スクリーンショットは、最初の 3 枚がレンズの絵で横につながる組み方にした（`design/store/compose.js`）。
