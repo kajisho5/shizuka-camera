@@ -76,14 +76,14 @@ def main():
             if not f.is_file():
                 print(f"{lang}：{name} がないので飛ばした")
                 continue
-            image, spec = upload(lib, f, lang)
-            old = must(call("GET", f"/v1/appStoreVersionLocalizations/{loc['id']}/placements", params={"filter[placementType]": ptype, "include": "image"}), "いまの置き場所を読む")
+            # 先にいまの分を外す（画像の名前は重ねられないので、上げる前に消す）
+            old = must(call("GET", f"/v1/appStoreVersionLocalizations/{loc['id']}/placements", params={"filter[placementType]": ptype}), "いまの置き場所を読む")
             for o in old["data"]:
                 must(call("DELETE", f"/v1/appAssetLibraryPlacements/{o['id']}"), "いまの置き場所を外す")
-                old_image = ((o.get("relationships", {}).get("image") or {}).get("data") or {}).get("id")
-                if old_image:
-                    status, body = call("DELETE", f"/v1/appAssetLibraryImages/{old_image}")
-                    print(f"{lang}：前の画像を{'消した' if status < 300 else '残した（' + str(body.get('error')) + '）'}")
+            for o in must(call("GET", f"/v1/appAssetLibraries/{lib}/images", params={"filter[referenceName]": f"Sotto {f.stem} {lang}", "limit": 50}), "前の画像を読む")["data"]:
+                must(call("DELETE", f"/v1/appAssetLibraryImages/{o['id']}"), "前の画像を消す")
+                print(f"{lang}：前の {name} を消した")
+            image, spec = upload(lib, f, lang)
             group = groups_for(ref, ptype, spec)
             p = must(call("POST", "/v1/appAssetLibraryPlacements", {"data": {"type": "appAssetLibraryPlacements",
                      "attributes": {"placementType": ptype, "placementGroup": group[0]},
