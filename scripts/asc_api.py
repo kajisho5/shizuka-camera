@@ -13,7 +13,7 @@ def key_pem():
 
 def token():
     now = int(time.time())
-    return jwt.encode({"iss": os.environ["ASC_ISSUER_ID"].strip(), "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+    return jwt.encode({"iss": os.environ["ASC_ISSUER_ID"].strip(), "iat": now - 30, "exp": now + 600, "aud": "appstoreconnect-v1"},
                       key_pem(), algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"].strip(), "typ": "JWT"})
 
 

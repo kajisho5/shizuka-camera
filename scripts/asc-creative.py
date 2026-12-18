@@ -60,6 +60,11 @@ def main():
     if not ver:
         sys.exit("提出の準備中のバージョンがない")
     lib = must(call("GET", f"/v1/apps/{app_id()}/assetLibrary"), "アセットライブラリを読む")["data"]["id"]
+    # 前の実行が途中で止まって、上げかけのまま残った画像を片づける
+    for o in must(call("GET", f"/v1/appAssetLibraries/{lib}/images", params={"filter[state]": "AWAITING_UPLOAD", "limit": 50}), "上げかけの画像を読む")["data"]:
+        if (o["attributes"].get("referenceName") or "").startswith("Sotto "):
+            must(call("DELETE", f"/v1/appAssetLibraryImages/{o['id']}"), "上げかけの画像を消す")
+            print(f"上げかけの {o['attributes']['referenceName']} を消した")
     ref = must(call("GET", "/v1/appAssetLibraryRefData", params={"fields[appAssetLibraryRefData]": "placementTypes", "filter[placementTypes]": ",".join(KINDS.values())}),
                "Apple の一覧を読む")["data"]
     ref = (ref[0] if isinstance(ref, list) else ref)["attributes"]
