@@ -2934,10 +2934,16 @@ final class CameraModel {
             return
         }
         // 48MP の 0.5 倍は別のカメラ（超広角）に付け替えるので、ほかの切り替えと同じ見せ方にする（F3）
-        if cam.photoResolution == .mp48 && settings.mode == .photo && !cam.recording && (value < 0.95) != (cam.displayZoom < 0.95) {
+        if zoomSwitchesCamera(to: value, byButton: true) {
             beginSwitch(flip: false)
         }
         engine.setZoom(display: value, ramp: true)
+    }
+
+    /// 48MP の写真（F3）で、この倍率にするとカメラを持ち替えるか（持ち替えのあいだ、ほかの切り替えと同じぼかしを出す）
+    private func zoomSwitchesCamera(to value: Double, byButton: Bool) -> Bool {
+        guard let now = cam.stage48, settings.mode == .photo, !cam.recording else { return false }
+        return Zoom48.needsSwitch(from: now, to: value, byButton: byButton, ultra48: cam.ultraWideIn48)
     }
 
     func pinch(_ scale: CGFloat, ended: Bool) {
@@ -2945,7 +2951,12 @@ final class CameraModel {
         guard !dualRunning else { return }
         let base = pinchBase ?? cam.displayZoom
         pinchBase = ended ? nil : base
-        engine.setZoom(display: base * Double(scale), ramp: false)
+        let value = base * Double(scale)
+        // 48MP で撮れる倍率の外へ出る・戻るときは、カメラを持ち替える（F3）。画面の状態が届くまでのあいだ、何度も始めない
+        if !switching, zoomSwitchesCamera(to: value, byButton: false) {
+            beginSwitch(flip: false)
+        }
+        engine.setZoom(display: value, ramp: false)
     }
 
     /// ボタンで選ばれている倍率（ピンチで間の値のときは一番近い下のボタン）

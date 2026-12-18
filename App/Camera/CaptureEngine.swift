@@ -37,6 +37,34 @@ struct ExposureReading: Equatable {
     }
 }
 
+/// 48MP の写真（F3）で、倍率ごとに使うカメラと、持ち替えの境目。
+/// 48MP はカメラ 1 つで撮るので、0.5 倍は超広角（48MP の機種だけ）、1〜2 倍はメイン。その外は、ふつうの写真と同じカメラの組・標準の大きさで撮る。
+enum Zoom48 {
+    enum Stage: Sendable { case ultra, main, standard }
+
+    /// メインの 48MP で撮るのはここまで（2 倍の少し先。ボタンの 2 倍はメインで撮る）
+    static let enter = 2.05
+
+    /// 組み直しで選ぶカメラ（倍率だけで決まる）
+    static func stage(for zoom: Double, ultra48: Bool) -> Stage {
+        if zoom < 0.95 { return ultra48 ? .ultra : .standard }
+        return zoom > enter ? .standard : .main
+    }
+
+    /// この倍率にするのに、カメラの持ち替えが要るか。
+    /// ピンチでは境目を行き来して何度も組み直さないよう、戻る側の境目をずらす（超広角・標準からメインへは 1.05〜1.9 倍まで来てから）
+    static func needsSwitch(from now: Stage, to zoom: Double, byButton: Bool, ultra48: Bool) -> Bool {
+        let want = stage(for: zoom, ultra48: ultra48)
+        guard want != now else { return false }
+        if byButton { return true }
+        switch now {
+        case .main: return true
+        case .ultra: return zoom > 1.05
+        case .standard: return want == .ultra || (zoom > 1.05 && zoom < 1.9)
+        }
+    }
+}
+
 struct CameraState: Equatable {
     var running = false
     /// カメラが中断されている理由（着信・ほかのアプリ・画面の分割・熱）。画面に 1 行で出す。中断していなければ nil
@@ -50,6 +78,8 @@ struct CameraState: Equatable {
     var zoomScale: Double = 1
     var minDisplayZoom: Double = 1
     var maxDisplayZoom: Double = 1
+    /// 48MP の写真で、いま使っているカメラ（F3）。48MP を選んでいないとき・プロのレンズ 1 本のときは nil
+    var stage48: Zoom48.Stage?
     var torchAvailable = false
     var torchOn = false
     var locked = false
@@ -345,6 +375,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var displayScale: Double = 1
     /// 48MP の単体カメラの構成か（F3）
     private var in48 = false
+    /// 48MP を選んでいるが、48MP で撮れる倍率の外なので、ふつうの写真と同じカメラの組・標準の大きさで撮っている（F3）
+    private var past48 = false
+    /// 48MP のカメラの持ち替えの途中（組み直しの終わりの倍率の設定で、もう一度持ち替えない）
+    private var switching48 = false
+    /// 標準の大きさに持ち替えたことを知らせた（アプリを開いているあいだ 1 回）
+    private var told48 = false
     /// プロ（F21）で背面のレンズ 1 本を使っているとき、そのレンズの画面の倍率（0.5・1・4 など）。それ以外は nil
     private var proBase: Double?
     /// カメラコントロール（F30）に割り当てたつまみと、その範囲
@@ -971,6 +1007,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
         var photoRes: PhotoResolution?
         var target: AVCaptureDevice?
+        past48 = false
         // ポートレート：奥行きを取れるカメラ。選んだ側に無ければ反対側、どちらにも無ければふつうの写真として組む
         let portraitTarget: AVCaptureDevice? = c.mode == .photo && c.portrait && !SilentFallback.framesOnly
             ? (c.front ? depthFront() ?? depthBack() : depthBack() ?? depthFront()) : nil
@@ -1001,8 +1038,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // ProRAW は 48MP か機種の標準（12MP）。24MP（後から仕上げる方式）とは組み合わせられない
                 if c.raw && photoRes == .mp24 { photoRes = nil }
                 if photoRes == .mp48 {
-                    let useUltra = zoom < 0.95 && ultraWide48Available()
-                    target = useUltra ? ultraBack() : mainBack()
+                    // 48MP はカメラ 1 つで撮る（0.5 倍は超広角、1〜2 倍はメイン）。その外の倍率は、ふつうの写真と同じ
+                    // カメラの組・標準の大きさ（12MP）で撮る。2026-12-18 まではピンチが 2 倍で止まり、利用者が「拡大できない」と言った
+                    switch Zoom48.stage(for: zoom, ultra48: ultraWide48Available()) {
+                    case .ultra: target = ultraBack()
+                    case .main: target = mainBack()
+                    case .standard:
+                        photoRes = nil
+                        target = virtualBack()
+                        past48 = true
+                    }
                 } else {
                     target = virtualBack()
                 }
@@ -1787,6 +1832,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.photoWidth = actual.width
         state.photoHeight = actual.height
         state.photoResolution = c.mode == .photo ? photoRes : nil
+        state.stage48 = stage48Now
+        if past48, !told48 {
+            told48 = true
+            announce("この倍率は 48MP で撮れないので、12MP で撮ります")
+        }
         state.ultraWideIn48 = ultraWide48Available()
         state.telephotoZoom = telephotoDisplayZoom()
         state.front = device.position == .front
@@ -2285,17 +2335,35 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 presets.append(((1 / ratio) * 10).rounded() / 10)
             }
             presets += [1, 2]
+            // 48MP で撮れない倍率（2 倍より先。超広角が 48MP でない機種は 1 倍より下も）は、標準の大きさのカメラの組に持ち替えて撮る。
+            // そのボタンも並べる（押すと持ち替わる）
+            let standard = virtualBack().map { Self.standardZoom($0) }
+            if let standard {
+                let hasUltra = ultraWide48Available()
+                presets += standard.presets.filter { Zoom48.stage(for: $0, ultra48: hasUltra) == .standard }
+                presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).sorted()
+            }
             state.zoomPresets = presets
+            // このカメラのまま動かせる範囲。その外へのピンチは applyZoom がカメラを持ち替える
+            state.minDisplayZoom = minF * m
             if device.deviceType == .builtInUltraWideCamera {
-                // 超広角のあいだのピンチは 0.5〜1 倍まで（1 倍のボタンでメインに戻る）
-                state.minDisplayZoom = minF * m
                 state.maxDisplayZoom = min(maxF * m, 1)
             } else {
-                state.minDisplayZoom = minF * m
-                state.maxDisplayZoom = min(maxF * m, 2)
+                state.maxDisplayZoom = min(maxF * m, standard == nil ? 2 : Zoom48.enter)
             }
             return
         }
+        let z = Self.standardZoom(device)
+        state.zoomPresets = device.position == .front ? [z.presets.first ?? 1] : z.presets
+        state.minDisplayZoom = z.low
+        state.maxDisplayZoom = z.top
+    }
+
+    /// ふつうのカメラの組の、倍率のボタン・ピンチの下限と上限（画面の倍率）
+    private static func standardZoom(_ device: AVCaptureDevice) -> (presets: [Double], low: Double, top: Double) {
+        let m = Double(device.displayVideoZoomFactorMultiplier)
+        let minF = Double(device.minAvailableVideoZoomFactor)
+        let maxF = Double(device.maxAvailableVideoZoomFactor)
         var presets: [Double] = [minF * m]
         for f in device.virtualDeviceSwitchOverVideoZoomFactors { presets.append(f.doubleValue * m) }
         // メインのカメラの 2 倍（中央の切り出し）
@@ -2306,10 +2374,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let top = min(maxF * m, max(presets.max() ?? 1, 1) * 5)
         let buttonTop = min(top, max(presets.max() ?? 1, 1) * 2.5)
         presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).filter { $0 <= buttonTop }.sorted()
-        if device.position == .front { presets = [presets.first ?? 1] }
-        state.zoomPresets = presets
-        state.minDisplayZoom = minF * m
-        state.maxDisplayZoom = top
+        return (presets, minF * m, top)
     }
 
     /// 倍率を変える。ボタンは滑らかに（48MP では超広角とメインを切り替える）、ピンチはそのまま。
@@ -2321,13 +2386,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     private func applyZoom(display: Double, ramp: Bool, allowSwitch: Bool) {
-        if in48, allowSwitch, let c = config, !isRecording {
-            let wantUltra = display < 0.95 && ultraWide48Available()
-            let onUltra = device?.deviceType == .builtInUltraWideCamera
-            if wantUltra != onUltra {
-                reconfigure(c, zoom: display)
-                return
-            }
+        // 48MP の写真（F3）：倍率によってカメラを持ち替える（0.5 倍は超広角、1〜2 倍はメイン、その外は標準の大きさのカメラの組）。
+        // ボタンでもピンチでも持ち替える。組み直しの終わりにもここを通るので、そのときは持ち替えない
+        if let now = stage48Now, !switching48, let c = config, !isRecording,
+           Zoom48.needsSwitch(from: now, to: display, byButton: allowSwitch, ultra48: ultraWide48Available()) {
+            switching48 = true
+            defer { switching48 = false }
+            reconfigure(c, zoom: display)
+            return
         }
         guard let device, !zoomLocked else { return }
         var clamped = min(max(display, state.minDisplayZoom), state.maxDisplayZoom)
@@ -2355,6 +2421,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         } catch {
             // 設定できなかったときは今の倍率のまま（表示も変えない）
         }
+    }
+
+    /// 48MP の写真で、いま使っているカメラ（48MP を選んでいないとき・プロのレンズ 1 本のときは nil）
+    private var stage48Now: Zoom48.Stage? {
+        if past48 { return .standard }
+        guard in48 else { return nil }
+        return device?.deviceType == .builtInUltraWideCamera ? .ultra : .main
     }
 
     /// 使える範囲の中でいちばん近い倍率
@@ -3993,7 +4066,8 @@ extension CaptureEngine {
     /// https://developer.apple.com/documentation/avfoundation/avcapturesystemzoomslider
     /// https://developer.apple.com/documentation/avfoundation/avcaptureindexpicker
     private func addSimpleControls(_ d: AVCaptureDevice) {
-        let constrained = !depthZoom.isEmpty || in48 || zoomLocked
+        // 48MP から標準の大きさに持ち替えているあいだ（past48）も出さない（スライダーが倍率を戻しても、48MP のカメラに戻せない）
+        let constrained = !depthZoom.isEmpty || in48 || past48 || zoomLocked
         if !constrained && !cinematicOn {
             // action はスライダーが倍率を変えたときだけメインで呼ばれる。ここでは倍率を変えない（Apple の説明）。画面の倍率の表示だけ合わせる
             let slider = AVCaptureSystemZoomSlider(device: d) { [weak self] factor in

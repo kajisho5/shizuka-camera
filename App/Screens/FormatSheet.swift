@@ -179,16 +179,18 @@ struct FormatSheet: View {
                 // 選べるものが 1 つだけのとき（前面、24MP／48MP に対応しない機種）
                 fixedRow(title: cam.formatLabel, detail: "\(cam.photoWidth) × \(cam.photoHeight)")
             } else {
+                // 48MP を選んでいて、いまの倍率だけ標準の大きさで撮っているあいだ（F3）も、選んだ 48MP に印を付ける
+                let active: PhotoResolution? = cam.stage48 == .standard ? .mp48 : cam.photoResolution
                 ForEach(cam.photoOptions) { r in
                     if r == .mp24 && model.rawOn {
                         // ProRAW は 24MP（後から仕上げる方式）と組めず機種の標準（12MP）で撮るので、24MP の行の代わりに出す（B8）
                         row(title: "ProRAW 12MP", detail: cam.photoResolution == nil ? "\(cam.photoWidth) × \(cam.photoHeight)" : "機種の標準の大きさ",
-                            selected: cam.photoResolution == nil) {
+                            selected: active == nil) {
                             settings.photoResolution = .mp24
                         }
                     } else {
                         row(title: "\(kindName) \(r.rawValue)MP", detail: "\(r.dimensions.width) × \(r.dimensions.height)",
-                            selected: cam.photoResolution == r) {
+                            selected: active == r) {
                             settings.photoResolution = r
                         }
                     }
@@ -525,9 +527,10 @@ struct FormatSheet: View {
         }
         var lines: [String] = []
         if cam.photoOptions.contains(.mp48) {
-            lines.append(cam.ultraWideIn48 ? "48MP のあいだ、倍率は 0.5・1・2 倍になります。" : "48MP のあいだ、倍率は 1・2 倍になります。")
+            lines.append(cam.ultraWideIn48 ? "48MP で撮れるのは 0.5 倍と 1〜2 倍です。ほかの倍率は 12MP で記録します。"
+                                           : "48MP で撮れるのは 1〜2 倍です。ほかの倍率は 12MP で記録します。")
             if let t = cam.telephotoZoom, cam.photoOptions.contains(.mp24) {
-                lines.append("望遠（\(t.zoomLabel) 倍）を使うときは 24MP で記録します。")
+                lines.append("望遠（\(t.zoomLabel) 倍）を大きく残すときは 24MP を選んでください。")
             }
         }
         lines.append("変えた形式は、次に撮る写真から使います。")
