@@ -41,6 +41,8 @@ for b in builds["data"]:
     print(f"ビルド {a.get('version')}: 処理={a.get('processingState')} 期限切れ={a.get('expired')} "
           f"暗号の申告={a.get('usesNonExemptEncryption')} 内部テスト={d.get('internalBuildState')} "
           f"外部テスト={d.get('externalBuildState')} 送ったグループ={groups} 送った日時={a.get('uploadedDate')}")
+    icon = a.get("iconAssetToken") or {}
+    print(f"  アイコン：{'入っている（' + str(icon.get('width')) + '×' + str(icon.get('height')) + '）' if icon.get('templateUrl') else '入っていない'}")
 
 
 def post(path, body):
