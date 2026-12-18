@@ -2423,12 +2423,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         let maxF = Double(device.maxAvailableVideoZoomFactor)
         var presets: [Double] = [minF * m]
         for f in device.virtualDeviceSwitchOverVideoZoomFactors { presets.append(f.doubleValue * m) }
+        // いちばん長いレンズ（望遠が無ければメイン）の倍率
+        let longest = max(presets.max() ?? 1, 1)
         // メインのカメラの 2 倍（中央の切り出し）
         let mainDisplay = presets.count > 1 ? presets[1] : presets[0]
         presets.append(mainDisplay * 2)
-        // ピンチの上限は、いちばん長いボタンの 5 倍まで（カメラの上限より大きくはしない）。
-        // 2026-12-12 まで 2.5 倍だったが、利用者が「4 倍より上げられない」と言ったので広げた。ボタンは 2.5 倍までのものだけ出す
-        let top = min(maxF * m, max(presets.max() ?? 1, 1) * 5)
+        // ピンチの上限は、いちばん長いレンズの 10 倍まで（望遠が 4 倍の機種で 40 倍。カメラの上限より大きくはしない）。
+        // 2026-12-12 に 2.5 倍から 5 倍へ広げたが、望遠が 4 倍の機種では 20 倍で止まり、利用者が「40 倍まで行けたはず」と言った（2026-12-18）。
+        // ボタンは今までどおり（いちばん長いボタンの 2.5 倍までのものだけ出す）
+        let top = min(maxF * m, max(longest * 10, max(presets.max() ?? 1, 1) * 5))
         let buttonTop = min(top, max(presets.max() ?? 1, 1) * 2.5)
         presets = Array(Set(presets.map { ($0 * 10).rounded() / 10 })).filter { $0 <= buttonTop }.sorted()
         return (presets, minF * m, top)
