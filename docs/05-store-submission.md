@@ -275,3 +275,10 @@ iOS 27 から、App Store の製品ページのいちばん上（ヘッダー）
   出典：https://developer.apple.com/documentation/appstoreconnectapi/app-asset-library
 - 状態：日本語・英語とも入れた（実行 50205112726）。App Store Connect の画面での見え方と、実際のストアでの切り抜かれ方は確かめていない。
 - スクリーンショットは、最初の 3 枚がレンズの絵で横につながる組み方にした（`design/store/compose.js`）。
+
+### 12.2 提出の直前まで API で入れた（2026-12-18）
+
+- 出すビルド：82 を選んだ（`build-request.txt` に「番号 日時」を 1 行足して push → Actions「asc-build」）。
+- 審査の連絡先：同じアカウントのほかのアプリの TestFlight の連絡先から写した（`contact-request.txt` → Actions「asc-contact」。値はログに出さない）。そのあと審査へのメモも入れ直した。
+- `scripts/asc-ready.py` の結果：足りないもの なし。出す国・地域は日本だけ、価格は 1 件。
+- 持ち主に残ること：App のプライバシー・有料アプリの契約・Mac と Vision Pro での配信の確認（API で読めない）、「審査用に追加」→「審査へ提出」。
