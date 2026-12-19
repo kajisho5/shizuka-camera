@@ -24,6 +24,7 @@ def versions():
 
 last = Path(__file__).resolve().parent.parent.joinpath("submit-request.txt").read_text().strip().splitlines()[-1].split()
 want = last[0] if len(last) > 1 and last[0].isdigit() else None
+cancel_only = len(last) > 1 and last[0] == "cancel"   # 「cancel 日時」：取り下げるだけ（文面を直してから出し直すため）
 app = app_id()
 ver = next((v for v in versions() if v["attributes"]["appStoreState"] in EDITABLE + ("WAITING_FOR_REVIEW",)), None)
 if not ver:
@@ -34,7 +35,7 @@ have = now.get("attributes", {}).get("version")
 print(f"バージョン {vs}：状態={ver['attributes']['appStoreState']}・選んであるビルド={have}・出したいビルド={want or have}")
 
 if ver["attributes"]["appStoreState"] == "WAITING_FOR_REVIEW":
-    if not want or want == have:
+    if not cancel_only and (not want or want == have):
         sys.exit("もう審査待ち（変えるものがない）")
     subs = must(call("GET", "/v1/reviewSubmissions", params={"filter[app]": app, "filter[platform]": "IOS",
                                                               "filter[state]": "WAITING_FOR_REVIEW"}), "審査待ちの束を読む")["data"]
@@ -50,6 +51,9 @@ if ver["attributes"]["appStoreState"] == "WAITING_FOR_REVIEW":
     print(f"取り下げたあとの状態：{ver['attributes']['appStoreState']}")
     if ver["attributes"]["appStoreState"] not in EDITABLE:
         sys.exit("取り下げが終わらない（あとでもう一度）")
+
+if cancel_only:
+    sys.exit(0)
 
 if want and want != have:
     builds = must(call("GET", "/v1/builds", params={"filter[app]": app, "filter[version]": want, "filter[preReleaseVersion.version]": vs}), "ビルドを読む")["data"]
