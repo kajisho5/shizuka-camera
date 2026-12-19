@@ -8,7 +8,8 @@ metadata-request.txt に 1 行足して push すると、Actions の asc-metadat
   https://developer.apple.com/documentation/appstoreconnectapi/patch-v1-ageratingdeclarations-_id_
   https://developer.apple.com/documentation/appstoreconnectapi/post-v1-appstorereviewdetails
 """
-import json
+import json, re
+from pathlib import Path
 from asc_api import call, app_id
 
 meta = json.load(open("store/metadata.json", encoding="utf-8"))
@@ -23,6 +24,21 @@ def report(label, st, res):
 
 
 aid = app_id()
+EDITABLE = ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")
+
+# 次のバージョン：project.yml の MARKETING_VERSION が App Store Connect にまだ無ければ作る（公開のしかたは前と同じ「通ったら自動」）。
+# 先に作るのは、作ると App 情報（カテゴリ・サブタイトル）にも書き直せる控えができるため。
+# https://developer.apple.com/documentation/appstoreconnectapi/post-v1-appstoreversions
+want = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', Path("project.yml").read_text()).group(1)
+st, r = call("GET", f"/v1/apps/{aid}/appStoreVersions", params={"filter[platform]": "IOS", "limit": 10})
+all_vers = r.get("data", [])
+print("いまあるバージョン：" + str([(v["attributes"].get("versionString"), v["attributes"].get("appStoreState")) for v in all_vers]))
+if st == 200 and not any(v["attributes"].get("versionString") == want for v in all_vers) \
+        and not any(v["attributes"].get("appStoreState") in EDITABLE for v in all_vers):
+    st, res = call("POST", "/v1/appStoreVersions", {"data": {"type": "appStoreVersions",
+        "attributes": {"platform": "IOS", "versionString": want, "releaseType": "AFTER_APPROVAL"},
+        "relationships": {"app": {"data": {"type": "apps", "id": aid}}}}})
+    report(f"バージョン {want} を作る", st, res)
 
 # 権利の申告（ほかの人の作品を使っていない）
 st, res = call("PATCH", f"/v1/apps/{aid}", {"data": {"type": "apps", "id": aid,
@@ -31,7 +47,10 @@ report("権利の申告", st, res)
 
 # カテゴリとサブタイトル（App 情報）
 st, r = call("GET", f"/v1/apps/{aid}/appInfos", params={"include": "appInfoLocalizations,ageRatingDeclaration"})
-info = [i for i in r["data"] if i["attributes"].get("state") not in ("READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_INFO")][0]
+infos = [i for i in r["data"] if i["attributes"].get("state") not in ("READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_INFO")]
+if not infos:
+    raise SystemExit("書き直せる App 情報が無い：" + str([i["attributes"].get("state") for i in r["data"]]))
+info = infos[0]
 st, res = call("PATCH", f"/v1/appInfos/{info['id']}", {"data": {"type": "appInfos", "id": info["id"], "relationships": {
     "primaryCategory": {"data": {"type": "appCategories", "id": meta["category"]}}}}})
 report(f"カテゴリ {meta['category']}", st, res)
@@ -65,8 +84,9 @@ else:
 
 # 文面（提出前のバージョン）
 st, r = call("GET", f"/v1/apps/{aid}/appStoreVersions", params={"filter[platform]": "IOS", "limit": 10})
-vers = [v for v in r.get("data", []) if v["attributes"].get("appStoreState") in
-        ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")]
+vers = [v for v in r.get("data", []) if v["attributes"].get("appStoreState") in EDITABLE]
+# 「このバージョンの新機能」は 2 つ目のバージョンからだけ送れる（最初のバージョンでは Apple が断る）
+first = len(r.get("data", [])) <= 1
 if not vers:
     ok = False
     print("文面を入れられるバージョンが無い：" + str([(v["attributes"].get("versionString"), v["attributes"].get("appStoreState"))
@@ -81,6 +101,8 @@ else:
     have = {l["attributes"]["locale"]: l["id"] for l in lr.get("data", [])}
     for loc, v in meta["localizations"].items():
         attrs = {k: v[k] for k in ("description", "keywords", "promotionalText", "supportUrl", "marketingUrl")}
+        if not first and v.get("whatsNew"):
+            attrs["whatsNew"] = v["whatsNew"]
         if loc in have:
             st, res = call("PATCH", f"/v1/appStoreVersionLocalizations/{have[loc]}", {"data": {
                 "type": "appStoreVersionLocalizations", "id": have[loc], "attributes": attrs}})
