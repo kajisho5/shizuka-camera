@@ -397,12 +397,13 @@ struct CameraScreen: View {
                     topRow(compact: true, label: false, aspect: false)
                 }
             } else {
-                // 入りきらないときは、つぶれた部品を出さずに「無音」の文字 → 縦横比のボタン → ボタンをまとめる、の順に外す
-                // （縦横比は記録形式のシートでも変えられる。ビルド 77 でフィルムを選ぶと縦横比のボタンが空のカプセルになった）
+                // 入りきらないときは、つぶれた部品を出さずに「無音」の文字 → ボタンをまとめる → 縦横比のボタン、の順に外す
+                // （縦横比は 1 回で変えられるようにいちばん最後まで残す。2026-12-19 利用者「画角が簡単に選べなくなってる」。
+                //   ビルド 77 でフィルムを選ぶと縦横比のボタンが空のカプセルになったので、入らないときはつぶさずに外す）
                 ViewThatFits(in: .horizontal) {
                     topRow(compact: false, label: true, aspect: true)
                     topRow(compact: false, label: false, aspect: true)
-                    topRow(compact: false, label: false, aspect: false)
+                    topRow(compact: true, label: false, aspect: true)
                     topRow(compact: true, label: false, aspect: false)
                 }
             }
