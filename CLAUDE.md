@@ -12,6 +12,7 @@
 - 2026-12-14〜17：「写り」の帯の図 29 個を 1 つずつ描き分けた（LookControls.swift の FigurePen。見本は design/look-icons/）。設定の「音」にマイク、「保存先」に外部ストレージ（docs/03 の P306〜P311）。実機では確かめていない。
 - 2026-12-18 App Store の画像：スクリーンショット 5 枚（シミュレータで撮った実際の画面。App/Support/StoreDemo.swift・Actions「store-shots」→ design/store/compose.js → Actions「asc-screenshots」）と、ヘッダー・検索結果の画像（design/store/assets.js → Actions「asc-creative」）を日本語・英語で入れた。docs/05 §12。ストアでの見え方は確かめていない。
 - 2026-12-18 利用者が **バージョン 1.0（ビルド 82）を審査に出した**。出すビルドと審査の連絡先は API で入れた（Actions「asc-build」「asc-contact」。docs/05 §12.2）。結果待ち。状態は status-request.txt に 1 行足して push で見られる。
+- 2026-12-18 倍率と向きの直し（審査中のビルド 82 には入っていない。TestFlight のビルド 86）：ピンチの上限をいちばん長いレンズの 10 倍まで（望遠 4 倍の機種で 40 倍）、写真の 48MP で 2 倍より先は 12MP のカメラの組に持ち替える（CaptureEngine.swift の Zoom48）、縦持ちの角度を 90 と決め打ちしない（前のカメラで画面の部品が横を向く。uprightAngle）、倍率を変えられない理由を知らせる（tellIfZoomStuck）。実機では確かめていない。前のカメラでつまんで拡大できない原因は分かっていない。docs/03 の P312〜P315。
 
 ## 今どこか（2026-12-10）
 
