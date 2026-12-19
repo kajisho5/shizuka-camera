@@ -86,7 +86,7 @@ struct FormatSheet: View {
     @ViewBuilder
     private var photoQuadSections: some View {
         if model.quadAvailable {
-            // 写真の同時の撮り方（F48 の小窓・F68 のカメラごと）。カメラごとは機種が対応する確認用のビルドだけ
+            // 写真の同時の撮り方（F48 の小窓・F68 のカメラごと）。カメラごとは機種が対応するときだけ
             let lenses = model.quadLenses
             let usable = QuadCamera.usable(lenses)
             Section {

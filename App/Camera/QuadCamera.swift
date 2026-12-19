@@ -7,7 +7,7 @@ import UIKit
 /// AVCaptureMultiCamSession のビデオのデータ出力のコマから写真を作る（写真の出力は使わない。F48 と同じ考え方）ので、
 /// シャッターの音の決まり（docs/03 §2.2 の 1108 の消し方）に頼らない。無音かどうかは実機で未確認（docs/03 の P183）。
 /// 機種が「同時に使えるカメラの組み合わせ」（supportedMultiCamDeviceSets）に選んだカメラを入れていて、
-/// その負荷（hardwareCost）が 1 以下に収まるときだけ使う。Experimental.enabled のときだけ出す。
+/// その負荷（hardwareCost）が 1 以下に収まるときだけ使う。2026-12-19 から提出用のビルドにも出す（利用者の決定）。
 /// https://developer.apple.com/documentation/avfoundation/avcapturedevice/discoverysession/supportedmulticamdevicesets
 /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost
 final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {

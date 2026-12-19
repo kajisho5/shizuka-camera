@@ -470,7 +470,7 @@ final class AppSettings {
     /// 写真の前後同時撮影（F48）のオン／オフ。写真のモードだけで効く（ビデオの同時とは別に覚える）。既定はオフ
     var dualPhoto: Bool { didSet { defaults.set(dualPhoto, forKey: Key.dualPhoto) } }
     /// 写真の同時を「カメラごと」（F68。選んだカメラで 1 枚ずつ）にするか。既定はオフ（小窓の 1 枚）。
-    /// 機種が対応して Experimental.enabled のときだけ効く。ロック中の拡張へは渡さない（写真の同時を拡張で出さないため）
+    /// 機種が対応するときだけ効く。ロック中の拡張へは渡さない（写真の同時を拡張で出さないため）
     var dualQuad: Bool { didSet { defaults.set(dualQuad, forKey: Key.dualQuad) } }
     /// 「カメラごと」で使うカメラ（QuadCamera.Lens の rawValue。小さい順）。まだ選んでいなければ nil で、
     /// そのときは機種で使える既定の組（4 つが使えれば 4 つ。前の「4 枚」はこれで 4 つともオンになる）を使う

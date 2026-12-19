@@ -803,9 +803,10 @@ final class CameraModel {
     /// 写真で同時撮影にしているか（F48）
     var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
 
-    /// 写真の同時に「カメラごと」（F68）を出すか：確認用のビルド（Experimental.enabled）で、機種の組み合わせに
-    /// 同時に使える 2 つ以上のカメラがあるとき。ロック中の拡張では写真の同時そのものを出さない（dualAvailable）
-    var quadAvailable: Bool { Experimental.enabled && dualPhotoOn && QuadCamera.isSupported }
+    /// 写真の同時に「カメラごと」（F68）を出すか：機種の組み合わせに同時に使える 2 つ以上のカメラがあるとき。
+    /// 2026-12-19 利用者の決定で、提出用のビルドにも出す（それまでは Experimental.enabled のときだけ）。
+    /// ロック中の拡張では写真の同時そのものを出さない（dualAvailable）
+    var quadAvailable: Bool { dualPhotoOn && QuadCamera.isSupported }
 
     /// 「カメラごと」で使うカメラ。まだ選んでいなければ機種の既定の組（4 つが使えれば 4 つ）
     var quadLenses: Set<QuadCamera.Lens> {
