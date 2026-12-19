@@ -1,15 +1,15 @@
 # XcodeGen 2.46.0（https://github.com/yonaskolb/XcodeGen）: `xcodegen generate` で ShizukaCamera.xcodeproj を作る。
 # プロジェクトファイルは CI の上で作るので、Mac なしで編集できる。
-# いまは Phase 0 の実験アプリ（Spike/）だけ。本実装は Phase 0.5 のデザイン承認のあとで足す。
+# 本体は App/。Phase 0 の実験アプリ（Spike/）は参考に残し、ビルドには入れない。
 name: ShizukaCamera
 options:
   bundleIdPrefix: com.seventhwell
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "27.0"
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.0.1"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
@@ -17,9 +17,22 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Spike
+      - path: App
+        excludes:
+          - AppIcon.icon
+          - PrivacyInfo.xcprivacy
+      # プライバシーマニフェスト（App Store に出すときに必須）
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: App/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Shared
+    dependencies:
+      - target: ShizukaCameraCapture
+      - target: ShizukaCameraControls
     info:
-      path: Spike/Info.plist
+      path: App/Info.plist
       properties:
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
@@ -29,17 +42,104 @@ targets:
         CFBundleDevelopmentRegion: ja
         CFBundleLocalizations: [ja]
         LSRequiresIPhoneOS: true
-        CFBundleDisplayName: しずかカメラ
+        CFBundleDisplayName: Sotto
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        UILaunchScreen: {}
+        # 起動画面はカメラ画面と同じ黒地だけ（design-spec の起動画面。文字・ロゴなし）
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
-        NSCameraUsageDescription: シャッター音と画質を確かめるためにカメラを使います。
-        NSPhotoLibraryAddUsageDescription: 撮った写真と動画の寸法を確かめるため、写真アプリに保存します。
+        NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
+        NSLocationWhenInUseUsageDescription: 撮った写真とビデオに撮影場所を記録するために位置情報を使います。
+        NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
+        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「Sotto」アルバムに保存します。
+        NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
+        # ビデオの保存先「ファイルアプリ」とプロキシ（F35）：書類のフォルダをファイルアプリに出す
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera
         PRODUCT_NAME: ShizukaCamera
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 写り（F19）の Core Image カーネル（App/Camera/LookKernels.metal）を Metal で組み込む（Apple の説明どおりの 2 つの指定）
+        MTL_COMPILER_FLAGS: "-fcikernel"
+        MTLLINKER_FLAGS: "-fcikernel"
+
+  # ロック中に開くカメラ（F10）。画面はアプリのカメラ画面と同じコードを使う。
+  # アプリだけで使うもの（App 直下の ShizukaCameraApp・AppHost・LockedImport）は入れない。
+  ShizukaCameraCapture:
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - path: Capture
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: Capture/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Shared
+      - path: App/Camera
+      - path: App/Library
+      - path: App/Screens
+      - path: App/Support
+    info:
+      path: Capture/Info.plist
+      properties:
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleDevelopmentRegion: ja
+        CFBundleDisplayName: Sotto
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.securecapture
+        NSCameraUsageDescription: 写真とビデオを撮るためにカメラを使います。
+        NSMicrophoneUsageDescription: ビデオに音を入れるためにマイクを使います。
+        NSPhotoLibraryAddUsageDescription: 撮った写真とビデオを写真アプリの「Sotto」アルバムに保存します。
+        NSPhotoLibraryUsageDescription: 撮った写真を見返したり削除したりするために、写真ライブラリを使います。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera.Capture
+        PRODUCT_NAME: ShizukaCameraCapture
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        # アプリと同じコード（App/Camera）を使うので、カーネルの指定もそろえる
+        MTL_COMPILER_FLAGS: "-fcikernel"
+        MTLLINKER_FLAGS: "-fcikernel"
+
+  # コントロールセンター・ロック画面・カメラコントロールのボタン（F10）
+  ShizukaCameraControls:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: Widgets/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Shared
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleDevelopmentRegion: ja
+        CFBundleDisplayName: Sotto
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera.Controls
+        PRODUCT_NAME: ShizukaCameraControls
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES

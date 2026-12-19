@@ -1,0 +1,22 @@
+# App Store Connect の文面・カテゴリ・年齢の申告・審査へのメモを入れる（Claude の作業用）。metadata-request.txt に 1 行足して push すると動く。
+name: asc-metadata
+
+on:
+  push:
+    paths: [metadata-request.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: pip install --quiet pyjwt cryptography
+      - run: python3 scripts/asc-metadata.py

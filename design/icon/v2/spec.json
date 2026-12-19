@@ -1,0 +1,8 @@
+{
+  "background": "gradient:#E4E2DC,#CFCCC4",
+  "darkBackground": "gradient:#2A2A2C,#141415",
+  "groups": [
+    { "name": "Lens", "props": { "translucency": { "enabled": false, "value": 0.5 } },
+      "layers": [{ "file": "lens.png", "name": "Lens", "props": { "glass": false } }] }
+  ]
+}
