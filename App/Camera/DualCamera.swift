@@ -3,7 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import UIKit
 
-/// 小窓の置き場所（F16。4 つの角だけ）
+/// 小窓の置き場所の 4 つの角（F16）。ボタンと読み上げで選ぶ。ドラッグではどこにでも置ける（PiPSpot）
 enum PiPCorner: String, CaseIterable, Identifiable {
     case topLeft, topRight, bottomLeft, bottomRight
 
@@ -30,6 +30,55 @@ enum PiPCorner: String, CaseIterable, Identifiable {
         let x = isLeft ? mx : w - mx - pw
         let y = isTop ? w * 20 / 393 : h - h * 0.14 - ph
         return CGRect(x: x, y: y, width: pw, height: ph)
+    }
+}
+
+/// 小窓の置き場所。角か、ドラッグで置いた好きな場所。設定には文字で残す（角の名前は前のバージョンと同じなので、そのまま読める）
+struct PiPSpot: RawRepresentable, Equatable, Sendable {
+    /// 角に置いているとき
+    let corner: PiPCorner?
+    /// 好きな場所のとき：小窓の左上の、枠の幅・高さに対する割合
+    private let x: Double
+    private let y: Double
+
+    static let topLeft = PiPSpot(.topLeft)
+
+    init(_ corner: PiPCorner) {
+        self.corner = corner
+        x = 0
+        y = 0
+    }
+
+    /// 枠（原点は左上）の中の小窓の左上から作る
+    init(origin: CGPoint, width: CGFloat, height: CGFloat) {
+        corner = nil
+        x = width > 0 ? Double(origin.x / width) : 0
+        y = height > 0 ? Double(origin.y / height) : 0
+    }
+
+    init?(rawValue: String) {
+        if let c = PiPCorner(rawValue: rawValue) {
+            self.init(c)
+            return
+        }
+        let v = rawValue.split(separator: ",").compactMap { Double($0) }
+        guard v.count == 2, v.allSatisfy({ (0...1).contains($0) }) else { return nil }
+        corner = nil
+        x = v[0]
+        y = v[1]
+    }
+
+    var rawValue: String { corner?.rawValue ?? "\(x),\(y)" }
+
+    /// 読み上げ用
+    var name: String { corner?.name ?? "好きな場所" }
+
+    /// 小窓の位置と大きさ（原点は左上）。縦横比の違う枠に替わっても、枠の外に出ないように収める
+    func rect(width w: CGFloat, height h: CGFloat) -> CGRect {
+        if let corner { return corner.rect(width: w, height: h) }
+        let size = PiPCorner.topLeft.rect(width: w, height: h).size
+        return CGRect(x: min(max(w * x, 0), max(w - size.width, 0)), y: min(max(h * y, 0), max(h - size.height, 0)),
+                      width: size.width, height: size.height)
     }
 }
 
@@ -73,7 +122,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     private let lock = NSLock()
     private var swap = false
-    private var corner: PiPCorner = .topLeft
+    private var corner: PiPSpot = .topLeft
     private var cube: LUTCube?
     private var strength: Double = 1
     /// 写り（F19）。同時撮影では本体だけ（合成した 1 枚に当てる。レンズは小窓ごとゆがむ・暗くなるので使わない）
@@ -198,7 +247,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     // MARK: - 設定
 
-    func set(swap: Bool, corner: PiPCorner) {
+    func set(swap: Bool, corner: PiPSpot) {
         lock.lock()
         self.swap = swap
         self.corner = corner
@@ -900,8 +949,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     /// 大きい画面に小窓（角丸 16・白い枠 2pt の比率）を重ねる。大きい画面の大きさで返す。
-    /// area を渡すと、小窓をその枠（写真の縦横比の枠。F48）の角に、枠の大きさに対する比率で置く
-    static func compose(big: CIImage, small: CIImage, corner: PiPCorner, area: CGRect? = nil) -> CIImage {
+    /// area を渡すと、小窓をその枠（写真の縦横比の枠。F48）の中に、枠の大きさに対する比率で置く
+    static func compose(big: CIImage, small: CIImage, corner: PiPSpot, area: CGRect? = nil) -> CIImage {
         let ext = big.extent
         let box = area ?? ext
         let w = box.width, h = box.height
@@ -948,7 +997,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// 写真の合成。後ろのコマの中央 3:4 を土台に、縦横比の枠の内側に小窓を置き、写り（本体）→ LUT → 日付の順に当てる（ビデオの同時撮影と同じ順）。
     /// scale は土台に掛ける倍率（プレビューは画面の大きさ、保存は 1）。前を大きい画面にしたときは、前のコマを土台の大きさに広げる
     /// （保存の大きさを、どちらが大きい画面でも同じにするため）。image は土台の全体、area はその中の縦横比の枠
-    static func photoComposite(back: CIImage, front: CIImage, swap: Bool, corner: PiPCorner, aspect: AspectRatio,
+    static func photoComposite(back: CIImage, front: CIImage, swap: Bool, corner: PiPSpot, aspect: AspectRatio,
                                scale: CGFloat, effects fx: PhotoEffects, clock: EraClock) -> (image: CIImage, area: CGRect) {
         let baseRect = photoBase(back.extent)
         let base = back.cropped(to: baseRect)

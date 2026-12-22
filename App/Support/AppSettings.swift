@@ -476,7 +476,7 @@ final class AppSettings {
     /// そのときは機種で使える既定の組（4 つが使えれば 4 つ。前の「4 枚」はこれで 4 つともオンになる）を使う
     var dualLenses: [Int]? { didSet { if let dualLenses { defaults.set(dualLenses, forKey: Key.dualLenses) } else { defaults.removeObject(forKey: Key.dualLenses) } } }
     /// 小窓の置き場所。既定は左上（design-spec §2）
-    var dualCorner: PiPCorner { didSet { defaults.set(dualCorner.rawValue, forKey: Key.dualCorner) } }
+    var dualCorner: PiPSpot { didSet { defaults.set(dualCorner.rawValue, forKey: Key.dualCorner) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -603,7 +603,7 @@ final class AppSettings {
         dualPhoto = defaults.bool(forKey: Key.dualPhoto)
         dualQuad = defaults.bool(forKey: Key.dualQuad)
         dualLenses = defaults.array(forKey: Key.dualLenses) as? [Int]
-        dualCorner = PiPCorner(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
+        dualCorner = PiPSpot(rawValue: defaults.string(forKey: Key.dualCorner) ?? "") ?? .topLeft
         // フィルム（F70）とレンズ（計算）（F71）は Experimental.enabled のときだけ。提出用のビルドでは、覚えていても外す
         // （一覧に出ないのに「選んだままですが、いまは休みです」と出るのを防ぐ。タイムラプスと同じ扱い）
         let body = defaults.string(forKey: Key.lookBody).flatMap(BodyLook.init(rawValue:))
@@ -808,7 +808,7 @@ final class AppSettings {
         if let l = lookLens, let st = c.lookLensStrength { lookStrengths[LookSelection.key(l)] = st }
         eraDate = c.eraDate ?? false
         dual = c.dual ?? false
-        dualCorner = c.dualCorner.flatMap(PiPCorner.init(rawValue:)) ?? .topLeft
+        dualCorner = c.dualCorner.flatMap(PiPSpot.init(rawValue:)) ?? .topLeft
         // 枠（F32）。F32 より前のアプリが渡した設定には無いので、そのときは SNS の目安の値から
         guideFrame = c.guideFrame.flatMap(GuideFrame.init(rawValue:)) ?? GuideFrame(safeZone: SafeZone(rawValue: c.safeZone) ?? .off)
         guideLine = c.guideLine.flatMap(GuideLine.init(rawValue:)) ?? .thirds

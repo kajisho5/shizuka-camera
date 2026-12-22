@@ -866,7 +866,10 @@ struct CameraScreen: View {
                     // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
                     let area = model.dualPhotoOn && settings.aspect != .r4x3
                         ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
-                    PiPHandle(corner: settings.dualCorner, area: area, swapped: model.dualSwapped) { model.moveDual(to: $0) }
+                    PiPHandle(spot: settings.dualCorner, area: area,
+                              floor: min(area.maxY, size.height - max(bottomInset, 0)), swapped: model.dualSwapped) {
+                        model.moveDual(to: $0, save: $1)
+                    }
                 }
                 // 顔・体・犬猫の枠（F63）。タップは下のプレビューが受け、枠の中なら CameraModel.tap がその物に合わせる
                 // 枠は届くたびに動くので、小さな部品の中で読む（C4）
@@ -2565,48 +2568,129 @@ private struct QuadLabels: View {
 }
 
 /// 同時撮影の小窓の上に重ねる、置き場所を変えるための透明な部品（F16）。
-/// 押すと置き場所のメニュー、ドラッグして離すといちばん近い角へ寄せる。録画中も動かせる
+/// ドラッグすると小窓の画が指についてきて、離した所に留まる。押すと 4 つの角から選べる。録画中も動かせる
 private struct PiPHandle: View {
-    let corner: PiPCorner
+    let spot: PiPSpot
     /// 小窓を置く枠（プレビューの全体か、写真の縦横比の枠）
     let area: CGRect
+    /// 小窓の下の端を置ける、いちばん下。操作の下に入ると、つかみ直せなくなるため
+    let floor: CGFloat
     let swapped: Bool
-    let move: (PiPCorner) -> Void
-    @State private var drag: CGSize = .zero
+    /// 動かす。離したときだけ 2 つ目が true
+    let move: (PiPSpot, Bool) -> Void
+    /// ドラッグのあいだの場所と、つかんだときの小窓
+    @State private var live: PiPSpot?
+    @State private var grabbed: CGRect?
+    /// ドラッグの途中で取り消された（電話など）ときに、つかんだままにしない
+    @GestureState private var touching = false
+    @State private var choosing = false
+    /// 動かせることの案内を、いま出しているか
+    @State private var showsHint = false
+    /// 一度でも動かしたか。動かした人には案内を出さない（設定を最初に戻しても出し直さない）
+    @AppStorage("hint.pipMoved") private var moved = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private func place(_ c: PiPCorner) -> CGRect {
-        c.rect(width: area.width, height: area.height).offsetBy(dx: area.minX, dy: area.minY)
+    private func place(_ s: PiPSpot) -> CGRect {
+        s.rect(width: area.width, height: area.height).offsetBy(dx: area.minX, dy: area.minY)
+    }
+
+    private func choose(_ c: PiPCorner) {
+        moved = true
+        showsHint = false
+        move(PiPSpot(c), true)
+    }
+
+    private func dragged(_ t: CGSize) -> PiPSpot {
+        let start = grabbed ?? place(spot)
+        let gap: CGFloat = 8
+        let x = min(max(start.minX + t.width, area.minX + gap), area.maxX - gap - start.width)
+        let y = min(max(start.minY + t.height, area.minY + gap), max(floor - gap - start.height, area.minY + gap))
+        return PiPSpot(origin: CGPoint(x: x - area.minX, y: y - area.minY), width: area.width, height: area.height)
+    }
+
+    /// ドラッグを終える（離したとき・取り消されたとき）。いまの場所を覚える
+    private func settle() {
+        guard let s = live else { return }
+        live = nil
+        grabbed = nil
+        moved = true
+        showsHint = false
+        move(s, true)
     }
 
     var body: some View {
-        let r = place(corner)
-        Menu {
-            ForEach(PiPCorner.allCases) { c in
-                Button(c.name) { move(c) }
-            }
-        } label: {
-            Color.clear
-                .frame(width: r.width, height: r.height)
-                .contentShape(Rectangle())
-        }
-        .position(x: r.midX + drag.width, y: r.midY + drag.height)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { drag = $0.translation }
-                .onEnded { v in
-                    let x = r.midX + v.translation.width
-                    let y = r.midY + v.translation.height
-                    drag = .zero
-                    move(PiPCorner.allCases.min { a, b in
-                        let ra = place(a)
-                        let rb = place(b)
-                        return hypot(ra.midX - x, ra.midY - y) < hypot(rb.midX - x, rb.midY - y)
-                    } ?? corner)
+        let r = place(live ?? spot)
+        Color.clear
+            .frame(width: r.width, height: r.height)
+            .contentShape(Rectangle())
+            .onTapGesture { choosing = true }
+            // 部品ごと動くので、移動の量は画面の座標で測る
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .updating($touching) { _, t, _ in t = true }
+                    .onChanged { v in
+                        if grabbed == nil { grabbed = place(spot) }
+                        let s = dragged(v.translation)
+                        live = s
+                        move(s, false)
+                    }
+                    .onEnded { _ in settle() }
+            )
+            .onChange(of: touching) { _, now in if !now { settle() } }
+            .confirmationDialog("小窓の置き場所", isPresented: $choosing) {
+                ForEach(PiPCorner.allCases) { c in
+                    Button(c.name) { choose(c) }
                 }
-        )
-        .accessibilityLabel(swapped ? "後ろのカメラ" : "前のカメラ")
-        .accessibilityValue(corner.name)
-        .accessibilityHint("ダブルタップで置き場所を選びます")
+            }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(swapped ? "後ろのカメラ" : "前のカメラ")
+            .accessibilityValue(spot.name)
+            .accessibilityHint("ダブルタップで置き場所を選びます")
+            .accessibilityAction { choosing = true }
+            .position(x: r.midX, y: r.midY)
+            .overlay(alignment: .topLeading) { hint(r) }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: showsHint)
+            .task {
+                // 動かしたことが無い人にだけ、始めてから 8 秒出す（読み上げでは上の説明で伝わる）
+                guard !moved else { return }
+                showsHint = true
+                try? await Task.sleep(for: .seconds(8))
+                showsHint = false
+            }
+    }
+}
+
+private extension PiPHandle {
+    /// 動かせることの案内。小窓が上の半分なら下、下の半分なら上に、近いほうの左右の端にそろえて置く
+    @ViewBuilder
+    func hint(_ r: CGRect) -> some View {
+        if showsHint && live == nil {
+            let isLeft = r.midX <= area.midX
+            let isTop = r.midY <= area.midY
+            let gap: CGFloat = 10
+            let height: CGFloat = 32
+            HStack(spacing: 0) {
+                if !isLeft { Spacer(minLength: 0) }
+                Label("ドラッグで動かせます", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 12)
+                    .frame(height: height)
+                    .camGlass(Capsule(), fallback: Theme.surf)
+                if isLeft { Spacer(minLength: 0) }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .padding(.leading, isLeft ? r.minX : 0)
+            .padding(.trailing, isLeft ? 0 : max(area.maxX - r.maxX, 0))
+            .frame(width: area.maxX, height: height)
+            .offset(y: isTop ? r.maxY + gap : r.minY - gap - height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
     }
 }
 

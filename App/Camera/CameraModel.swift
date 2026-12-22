@@ -869,9 +869,9 @@ final class CameraModel {
         dual.set(swap: dualSwapped, corner: settings.dualCorner)
     }
 
-    /// 小窓の置き場所（録画中もできる）
-    func moveDual(to corner: PiPCorner) {
-        settings.dualCorner = corner
+    /// 小窓の置き場所（録画中もできる）。ドラッグのあいだは画だけ動かし、離したときに save で覚える
+    func moveDual(to corner: PiPSpot, save: Bool) {
+        if save { settings.dualCorner = corner }
         dual.set(swap: dualSwapped, corner: corner)
     }
 
