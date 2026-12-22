@@ -282,3 +282,11 @@ iOS 27 から、App Store の製品ページのいちばん上（ヘッダー）
 - 審査の連絡先：同じアカウントのほかのアプリの TestFlight の連絡先から写した（`contact-request.txt` → Actions「asc-contact」。値はログに出さない）。そのあと審査へのメモも入れ直した。
 - `scripts/asc-ready.py` の結果：足りないもの なし。出す国・地域は日本だけ、価格は 1 件。
 - 持ち主に残ること：App のプライバシー・有料アプリの契約・Mac と Vision Pro での配信の確認（API で読めない）、「審査用に追加」→「審査へ提出」。
+
+### 12.3 公開（2026-12-19・20）
+
+- 1.0（ビルド 82）：2026-12-19 に公開。1.0.1（ビルド 90）：審査を通り、2026-12-20 11:22（日本時間）に公開。2026-12-22 に App Store の公開情報で確かめた。
+- App Store Connect に 1.0.2 が「提出準備中」である（2026-12-22 に確かめた）。ビルドは選ばれていない。このリポの作業では作っていない。1.0.2 のビルドを作る前に、project.yml の MARKETING_VERSION と store/metadata.json の whatsNew を直す。
+- サイトは「近日公開」をやめ、App Store へのリンクにした（site/src/build.py の STORE）。
+- TestFlight の落ちた報告は 3 件（2026-12-22）：2 件はビルド 46 の色温度の読み取りで、修正済み（CaptureEngine.temperatureAndTint）。1 件は Phase 0 の検証用アプリ（ビルド 5）。App Store から入れた人の落ちた報告は、ここでは見ていない。
+- 残り：同時撮影（DualCamera・QuadCamera）は縦持ちの角度を 90 と決め打ちしたまま（1 台のときは直した。P314 の近く）。実機で前のカメラの画が正しい向きか確かめてから直す。
