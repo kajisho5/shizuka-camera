@@ -18,13 +18,13 @@ T = {
  "ja": dict(
   lang="ja", root="/", other="/en/", other_label="English",
   auto="おまかせ", pro="Pro", help="ヘルプ", support="サポート", privacy="プライバシー",
-  soon="App Store で近日公開", pro_soon="Pro は準備中です。最初のリリースは「おまかせ」だけです", iphone="iPhone 用・iOS 27 以降",
+  store="App Store で見る", pro_soon="Pro は準備中です。最初のリリースは「おまかせ」だけです", iphone="iPhone 用・iOS 27 以降",
   foot="© SEVENTHWELL",
  ),
  "en": dict(
   lang="en", root="/en/", other="/", other_label="日本語",
   auto="Auto", pro="Pro", help="Help", support="Support", privacy="Privacy",
-  soon="Coming soon to the App Store", pro_soon="Pro is in the works. The first release is Auto only", iphone="For iPhone · iOS 27 or later",
+  store="View on the App Store", pro_soon="Pro is in the works. The first release is Auto only", iphone="For iPhone · iOS 27 or later · Japan App Store only",
   foot="© SEVENTHWELL",
  ),
 }
@@ -32,6 +32,9 @@ T = {
 # 共有したときに出る画像（site/src/og/make.js で作る。1200×630）の説明
 OG_ALT = {"ja": "Sotto。寝顔を、起こさずに。シャッターの音を鳴らさずに撮れる、iPhone のカメラ。白い鏡筒のレンズの絵",
           "en": "Sotto. Capture the moment. Keep the quiet. Photos and video on iPhone with no shutter sound. A drawing of a white lens barrel"}
+# App Store のページ（2026-12-19 公開。出しているのは日本の App Store だけ）
+STORE_ID = "6844407632"
+STORE = f"https://apps.apple.com/jp/app/id{STORE_ID}"
 PAGES = []  # 書き出したページの住所（sitemap.xml 用）
 
 def head(t, title, desc, path, theme):
@@ -45,6 +48,7 @@ def head(t, title, desc, path, theme):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
 <meta name="description" content="{escape(desc)}">
+<meta name="apple-itunes-app" content="app-id={STORE_ID}">
 <meta property="og:title" content="{escape(title)}">
 <meta property="og:description" content="{escape(desc)}">
 <meta property="og:url" content="{url}">
@@ -130,6 +134,7 @@ AUTO = {
          ("開いてすぐ","おまかせのまま押すだけ。明るさもピントも自動です。"),
          ("写りを選べる","ふんわり肌色、澄んだ青空、昔のレンズ風など。60年代風からガラケー風までの年代の写りも。"),
          ("書類もきれいに","紙の四隅を見つけてまっすぐに。PDF にして共有できます。"),
+         ("カメラを同時に","前と後ろのカメラを同時に。対応する機種では、使うカメラを 2〜4 つ選んで一度に撮れます。"),
          ("夜も明るく","何枚も重ねて、ざらつきを減らします。三脚に置けば星空も。"),
          ("どこにも送らない","アカウントも通信もありません。撮ったものは iPhone の中にだけ残ります。")],
   pro_h="もっと自分で決めたいときは",
@@ -151,6 +156,7 @@ AUTO = {
          ("Open and shoot","In Auto, just press the shutter. Exposure and focus are automatic."),
          ("Choose a look","Soft skin tones, clear blue skies, vintage lenses — plus era looks from the '60s to early flip phones."),
          ("Clean documents","Finds the edges of the page and straightens it. Share as PDF."),
+         ("Several cameras at once","Shoot with the front and back cameras together. On supported models, pick 2 to 4 cameras and shoot them all at once."),
          ("Brighter at night","Stacks several frames to cut noise. Put it on a tripod for the stars."),
          ("Stays on your iPhone","No account, no network. Your shots stay on your iPhone.")],
   pro_h="Want full control?",
@@ -211,7 +217,7 @@ def auto_page(lang):
   <p class="kicker">{c['kicker']}</p>
   <h1>{c['h1']}</h1>
   <p class="lead">{c['lead']}</p>
-  <p class="cta"><span>{t['soon']}</span><small>{t['iphone']}</small></p>
+  <p class="cta"><a href="{STORE}">{t['store']}</a><small>{t['iphone']}</small></p>
 </section>
 <section>
   <h2>{c['scenes_h']}</h2>

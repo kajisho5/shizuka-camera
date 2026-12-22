@@ -37,7 +37,8 @@ img { display: block; }
 .lp h2 { font-size: 22px; margin: 0 0 18px; }
 .lead { font-size: 17px; color: var(--sub); max-width: 34em; margin: 0 0 28px; }
 .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
-.cta span { display: inline-block; background: var(--btn); color: var(--btnInk); padding: 13px 22px; font-weight: 600; }
+.cta span, .cta a { display: inline-block; background: var(--btn); color: var(--btnInk); padding: 13px 22px; font-weight: 600; text-decoration: none; }
+.cta a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .cta small { color: var(--sub); font-size: 13px; }
 .btn { display: inline-block; padding: 12px 20px; border: 1px solid var(--ink); color: var(--ink); text-decoration: none; font-weight: 600; min-height: 44px; }
 
@@ -45,7 +46,7 @@ img { display: block; }
 .soft .hero { padding-top: 20px; text-align: center; }
 .soft .hero .lead, .soft .hero .cta { margin-left: auto; margin-right: auto; justify-content: center; }
 .soft .kicker { font-size: 12px; letter-spacing: .2em; color: var(--accent); margin: 0 0 12px; }
-.soft .cta span { border-radius: 999px; }
+.soft .cta span, .soft .cta a { border-radius: 999px; }
 .soft .scenes { list-style: none; padding: 0; margin: 0; background: var(--surface); border-radius: 20px; }
 .soft .scenes li { display: flex; justify-content: space-between; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
 .soft .scenes li:last-child { border-bottom: 0; }
