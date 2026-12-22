@@ -69,7 +69,10 @@ struct PiPSpot: RawRepresentable, Equatable, Sendable {
         let size = parts.count == 2 ? Double(parts[1]) : 1
         guard let size, size.isFinite else { return nil }
         if let c = PiPCorner(rawValue: String(place)) {
-            self.init(c, scale: size)
+            corner = c
+            x = 0
+            y = 0
+            scale = Self.fit(size)
             return
         }
         let v = place.split(separator: ",").compactMap { Double($0) }
