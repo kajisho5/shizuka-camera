@@ -103,7 +103,7 @@ enum VideoKind: String, CaseIterable, Identifiable {
     /// 記録形式のシートの「種類」に出す名前（B1）
     var kindName: String {
         switch self {
-        case .normal: return "ふつう"
+        case .normal: return "通常"
         case .slow: return "スロー"
         case .spatial: return "空間ビデオ"
         case .cinematic: return "シネマティック"
@@ -312,7 +312,7 @@ enum VolumeUpAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .shutter: return "シャッター"
         case .toggleMode: return "写真とビデオを切り替え"
-        case .switchCamera: return "前と後ろを切り替え"
+        case .switchCamera: return "前面・背面を切り替え"
         }
     }
 }
@@ -405,9 +405,9 @@ enum DropAction: String, CaseIterable, Identifiable, Sendable {
 
     var name: String {
         switch self {
-        case .stop: return "止める"
+        case .stop: return "録画を止める"
         case .notify: return "知らせて続ける"
-        case .ignore: return "何もしない"
+        case .ignore: return "知らせずに続ける"
         }
     }
 }
@@ -439,7 +439,7 @@ enum AspectRatio: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// 画面に出す名前。4:3 はセンサーの形そのままで切り抜かないので「元のまま」と分かるようにする
-    var label: String { self == .r4x3 ? "元のまま" : rawValue }
+    var label: String { self == .r4x3 ? "標準" : rawValue }
 
     /// 短い辺 ÷ 長い辺
     var shortOverLong: Double {

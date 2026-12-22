@@ -320,8 +320,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.isGeometricDistortionCorrectionEnabled = distortionCorrection
                 d.unlockForConfiguration()
             } catch {
-                AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
-                notice("レンズの歪み補正を切り替えられませんでした。")
+                AppLog.error("レンズのゆがみ補正を切り替えられませんでした", error)
+                notice("レンズのゆがみ補正を切り替えられませんでした。")
             }
         }
     }
@@ -424,7 +424,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if !self.session.isRunning {
                 // 次に入れたときは、形式を選ぶ所からやり直す
                 self.configuredPhoto = nil
-                giveUp("前と後ろのカメラを同時に動かせませんでした" + self.startErrorNote())
+                giveUp("同時撮影を始められませんでした" + self.startErrorNote())
             }
         }
     }
@@ -478,8 +478,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             front.setFixedFrameDuration(CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps)))
             front.unlockForConfiguration()
         } catch {
-            AppLog.error("前のカメラを設定できませんでした", error)
-            notice("前のカメラを設定できませんでした。")
+            AppLog.error("前面カメラを設定できませんでした", error)
+            notice("前面カメラを設定できませんでした。")
         }
     }
 
@@ -589,7 +589,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         guard Self.isSupported,
               let back = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
-            return "この機種では前と後ろのカメラを同時に使えません"
+            return "この機種では、前面カメラと背面カメラを同時に使えません"
         }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
@@ -655,8 +655,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.isGeometricDistortionCorrectionEnabled = distortionCorrection
                 d.unlockForConfiguration()
             } catch {
-                AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
-                notice("レンズの歪み補正を切り替えられませんでした。")
+                AppLog.error("レンズのゆがみ補正を切り替えられませんでした", error)
+                notice("レンズのゆがみ補正を切り替えられませんでした。")
             }
         }
         return nil
@@ -715,7 +715,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     private static func costNote(photo: Bool) -> String {
-        photo ? "この機種では、前と後ろを同時に撮れません" : "この機種では、この画質で前と後ろを同時に録れません"
+        photo ? "この機種では、同時撮影を使えません" : "この機種では、この画質で同時撮影を使えません"
     }
 
     /// 負荷が収まった形式のうち、いま使っているものより軽いもの（動かなかったときに順に試す）

@@ -457,9 +457,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var uprightTold: Set<String> = []
 
     /// 熱で録画を止めたときの知らせ（F19。写りを当てた録画）
-    static let heatStopNote = "端末が熱くなったので、録画を止めました。"
+    static let heatStopNote = "iPhone が熱くなったので、録画を止めました。"
     /// 1 コマずつ加工する録画でコマが落ち始めたときの知らせ（F37「知らせて続ける」。録画中に 1 回）
-    static let dropNote = "コマが抜けています。録画は続けます"
+    static let dropNote = "コマ落ちしています。録画は続けます"
 
     // 録画の決まり（F37。キューの上で触る）
     /// 録画を始めたら色を固定する
@@ -784,8 +784,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            AppLog.error("レンズの歪み補正を切り替えられませんでした", error)
-            announce("レンズの歪み補正を切り替えられませんでした。")
+            AppLog.error("レンズのゆがみ補正を切り替えられませんでした", error)
+            announce("レンズのゆがみ補正を切り替えられませんでした。")
             return
         }
         d.isGeometricDistortionCorrectionEnabled = on
@@ -797,7 +797,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// タップで追従を始めた（キューの上で触る）。追っている物がいるかは state.tracking
     private var trackingOn = false
     private var trackingObservation: NSKeyValueObservation?
-    /// 明るさを追っている物に合わせた時刻と場所（合わせすぎないように間をあける）
+    /// 追尾中の被写体に露出を合わせた時刻と場所（合わせすぎないように間をあける）
     private var trackingExposureAt: CFTimeInterval = 0
     private var trackingExposurePoint: CGPoint?
 
@@ -924,8 +924,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             do {
                 try d.lockForConfiguration()
             } catch {
-                AppLog.error("明るさを追っている物に合わせられませんでした", error)
-                self.announce("明るさを追っている物に合わせられませんでした。")
+                AppLog.error("追尾中の被写体に露出を合わせられませんでした", error)
+                self.announce("追尾中の被写体に露出を合わせられませんでした。")
                 self.publish()
                 return
             }
@@ -2499,8 +2499,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                              Double(device.minAvailableVideoZoomFactor), Double(device.maxAvailableVideoZoomFactor),
                              Double(device.activeFormat.videoMaxZoomFactor))
         AppLog.note("倍率を変えられない：\(numbers)・センターフレーム \(centerStage)")
-        var text = centerStage ? "センターフレームがオンのあいだは、倍率をあまり変えられません。コントロールセンターでオフにできます"
-                               : "このカメラの今の設定では、倍率を変えられません"
+        var text = centerStage ? "センターフレームがオンのあいだは、ズームがほとんど効きません。コントロールセンターでオフにできます"
+                               : "このカメラの今の設定では、ズームできません"
         // 確認用のビルドでは、原因を調べるための数値も出す
         if Experimental.enabled { text += "（\(numbers)）" }
         announce(text)
@@ -2640,7 +2640,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 // 追従（F40）のあいだは中央に戻さない（追っている物から外れる）。
-                // 夜（F41）でコマを集めているあいだも、固定した明るさ・ピントを自動に戻さない
+                // 夜（F41）でコマを集めているあいだも、固定した露出とピントを自動に戻さない
                 guard !self.state.locked, !self.trackingOn, self.nightLocks == nil else { return }
                 self.resetFocus()
                 self.publish()
@@ -2667,7 +2667,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 if self.state.bestShotReady, let conn = self.bestShot.output.connection(with: .video) {
                     conn.isEnabled = !hot
                     // 押したあとのコマを待っている途中なら、失敗で閉じる（コマが来ないので待ち続けてしまう。B1）
-                    if hot { self.bestShot.cancel(because: "端末が熱くなった") }
+                    if hot { self.bestShot.cancel(because: "iPhone が熱くなった") }
                 }
                 self.setAnalysisPaused(hot)
                 self.publish()
@@ -2769,7 +2769,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard let note else { return "録画を始められませんでした。もう一度押してください。" }
         if note == interruptedNote { return "カメラが中断されたので、録画を始められませんでした。" }
         if note == stoppedNote { return "カメラが止まったので、録画を始められませんでした。" }
-        if note == heatStopNote { return "端末が熱くなったので、録画を始められませんでした。" }
+        if note == heatStopNote { return "iPhone が熱くなったので、録画を始められませんでした。" }
         return note
     }
     /// カメラがエラーで止まり、動かし直せなかったときの画面の 1 行（L4）
@@ -2782,7 +2782,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         case .videoDeviceInUseByAnotherClient: return "ほかのアプリがカメラを使っています"
         case .audioDeviceInUseByAnotherClient: return "ほかのアプリがマイクを使っています"
         case .videoDeviceNotAvailableWithMultipleForegroundApps: return "画面を分けているあいだは、カメラを使えません"
-        case .videoDeviceNotAvailableDueToSystemPressure: return "端末が熱いので、カメラを止めています"
+        case .videoDeviceNotAvailableDueToSystemPressure: return "iPhone が熱いため、カメラを止めています"
         default: return nil
         }
     }
@@ -2998,7 +2998,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func startLUTRecording(started: @escaping @MainActor () -> Void, finished: @escaping @MainActor (RecordingResult) -> Void) {
         // 写りを当てた録画は、続けられないほど熱いときには始めない（始めてすぐ止めることになるため）
         if config?.look == true, let level = device?.systemPressureState.level, level == .critical || level == .shutdown {
-            Task { @MainActor in finished(.failure("端末が熱くなっているため、写りを当てた録画を始められません。少し待ってからお試しください。")) }
+            Task { @MainActor in finished(.failure("iPhone が熱くなっているため、写りを当てた録画を始められません。少し待ってからお試しください。")) }
             return
         }
         // コマは縦持ちの向きで届くので、そこからの回し方は「縦持ちが 90」にそろえた角度で渡す
@@ -3618,7 +3618,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
             guard !self.state.hot else {
-                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてから\(plan.name)を使ってください")) }
+                Task { @MainActor in done(.failure("iPhone が熱くなっています。少し冷めてから\(plan.name)を使ってください")) }
                 return
             }
             // 記録の向き（写真と同じ）でコマを受け取る。回せないときは、受け取ったままの向き
@@ -3661,7 +3661,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
             guard !self.state.hot else {
-                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてからパノラマを使ってください")) }
+                Task { @MainActor in done(.failure("iPhone が熱くなっています。少し冷めてからパノラマを使ってください")) }
                 return
             }
             // 記録の向き（写真と同じ）でコマを受け取る。縦持ち（90・270 度）でなければ撮らない
@@ -3713,7 +3713,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 return
             }
             guard !self.state.hot else {
-                Task { @MainActor in done(.failure("端末が熱くなっています。少し冷めてからベストショットを使ってください")) }
+                Task { @MainActor in done(.failure("iPhone が熱くなっています。少し冷めてからベストショットを使ってください")) }
                 return
             }
             self.bestShot.capture { result in
@@ -3792,8 +3792,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         do {
             try d.lockForConfiguration()
         } catch {
-            AppLog.error("明るさ・ピントを自動に戻せませんでした", error)
-            announce("明るさ・ピントを自動に戻せませんでした。")
+            AppLog.error("露出とピントを自動に戻せませんでした", error)
+            announce("露出とピントを自動に戻せませんでした。")
             publish()
             return
         }

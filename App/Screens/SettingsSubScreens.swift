@@ -81,14 +81,14 @@ struct VideoSettingsScreen: View {
                                               : "録画のあいだ、色合いが変わらないようにします。止めると自動に戻ります。",
                               isOn: $settings.lockWBOnRecord)
                 SettingPicker(row: .dropAction, ctx: ctx,
-                              detail: ctx.pro ? "LUT・写り・シネマティック・同時撮影の録画で、コマが落ちたときの動きです。"
-                                              : "写り・シネマティック・同時撮影の録画で、コマが落ちたときの動きです。",
+                              detail: ctx.pro ? "LUT・写り・シネマティック・同時撮影の録画で、コマ落ちが起きたときの動作です。"
+                                              : "写り・シネマティック・同時撮影の録画で、コマ落ちが起きたときの動作です。",
                               selection: $settings.dropAction) {
                     ForEach(DropAction.allCases) { Text($0.name).tag($0) }
                 }
                 if ctx.shows(.lowLightNR) {
                     SettingToggle(row: .lowLightNR, ctx: ctx,
-                                  detail: "暗いときに自動で使います（\(ctx.pro ? "LUT・" : "")写り・シネマティック・同時撮影の録画以外）。電池を少し多く使います。",
+                                  detail: "暗い場所で自動的に働きます。\(ctx.pro ? "LUT・" : "")写り・シネマティック・同時撮影の録画では働きません。バッテリーの消費が少し増えます。",
                                   isOn: $settings.lowLightVideoNR)
                 }
                 if ctx.shows(.autoFrameRate) {
@@ -145,7 +145,7 @@ struct SoundSettingsScreen: View {
             Section {
                 if ctx.shows(.micChannels) {
                     SettingPicker(row: .micChannels, ctx: ctx,
-                                  detail: "ふつうのビデオで効きます（写り・同時撮影の録画はモノラル）。空間オーディオでは、ステレオの音も一緒に入ります。",
+                                  detail: "通常のビデオに使います。写りを使った録画と同時撮影はモノラルです。空間オーディオでは、ステレオの音も一緒に保存します。",
                                   selection: $settings.micChannels) {
                         ForEach(micChannelModes) { Text($0.name).tag($0) }
                     }
@@ -197,13 +197,13 @@ struct DisplaySettingsScreen: View {
                     LabeledContent(SettingsPage.guide.title, value: settings.grid ? settings.guideLine.name : "オフ")
                 }
                 SettingPicker(row: .subjectBoxes, ctx: ctx,
-                              detail: "写真・ビデオ・シネマティックで、見つけた物に薄い枠を出します。枠をタップすると、そこにピントと明るさを合わせます。",
+                              detail: "写真・ビデオ・シネマティックで、見つけた物に薄い枠を出します。枠をタップすると、そこにピントと露出を合わせます。",
                               selection: Binding(get: { SubjectBoxesMode.offered.contains(settings.subjectBoxes) ? settings.subjectBoxes : .off },
                                                  set: { settings.subjectBoxes = $0 })) {
                     ForEach(SubjectBoxesMode.offered) { Text($0.name).tag($0) }
                 }
                 SettingToggle(row: .compositionCoach, ctx: ctx,
-                              detail: "写真のとき、傾き・余白・被写体の位置を見て、短い助言を 1 つ出します。計算は端末の中だけで行います。",
+                              detail: "写真のとき、傾き・余白・被写体の位置を見て、短い助言を 1 つ出します。計算は iPhone の中だけで行います。",
                               isOn: $settings.compositionCoach)
                 if ctx.shows(.smudge) {
                     SettingToggle(row: .smudge, ctx: ctx, detail: "1 分ごとに調べ、汚れていそうなときに 1 回知らせます。", isOn: $settings.smudgeNotice)
@@ -238,7 +238,7 @@ struct ControlsSettingsScreen: View {
         Form {
             Section {
                 SettingPicker(row: .volumeUp, ctx: ctx,
-                              detail: "録画中・タイマー中は、シャッター（止める・やめる）と同じです。音量を下げるボタンは、いつもシャッターです。",
+                              detail: "音量を下げるボタンは、いつもシャッターです。録画中とタイマー中は、上げるボタンもシャッターになります。",
                               selection: $settings.volumeUp) {
                     ForEach(VolumeUpAction.allCases) { Text($0.name).tag($0) }
                 }
@@ -247,7 +247,7 @@ struct ControlsSettingsScreen: View {
                               isOn: $settings.handTimer)
                 if ctx.shows(.lensAuto) {
                     SettingToggle(row: .lensAuto, ctx: ctx,
-                                  detail: "オフにすると、暗い所や近い物でもほかのレンズへ移らず、倍率を変えたときだけ替えます（暗い所の望遠は粗くなることがあります）。",
+                                  detail: "オフにすると、暗い場所や近くの物でもレンズが自動で切り替わりません。暗い場所では、望遠の画質が下がることがあります。",
                                   isOn: lensAuto)
                 }
                 if ctx.shows(.controlAssignment) {

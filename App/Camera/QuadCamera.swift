@@ -20,12 +20,12 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             case .ultraWide: return "超広角"
             case .wide: return "広角"
             case .tele: return "望遠"
-            case .front: return "前"
+            case .front: return "前面"
             }
         }
 
         /// 使うカメラを選ぶ行の名前
-        var longName: String { self == .front ? "前のカメラ" : name }
+        var longName: String { name + "カメラ" }
 
         /// 後ろのレンズの、1 本のカメラとしての種類（前は広角）
         var deviceType: AVCaptureDevice.DeviceType {
@@ -161,7 +161,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             case .ok: return ""
             case .tooFew: return "2 つ以上選びます"
             case .notTogether: return "この機種では同時に使えません"
-            case .overload: return "同時に動かすと負荷が上限を超えます"
+            case .overload: return "この組み合わせは、この iPhone では使えません"
             }
         }
     }
@@ -454,7 +454,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         // 負荷は、つなぎ方を確定したあとに読む（fit）
         guard let chosen = fit(plan) else {
             Self.markUnfit(lenses)
-            return "この組み合わせでは、同時に動かすと負荷が上限を超えます（\(Self.label(lenses))）"
+            return "この組み合わせは、この iPhone では使えません（\(Self.label(lenses))）"
         }
         showSize(chosen, plan: plan)
         state.quadLenses = plan.lenses
@@ -528,16 +528,16 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         for lens in plan.lenses {
             let out = outputs[lens.rawValue]
             guard let dev = plan.device(for: lens), let input = inputs[ObjectIdentifier(dev)], session.canAddOutput(out) else {
-                return fail("\(lens.name)のカメラをつなげませんでした")
+                return fail("\(lens.longName)をつなげませんでした")
             }
             session.addOutputWithNoConnections(out)
             addedOutputs.append(out)
             // まとめたカメラでは、中のレンズごとのつなぎ口（ポート）を選ぶ。1 本のカメラでは、そのカメラのつなぎ口
             guard let port = input.ports(for: .video, sourceDeviceType: lens.deviceType, sourceDevicePosition: lens.position).first else {
-                return fail("\(lens.name)のカメラのつなぎ口が見つかりません")
+                return fail("\(lens.longName)を使えませんでした")
             }
             let conn = AVCaptureConnection(inputPorts: [port], output: out)
-            guard session.canAddConnection(conn) else { return fail("\(lens.name)のカメラをつなげませんでした") }
+            guard session.canAddConnection(conn) else { return fail("\(lens.longName)をつなげませんでした") }
             session.addConnection(conn)
             addedConnections.append(conn)
             // 縦向きで受け取る

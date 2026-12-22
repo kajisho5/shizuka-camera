@@ -319,7 +319,7 @@ enum LookPhoto {
     static let context = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh.rawValue,
                                              .workingColorSpace: linear])
 
-    static let noDepthNote = "奥行きを取れなかったので、背景のボケなしで保存します"
+    static let noDepthNote = "奥行きを測れなかったため、背景をぼかさずに保存します"
 
     static func apply(_ job: LookJob) -> LookPhotoResult {
         guard let k = LookKernels.shared,

@@ -1018,12 +1018,12 @@ final class LUTMovieWriter: @unchecked Sendable {
         if counts.total > 0, dropAction != .ignore {
             if counts.camera > 0 {
                 // カメラ側で抜けたコマは、当てる処理のせいとは限らない
-                notes.append(stopped ? "録画中に \(counts.total) コマが抜けたので、録画を止めました。"
-                                     : "録画中に \(counts.total) コマが抜けたので、動きが飛ぶ所があります。")
+                notes.append(stopped ? "録画中に \(counts.total) コマが欠けたため、録画を止めました。"
+                                     : "録画中に \(counts.total) コマが欠けたため、動きが飛ぶ所があります。")
             } else {
                 let label = effect.hasSuffix("LUT") ? effect + " " : effect
-                notes.append(stopped ? "\(label)の処理が追いつかず \(counts.total) コマが抜けたので、録画を止めました。"
-                                     : "\(label)の処理が追いつかず、\(counts.total) コマが抜けました。")
+                notes.append(stopped ? "\(label)の処理が追いつかず \(counts.total) コマが欠けたため、録画を止めました。"
+                                     : "\(label)の処理が追いつかず、\(counts.total) コマが欠けました。")
             }
         }
         // 音を落としたときは、設定（F37 はコマのこと）にかかわらず知らせる（黙って欠けさせない）

@@ -20,7 +20,7 @@ enum SettingsPage: String, CaseIterable {
         case .display: return "画面の表示"
         case .controls: return "ボタンと操作"
         case .storage: return "保存先"
-        case .guide: return "構図の線と枠"
+        case .guide: return "グリッドと枠"
         case .guideLines: return "線"
         case .guideFrames: return "枠と SNS の目安"
         case .lut: return "LUT"
@@ -89,17 +89,17 @@ enum SettingsRow: String, CaseIterable {
         switch self {
         case .proMode: return "撮り方"
         case .photoResolution: return Experimental.naming("写真の解像度（おまかせ）", "写真の解像度")
-        case .mirrorFront: return "自撮りを左右反転して保存"
+        case .mirrorFront: return "前面カメラを左右反転"
         case .contentAware: return "顔のゆがみ補正"
-        case .distortion: return "レンズの歪み補正"
+        case .distortion: return "レンズのゆがみ補正"
         case .haptic: return "振動"
         case .dim: return "画面を一瞬暗くする"
-        case .reset: return "設定を最初に戻す"
+        case .reset: return "設定をリセット"
         case .proTest: return "プロの試験（P1〜P5）"
-        case .lockWB: return pro ? "録画中はホワイトバランスを固定" : "録画中は色を固定"
-        case .dropAction: return "処理が追いつかないとき"
-        case .lowLightNR: return "暗い所のノイズを減らす"
-        case .autoFrameRate: return "暗い所でフレームレートを下げる"
+        case .lockWB: return "録画中はホワイトバランスを固定"
+        case .dropAction: return "コマ落ちしたとき"
+        case .lowLightNR: return "暗い場所のノイズを減らす"
+        case .autoFrameRate: return "フレームレートを自動調整"
         case .autoStill: return "録画中に写真を自動で撮る"
         case .fileNaming: return "ファイル名の付け方"
         case .proxy: return "プロキシを作る"
@@ -107,7 +107,7 @@ enum SettingsRow: String, CaseIterable {
         case .slateInFile: return "スレートを記録に入れる"
         case .micChannels: return "内蔵マイクの録り方"
         case .audioZoom: return "音をズームに合わせる"
-        case .windNoise: return "風の音を減らす"
+        case .windNoise: return "風切り音を低減"
         case .mic: return "マイク"
         case .mixAudio: return "音楽を止めずに録画"
         case .audioFormat: return "音の形式"
@@ -123,7 +123,7 @@ enum SettingsRow: String, CaseIterable {
         case .peakingColor: return "フォーカスピーキングの色"
         case .zebraLevel: return "ゼブラを出す明るさ"
         case .falseColorLegend: return "フォルスカラーの凡例"
-        case .guideShow: return "線を表示"
+        case .guideShow: return "グリッドを表示"
         case .guideColor: return "線の色"
         case .guideOpacity: return "線の濃さ"
         case .volumeUp: return "音量を上げるボタン"
@@ -148,7 +148,7 @@ enum SettingsRow: String, CaseIterable {
         switch self {
         case .proMode: return ["おまかせ", "プロ", "Pro", "モード"]
         case .photoResolution: return ["12MP", "24MP", "48MP", "画素", "大きさ"]
-        case .mirrorFront: return ["前のカメラを鏡のまま保存", "鏡", "ミラー", "前のカメラ", "インカメラ"]
+        case .mirrorFront: return ["自撮り", "前のカメラを鏡のまま保存", "鏡", "ミラー", "前のカメラ", "インカメラ"]
         case .contentAware: return ["顔", "超広角"]
         case .distortion: return ["歪み", "ゆがみ"]
         case .haptic: return ["撮れたときの合図", "バイブ", "ハプティック"]
@@ -156,7 +156,7 @@ enum SettingsRow: String, CaseIterable {
         case .reset: return ["リセット", "初期化", "最初に戻す"]
         case .proTest: return ["確認用", "試験"]
         case .lockWB: return ["録画を始めたら色を固定", "ホワイトバランス", "WB", "色"]
-        case .dropAction: return ["コマが落ちたとき", "コマ落ち", "ドロップ"]
+        case .dropAction: return ["処理が追いつかないとき", "コマが落ちたとき", "コマ落ち", "ドロップ"]
         case .lowLightNR: return ["ノイズ", "暗い"]
         case .autoFrameRate: return ["fps", "フレームレート", "暗い"]
         case .autoStill: return ["自動", "静止画", "インターバル"]

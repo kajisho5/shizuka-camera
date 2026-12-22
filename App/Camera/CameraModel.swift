@@ -258,7 +258,7 @@ final class CameraModel {
                              handSignal: handTimerWanted)
     }
 
-    /// プロのふつうのビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
+    /// プロの通常のビデオ（F33 の形式・ビットレート・手ぶれ補正・ちらつき防止を使う）
     var proVideo: Bool { proActive && settings.mode == .video && settings.videoKind == .normal }
 
     /// プロのビデオの形式（F33）。無音を確かめていない H.264・ProRes の種類は Experimental.enabled のときだけ（A1）
@@ -409,7 +409,7 @@ final class CameraModel {
         host.locked && settings.mode == .photo && (lookActive || lutActive || (settings.aspect != .r4x3 && !rawOn))
     }
 
-    /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・ふつうのビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
+    /// 「写り」のボタンを出すか：写真（ProRAW 以外）・ポートレート・通常のビデオ（SDR の HEVC。120fps と ProRes Log は除く）・
     /// シネマティックビデオ・前後同時撮影。ロック中の拡張では写真だけ出す（ポートレートとシネマティックは拡張に無い。ビデオは L13）。
     /// スロー・空間ビデオ・書類・計算のもと（カーネル）を読めない機種では出さない（docs/02 F19 の表）
     var lookAllowed: Bool {
@@ -468,7 +468,7 @@ final class CameraModel {
     var filmShown: Bool { Experimental.enabled && FilmKernels.shared != nil }
 
     /// フィルム（F70）を、いまの撮り方で使えない理由。使えるときは nil。
-    /// ProRAW で撮って現像するので、写真（ふつうの 1 枚）の背面のカメラで、ProRAW を撮れる機種だけ
+    /// ProRAW で撮って現像するので、写真（通常の 1 枚）の背面のカメラで、ProRAW を撮れる機種だけ
     func filmBlockedNote(_ b: BodyLook) -> String? { filmBlockedNote(b, ignoringLUT: false) }
 
     /// ignoringLUT：LUT のほかに使えない理由があるか（LUT のせいで休んでいるだけかを見分ける。A1）
@@ -479,7 +479,7 @@ final class CameraModel {
         if host.locked { return "ロック中は使えません。" }
         if portraitOn { return "ポートレートでは使えません。" }
         if wantsDual { return "同時撮影では使えません。" }
-        if settings.front { return "前のカメラでは使えません（ProRAW が要ります）。" }
+        if settings.front { return "前面カメラでは使えません（ProRAW が要ります）。" }
         if !proRAWDevice { return "この機種では使えません（ProRAW が要ります）。" }
         if rawOn { return "ProRAW を選んでいるあいだは使えません。" }
         if lutActive && !ignoringLUT { return "LUT を使っているあいだは使えません。" }
@@ -521,7 +521,7 @@ final class CameraModel {
             case .slow: return "スローでは、写りを使えません"
             case .spatial: return "空間ビデオでは、写りを使えません"
             case .timelapse: return "タイムラプスでは、写りを使えません"
-            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、写りを使えません" : nil
+            case .cinematic: return cinematicRefocusOn ? "「撮影後にピントを変更」がオンのあいだは、写りを使えません" : nil
             case .normal:
                 if settings.video.log { return "ProRes Log では、写りを使えません" }
                 if settings.video.fps > 60 { return "\(settings.video.fps)fps では、写りを使えません" }
@@ -548,7 +548,7 @@ final class CameraModel {
             case .slow: return "スローでは、LUT を使えません"
             case .spatial: return "空間ビデオでは、LUT を使えません"
             case .timelapse: return "タイムラプスでは、LUT を使えません"
-            case .cinematic: return cinematicRefocusOn ? "あとからピント直しでは、LUT を使えません" : nil
+            case .cinematic: return cinematicRefocusOn ? "「撮影後にピントを変更」がオンのあいだは、LUT を使えません" : nil
             case .normal: return nil
             }
         case .document:
@@ -622,7 +622,7 @@ final class CameraModel {
     /// シネマティックビデオを選んでいる（F19 の段階 4。ロック中の拡張では出さない）
     var cinematicOn: Bool { settings.mode == .video && settings.videoKind == .cinematic && !host.locked }
 
-    /// 内蔵マイクの録り方（F62）：おまかせのふつうのビデオ（MovieFileOutput で録る）で、内蔵マイクのときだけ。
+    /// 内蔵マイクの録り方（F62）：おまかせの通常のビデオ（MovieFileOutput で録る）で、内蔵マイクのときだけ。
     /// プロは音の記録の設定（F35）があるので使わない。写り・LUT・前後同時の録画も使わない
     var micChannelsWanted: MicChannelMode {
         guard settings.mode == .video, settings.videoKind == .normal, !proActive, !lookActive, !lutActive, !wantsDual,
@@ -723,7 +723,7 @@ final class CameraModel {
     }
 
     /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮り方は変えない（記録形式のシートで選ぶ）。
-    /// 写真のモードでもう一度押したときは、パノラマをやめてふつうの写真に戻す（押しても何も起きなかったため。2026-12-22）
+    /// 写真のモードでもう一度押したときは、パノラマをやめて通常の写真に戻す（押しても何も起きなかったため。2026-12-22）
     func setPhoto() {
         if !cam.recording, panoramaStatus == nil, settings.mode == .photo, !settings.portrait, settings.panorama {
             guard !photosPending() else { return }
@@ -731,7 +731,7 @@ final class CameraModel {
             cancelCountdown()
             focusPoint = nil
             applyConfig()
-            show(notice: "パノラマをやめて、ふつうの写真に戻しました")
+            show(notice: "パノラマをやめて、通常の写真に戻しました")
             return
         }
         guard !cam.recording, panoramaStatus == nil, !(settings.mode == .photo && !settings.portrait) else { return }
@@ -756,7 +756,7 @@ final class CameraModel {
 
     // MARK: - LUT（F15）
 
-    /// LUT のボタンを出すか：写真（ProRAW 以外）とふつうのビデオ。書類・スロー・空間ビデオでは使わない
+    /// LUT のボタンを出すか：写真（ProRAW 以外）と通常のビデオ。書類・スロー・空間ビデオでは使わない
     var lutAllowed: Bool {
         // LUT はプロのときだけ（docs/06 の決定。おまかせではボタンを出さず、当てない）
         guard proActive else { return false }
@@ -777,7 +777,7 @@ final class CameraModel {
     /// いま LUT を当てているか
     var lutActive: Bool { lutAllowed && lutInfo != nil }
 
-    /// Log で録りながら、プレビューだけ LUT の色で見る（F28。プロのふつうのビデオで、記録形式が Log のとき）
+    /// Log で録りながら、プレビューだけ LUT の色で見る（F28。プロの通常のビデオで、記録形式が Log のとき）
     var lutMonitorOnly: Bool {
         lutActive && settings.mode == .video && settings.videoKind == .normal && settings.video.log
             && settings.lutLogMode == .monitor && !wantsDual
@@ -797,7 +797,7 @@ final class CameraModel {
 
     // MARK: - 前後同時撮影（F16）
 
-    /// 「同時」のボタンを出すか：ふつうのビデオ、または写真（F48。ポートレート・パノラマ以外）で、機種が対応するとき。録画中は出さない。
+    /// 「同時」のボタンを出すか：通常のビデオ、または写真（F48。ポートレート・パノラマ以外）で、機種が対応するとき。録画中は出さない。
     /// 写真の同時撮影はロック中の拡張では出さない（1200 万画素のコマを 2 つのカメラから受け取るので、拡張のメモリでは重い。夜と同じ判断）
     var dualAvailable: Bool {
         guard DualCamera.isSupported else { return false }
@@ -854,7 +854,7 @@ final class CameraModel {
 
         /// 休ませるものの名前（知らせに出す）
         var names: [String] {
-            [(raw, "ProRAW"), (burst, "連写"), (bracket, "ブラケット"), (night, "夜"), (longExposure, "長時間露光"),
+            [(raw, "ProRAW"), (burst, "連写"), (bracket, "ブラケット"), (night, "ナイトモード"), (longExposure, "長時間露光"),
              (bestShot, "ベストショット"), (allLenses, "全レンズ")].filter(\.0).map(\.1)
         }
     }
@@ -900,7 +900,7 @@ final class CameraModel {
                 settings.allLenses = false
                 // 使うカメラの選び方が分からないと言われた（2026-12-22）。動かなかったときは、その知らせに替わる
                 let off = beforeDual?.names ?? []
-                let pause = off.isEmpty ? "" : "\(off.joined(separator: "・"))は、同時をやめるまで休みます"
+                let pause = off.isEmpty ? "" : "\(off.joined(separator: "・"))は、同時撮影をやめるまで使えません"
                 if quadAvailable {
                     show(notice: "使うカメラは、左上の「HEIF」のボタンで選べます" + (pause.isEmpty ? "" : "。" + pause), seconds: 6)
                 } else if !pause.isEmpty {
@@ -929,7 +929,7 @@ final class CameraModel {
         dual.set(swap: dualSwapped, corner: corner)
     }
 
-    /// 設定に合わせて、ふつうのカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
+    /// 設定に合わせて、通常のカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
         if wantsDual && dualRunning && quadRunning != quadOn {
@@ -1060,12 +1060,12 @@ final class CameraModel {
         switch settings.videoKind {
         case .slow: return .slow
         case .spatial: return .spatial
-        // ロック中はシネマティックを使わない（cinematicOn と同じ。D11）。ふつうのビデオの形式にする
+        // ロック中はシネマティックを使わない（cinematicOn と同じ。D11）。通常のビデオの形式にする
         case .cinematic where !host.locked: return .cinematic(settings.cinematic4K ? .uhd : .hd)
         case .timelapse where Experimental.enabled:
-            // タイムラプス（F33）：タイムラプス用に選んだ解像度（ふつうのビデオとは別に覚える。T10）の 30fps・SDR
+            // タイムラプス（F33）：タイムラプス用に選んだ解像度（通常のビデオとは別に覚える。T10）の 30fps・SDR
             return VideoSpec(resolution: settings.timelapseResolution, fps: VideoSpec.timelapseFps, hdr: false, kind: .timelapse)
-        // タイムラプスは無音を確かめるまで Experimental.enabled のときだけ。提出用のビルドではふつうのビデオにする（T1）
+        // タイムラプスは無音を確かめるまで Experimental.enabled のときだけ。提出用のビルドでは通常のビデオにする（T1）
         case .normal, .cinematic, .timelapse:
             var v = settings.video
             v.kind = .normal
@@ -1319,20 +1319,20 @@ final class CameraModel {
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
-        // スロー・空間ビデオを録れないと分かったら、ふつうのビデオに戻す（F13：出せないものは出さない）
+        // スロー・空間ビデオを録れないと分かったら、通常のビデオに戻す（F13：出せないものは出さない）
         // 黙って戻さない（シネマティックと同じ。T11）
         if s.running, s.mode == .video,
            (settings.videoKind == .slow && !s.slowAvailable) || (settings.videoKind == .spatial && !s.spatialAvailable) {
             let name = settings.videoKind == .slow ? "スロー" : "空間ビデオ"
             settings.videoKind = .normal
-            show(notice: "\(name)を使えません。ふつうのビデオにします")
+            show(notice: "\(name)を使えません。通常のビデオにします")
             applyConfig()
         }
-        // シネマティックビデオを使えないと分かったら、ふつうのビデオに戻して知らせる（黙って戻さない）。
+        // シネマティックビデオを使えないと分かったら、通常のビデオに戻して知らせる（黙って戻さない）。
         // 選んだ側のカメラで有効にできなかったときも同じ（反対側が対応していても、そちらへ黙って移らない）
         if s.running, s.mode == .video, settings.videoKind == .cinematic, !s.cinematicAvailable || s.cinematicFailed {
             settings.videoKind = .normal
-            show(notice: "シネマティックを使えません。ふつうのビデオにします")
+            show(notice: "シネマティックを使えません。通常のビデオにします")
             applyConfig()
         }
         // 全レンズ（F55）をこの機種・構成で使えないと分かったら、1 枚に戻して知らせる（黙って 1 枚にしない）
@@ -1344,14 +1344,14 @@ final class CameraModel {
         // あとからピント直し（F61）の情報をこの機種で入れられないと分かったら、ぼかして録る形に戻して知らせる
         if s.running, settings.cinematicRefocus, !s.cinematicRefocusAvailable {
             settings.cinematicRefocus = false
-            show(notice: "あとからピント直しは使えません。ぼかして録ります")
+            show(notice: "「撮影後にピントを変更」は使えません。背景をぼかして録画します")
             applyConfig()
         }
         // ポートレートを使えない機種（奥行きを取れるカメラが無い）と分かったら、写真に戻す（F19：出せないものは出さない）
         if s.running, settings.portrait, !s.portraitAvailable {
             settings.portrait = false
             // 黙って写真に戻さない（シネマティックと同じ。D9）
-            if s.mode == .photo { show(notice: "ポートレートを使えません。ふつうの写真にします") }
+            if s.mode == .photo { show(notice: "ポートレートを使えません。通常の写真にします") }
             if s.mode == .photo { applyConfig() }
         }
         // ポートレートの 48MP を撮れないカメラでは（奥行きつきの 48MP のフォーマットが無い・断られた）、12MP で撮って知らせる（D8）。
@@ -1372,7 +1372,7 @@ final class CameraModel {
                 sideFallbackNoted = true
                 // 何が使えないのかを名前で伝える（ポートレート・シネマティック）
                 let feature = s.cinematic ? "シネマティック" : "ポートレート"
-                show(notice: s.front ? "\(feature)は、前のカメラで撮ります" : "\(feature)は、後ろのカメラで撮ります")
+                show(notice: s.front ? "\(feature)は、前面カメラで撮ります" : "\(feature)は、背面カメラで撮ります")
             } else if !fellBack {
                 sideFallbackNoted = false
             }
@@ -1503,7 +1503,7 @@ final class CameraModel {
 
     // MARK: - モード・記録形式（F2・F3）
 
-    /// ビデオの種類（ふつう・スロー・タイムラプス・空間ビデオ・シネマティック。F13）。記録形式のシートの「種類」から（B1。以前はモードの列にあった）
+    /// ビデオの種類（通常・スロー・タイムラプス・空間ビデオ・シネマティック。F13）。記録形式のシートの「種類」から（B1。以前はモードの列にあった）
     func setVideoKind(_ k: VideoKind) {
         guard Experimental.enabled || k != .timelapse else { return }
         guard !cam.recording, !recordBusy, !(settings.mode == .video && settings.videoKind == k) else { return }
@@ -1515,13 +1515,13 @@ final class CameraModel {
         }
     }
 
-    /// モードの列の「ビデオ」。ビデオのモードでもう一度押したときは、スローなどをやめてふつうのビデオに戻す
+    /// モードの列の「ビデオ」。ビデオのモードでもう一度押したときは、スローなどをやめて通常のビデオに戻す
     func setVideo() {
         guard settings.mode == .video else { return setMode(.video) }
         guard !cam.recording, !recordBusy, settings.videoKind != .normal else { return }
         let was = settings.videoKind.kindName
         setVideoKind(.normal)
-        show(notice: "\(was)をやめて、ふつうのビデオに戻しました")
+        show(notice: "\(was)をやめて、通常のビデオに戻しました")
     }
 
     func setMode(_ m: CaptureMode) {
@@ -1805,7 +1805,7 @@ final class CameraModel {
         }
     }
 
-    /// カメラごとの同時撮影（F68）：いま動いているカメラの最後のコマを 1 枚ずつ HEIF にし、ふつうの写真と同じ仕上げ（写り・縦横比・撮影場所）で保存する。
+    /// カメラごとの同時撮影（F68）：いま動いているカメラの最後のコマを 1 枚ずつ HEIF にし、通常の写真と同じ仕上げ（写り・縦横比・撮影場所）で保存する。
     /// 写真の出力は使わない（コマから作るので、シャッターの音の決まりに関わらない）
     private func takeQuadPhoto() {
         // 何枚になるかはコマを読んでから分かるので、まず 1 つ数えておき、届いた枚数に合わせて直す
@@ -1897,7 +1897,7 @@ final class CameraModel {
 
     /// コマから写真を作る撮り方の名前（記録形式のシートと説明に出す）。使っていなければ nil
     var framePhotoName: String? {
-        if nightOn { return "夜（重ね撮り）" }
+        if nightOn { return "ナイトモード" }
         if longExposureOn { return "長時間露光" }
         if bestShotOn { return "ベストショット" }
         if panoramaOn { return "パノラマ" }
@@ -2446,7 +2446,7 @@ final class CameraModel {
                 return
             }
         }
-        // スレートとタイムコード（F35）をファイルに入れる（プロのふつうのビデオ）
+        // スレートとタイムコード（F35）をファイルに入れる（プロの通常のビデオ）
         if proVideo && !dualRunning { engine.setNextMetadata(recordMetadata()) }
         // 録画の決まり（F37）：録画を始めたら色を固定する・コマが落ちたときの動き
         if dualRunning {
@@ -2473,7 +2473,7 @@ final class CameraModel {
         })
     }
 
-    /// 録画の一時停止・再開（F58）。止められる録画（MovieFileOutput のふつうのビデオ）のときだけ
+    /// 録画の一時停止・再開（F58）。止められる録画（MovieFileOutput の通常のビデオ）のときだけ
     func toggleRecordPause() {
         guard cam.recording, cam.recordPausable, !dualRunning else { return }
         // 再開する側では録画が動き出すので震わせない。止める側も、止まりきる前の音が入りうるので震わせない（S3）
@@ -2549,7 +2549,7 @@ final class CameraModel {
             var saved = false
             var extra: [String] = []
             if proVideo && !dualRunning {
-                // プロのふつうのビデオ（F35）：ファイル名・保存先・プロキシ・スレート
+                // プロの通常のビデオ（F35）：ファイル名・保存先・プロキシ・スレート
                 (saved, extra) = await finishProTake(url, seconds: takeSeconds, reason: note)
             } else {
                 do {
@@ -2674,7 +2674,7 @@ final class CameraModel {
     /// 電池の残り（F37）。読めない（-1）ときは出さない
     private func updateBattery() {
         let level = UIDevice.current.batteryLevel
-        batteryText = level >= 0 ? "電池 \(Int((level * 100).rounded()))%" : nil
+        batteryText = level >= 0 ? "バッテリー \(Int((level * 100).rounded()))%" : nil
     }
 
     /// 録画中、ファイルの増え方から録れる残りの時間を見積もり、少なければ注意を出す
@@ -2776,7 +2776,7 @@ final class CameraModel {
         if dualRunning || framePathRecording { return true }
         // 無音の備え（F69）：写真もコマの出力から作る
         if SilentFallback.framesOnly { return cam.frameStill }
-        // 写真の出力で撮るのは、無音を確かめた録り方（MovieFileOutput の SDR・60fps まで・ProRes でない・ふつうのビデオ）のときだけ（S1）
+        // 写真の出力で撮るのは、無音を確かめた録り方（MovieFileOutput の SDR・60fps まで・ProRes でない・通常のビデオ）のときだけ（S1）
         return photoOutputStillSafe
     }
 
@@ -2809,7 +2809,7 @@ final class CameraModel {
                 guard let self else { return }
                 guard let data else {
                     self.inFlight -= 1
-                    self.show(failure: "静止画を撮れませんでした")
+                    self.show(failure: "写真を撮れませんでした")
                     return
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
@@ -2828,7 +2828,7 @@ final class CameraModel {
                 guard let self else { return }
                 guard let data else {
                     self.inFlight -= 1
-                    self.show(failure: "静止画を撮れませんでした")
+                    self.show(failure: "写真を撮れませんでした")
                     return
                 }
                 var photo = CapturedPhoto(data: data, isProxy: false)
@@ -3133,7 +3133,7 @@ final class CameraModel {
         // （エンジンも、いま動いている側の反対を選ぶ）
         settings.front = !cam.front
         if settings.mode == .photo, settings.panorama {
-            show(notice: settings.front ? "パノラマは後ろのカメラだけで撮れます。前ではふつうの写真になります" : "パノラマに戻りました")
+            show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前では通常の写真になります" : "パノラマに戻りました")
         }
         beginSwitch(flip: true)
         engine.switchCamera()
@@ -3203,7 +3203,7 @@ struct SubjectBox: Identifiable, Equatable {
 // MARK: - App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）
 
 extension CameraModel {
-    /// カメラを動かさずに、決めた状態を画面に出す。値は Pro の機種の背面カメラでふつうに出るもの。モードは ShizukaCameraApp.init で決めてある
+    /// カメラを動かさずに、決めた状態を画面に出す。値は Pro の機種の背面カメラで通常に出るもの。モードは ShizukaCameraApp.init で決めてある
     func applyStoreDemo(_ scene: Int) {
         permission = .allowed
         var s = CameraState()

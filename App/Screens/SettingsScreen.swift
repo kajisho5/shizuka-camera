@@ -83,7 +83,7 @@ struct SettingsScreen: View {
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "設定を検索")
             .confirmationDialog("設定を最初に戻しますか？", isPresented: $confirmReset, titleVisibility: .visible) {
-                Button("最初に戻す", role: .destructive) { resetSettings?() }
+                Button("リセット", role: .destructive) { resetSettings?() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
                 Text(Experimental.naming("読み込んだ LUT、プリセット、スレートと通しのタイムコード、ロック中に撮った写真とビデオは消えません。", "ロック中に撮った写真とビデオは消えません。"))
@@ -121,7 +121,7 @@ extension SettingsScreen {
 
     /// 「写真の解像度」の説明。ProRAW では、ここで選んだ大きさで撮らないことを書く（T8）。プロのあいだは行ごと出さない
     private var photoResolutionNote: String {
-        var text = "後ろのカメラの写真の大きさです。記録形式のボタンからも変えられます。"
+        var text = "背面カメラの写真の画像サイズです。記録形式のボタンからも変えられます。"
         if settings.raw {
             text += settings.photoResolution == .mp48
                 ? "ProRAW は 48MP で撮ります（2 倍などに寄せると小さくなります）。"
@@ -209,7 +209,7 @@ extension SettingsScreen {
                 .id(SettingsRow.photoResolution.rawValue)
             }
             SettingToggle(row: .mirrorFront, ctx: ctx,
-                          detail: "オンは画面で見たまま（鏡の向き）、オフは実際の左右で、前のカメラの写真とビデオを保存します。",
+                          detail: "オンでは画面で見たとおりに、オフでは左右を反転せずに保存します。写真とビデオに適用します。",
                           isOn: $settings.mirrorFront)
                 .id(SettingsRow.mirrorFront.rawValue)
             if ctx.shows(.contentAware) {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// S-12 構図の線と枠（F32。design-spec §9）。設定の「画面の表示」から開く。変えた設定はすぐに効く。
-/// 2026-12-14 に分けた（docs/07 の B6）：この画面は「線を表示」（いままでの「グリッド」の値）・線の色・線の濃さと、
+/// 2026-12-14 に分けた（docs/07 の B6）：この画面は「グリッドを表示」（いままでの「グリッド」の値）・線の色・線の濃さと、
 /// 「線」（13 種類）・「枠と SNS の目安」（なし＋枠 8 種類＋SNS の目安 3 種類）への入口。SNS の目安が長い一覧の底に埋もれないようにした。
 /// 枠と SNS の目安は合わせて 1 つだけ選ぶ。構図のアドバイスは「画面の表示」へ移した。
 struct GuideSettingsScreen: View {
@@ -68,12 +68,12 @@ struct GuideLineListScreen: View {
                 Text("1 つ選ぶ")
             } footer: {
                 if !settings.grid {
-                    Text("「線を表示」がオフなので、選んだ線は出ません。")
+                    Text("「グリッドを表示」がオフなので、選んだ線は出ません。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
         }
-        .navigationTitle("構図の線")
+        .navigationTitle("グリッド")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(GuideChangeSync(settings: settings))
     }

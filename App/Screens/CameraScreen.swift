@@ -505,7 +505,7 @@ struct CameraScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("縦横比")
-        .accessibilityValue(settings.aspect == .r4x3 ? "元のまま、4:3" : settings.aspect.rawValue)
+        .accessibilityValue(settings.aspect == .r4x3 ? "標準、4:3" : settings.aspect.rawValue)
         .accessibilityAdjustableAction { dir in
             let all = AspectRatio.allCases
             guard let i = all.firstIndex(of: settings.aspect) else { return }
@@ -549,7 +549,7 @@ struct CameraScreen: View {
         if !isVideo, let film = model.filmPhotoLabel { return film }
         // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する
         if !isVideo && model.framePhotoOn {
-            let name = model.nightOn ? "夜" : model.framePhotoName ?? ""
+            let name = model.nightOn ? "ナイト" : model.framePhotoName ?? ""
             let w = model.cam.nightWidth, h = model.cam.nightHeight
             guard w > 0, h > 0 else { return name }
             return "\(name) \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"
@@ -1465,10 +1465,10 @@ struct CameraScreen: View {
     /// 画面のボケは粗い奥行きで計算した目安で、撮った写真とは境目が少し違う（docs/02 F19）。出せないときは理由を添える
     private var portraitHint: String? {
         guard model.cam.portrait, model.cam.running, model.countdown == nil else { return nil }
-        if !model.cam.depth { return "奥行きを取れません。ボケなしで撮ります" }
+        if !model.cam.depth { return "奥行きを測れないため、背景はぼけません" }
         if !model.lookAllowed || model.lookSelection.lens == nil { return "「写り」でレンズを選ぶと、背景がぼけます" }
         switch model.cam.bokehPreview {
-        case .on: return "画面のボケは目安です"
+        case .on: return "プレビューのボケは目安です"
         case .hot, .slow, .noDepth, .none, .failed: return "撮ると背景がぼけます"
         }
     }
@@ -1477,17 +1477,17 @@ struct CameraScreen: View {
     private var bokehPreviewNote: String? {
         guard model.lookSelection.lens != nil else { return "レンズを選ぶと、背景がぼけます" }
         switch model.cam.bokehPreview {
-        case .on: return "画面のボケは目安で、写真では境目が細かくなります"
-        case .hot: return "熱いので、ボケは画面に出しません（写真には付きます）"
-        case .slow: return "重いので、ボケは画面に出しません（写真には付きます）"
-        case .noDepth: return "画面のボケは、奥行きが届くと出ます（写真には付きます）"
-        case .none, .failed: return "ボケは画面に出ません（写真には付きます）"
+        case .on: return "プレビューのボケは目安です。写真では境目がより正確になります"
+        case .hot: return "iPhone が熱いため、プレビューではぼけませんが、写真ではぼけます"
+        case .slow: return "プレビューではぼけませんが、写真ではぼけます"
+        case .noDepth: return "プレビューではぼけませんが、写真ではぼけます"
+        case .none, .failed: return "プレビューではぼけませんが、写真ではぼけます"
         }
     }
 
     /// 帯の「レンズ」の説明に添える文（背景のボケが付かない撮り方のとき）
     private var lensNote: String? {
-        if model.cam.portrait { return model.cam.depth ? bokehPreviewNote : "奥行きを取れないので、背景のボケは付きません" }
+        if model.cam.portrait { return model.cam.depth ? bokehPreviewNote : "奥行きを測れないため、背景はぼけません" }
         if model.cam.cinematic {
             // ボケの形はカメラが決める（レンズごとの形にはならない）。量だけがレンズの絞り値で変わる
             guard let f = model.cam.cinematicAperture else { return "背景のボケの量は、この機種では変えられません" }
@@ -1676,7 +1676,7 @@ struct CameraScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("前後を入れ替え")
-                .accessibilityValue(model.dualSwapped ? "大きい画面は前のカメラ" : "大きい画面は後ろのカメラ")
+                .accessibilityValue(model.dualSwapped ? "大きい画面は前面カメラ" : "大きい画面は背面カメラ")
                 .accessibilityShowsLargeContentViewer { Label("前後を入れ替え", systemImage: "rectangle.2.swap") }
             } else if model.cam.recording {
                 // 録画中は「画面を暗くする」（F33。カメラ切替の場所）。プロのときだけ出す：
@@ -1703,7 +1703,7 @@ struct CameraScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("カメラを切り替え")
-                .accessibilityValue(model.cam.front ? "前のカメラ" : "後ろのカメラ")
+                .accessibilityValue(model.cam.front ? "前面カメラ" : "背面カメラ")
                 .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }
             } else {
                 Color.clear.frame(width: 48, height: 48)
@@ -2360,8 +2360,8 @@ private struct StillButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel("静止画を撮る")
-        .accessibilityShowsLargeContentViewer { Label("静止画を撮る", systemImage: "circle") }
+        .accessibilityLabel("写真を撮る")
+        .accessibilityShowsLargeContentViewer { Label("写真を撮る", systemImage: "circle") }
     }
 }
 
@@ -2722,7 +2722,7 @@ private struct PiPHandle: View {
             }
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(swapped ? "後ろのカメラ" : "前のカメラ")
+            .accessibilityLabel(swapped ? "背面カメラ" : "前面カメラ")
             .accessibilityValue(spot.name)
             .accessibilityHint("ダブルタップで位置と大きさを選びます")
             .accessibilityAction { choosing = true }

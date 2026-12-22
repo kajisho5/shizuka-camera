@@ -87,7 +87,7 @@ enum StackPlan: Equatable, Sendable {
     /// 知らせに使う名前
     var name: String {
         switch self {
-        case .night: return "夜（重ね撮り）"
+        case .night: return "ナイトモード"
         case .astro: return "星空"
         case .longExposure: return "長時間露光"
         }
@@ -633,7 +633,9 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private func fail(_ job: Job, _ message: String) {
         guard self.job === job else { return }
         self.job = nil
-        job.finished(.failure(message))
+        // 細かい理由は記録にだけ残す（画面では直しようがない言葉のため）
+        AppLog.note("重ね撮りの失敗：\(message)")
+        job.finished(.failure("撮影できませんでした。もう一度お試しください"))
     }
 
     /// 集め終わった（枚数に届いたか、時間の上限）。足りていれば仕上げて渡す
@@ -643,8 +645,8 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard job.frames >= Self.minFrames, let acc = job.acc, let k = NightKernels.shared else {
             self.job = nil
             let message = job.frames == 0 && job.skipped == 0
-                ? "コマを受け取れませんでした。もう一度試してください"
-                : "揺れが大きく、重ねられるコマが足りませんでした（\(job.frames) 枚）。端末を固定して試してください"
+                ? "撮影できませんでした。もう一度お試しください"
+                : "揺れが大きく、合成できませんでした。iPhone を固定してお試しください"
             job.finished(.failure(message))
             return
         }

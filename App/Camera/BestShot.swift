@@ -121,7 +121,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 return
             }
             guard let now = self.lastSeen else {
-                finished(.failure("コマを受け取れていません。もう一度試してください"))
+                finished(.failure("準備中です。もう一度お試しください"))
                 return
             }
             let id = self.nextPendingID
@@ -135,7 +135,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 self.ring.removeAll()
                 self.lastKept = -Double.infinity
                 guard !candidates.isEmpty else {
-                    p.finished(.failure("コマが届かなくなったので、ベストショットをやめました"))
+                    p.finished(.failure("映像が途切れたため、ベストショットを中止しました"))
                     return
                 }
                 self.busy = true
@@ -266,7 +266,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     /// いちばん良いコマを選んで HEIF にする
     private func pick(_ candidates: [Kept], shutter: Double) -> BestShotResult {
-        guard !candidates.isEmpty else { return .failure("コマを受け取れませんでした。もう一度試してください") }
+        guard !candidates.isEmpty else { return .failure("撮影できませんでした。もう一度お試しください") }
         // 顔の写りの良さ（VNDetectFaceCaptureQualityRequest。iOS 13〜。0〜1 で、同じ人のコマどうしを比べるための値と Apple の説明）
         // https://developer.apple.com/documentation/vision/vndetectfacecapturequalityrequest
         var scored = candidates.map { Scored(kept: $0, faceQuality: nil) }
@@ -283,19 +283,19 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             // 顔が写っているコマがあれば、顔の写りを重く見る（顔が無いコマは顔の点が 0）
             return 0.6 * (s.faceQuality ?? 0) + 0.4 * sharp + nearness
         }
-        guard let best = scored.max(by: { total($0) < total($1) }) else { return .failure("コマを選べませんでした") }
+        guard let best = scored.max(by: { total($0) < total($1) }) else { return .failure("撮影できませんでした。もう一度お試しください") }
         var image = CIImage(cvPixelBuffer: best.kept.buffer)
         let long = max(image.extent.width, image.extent.height)
         if long > CGFloat(Self.maxLongSide) {
-            guard let scaled = LookRender.scaled(image, by: Double(CGFloat(Self.maxLongSide) / long)) else { return .failure("コマを縮められませんでした") }
+            guard let scaled = LookRender.scaled(image, by: Double(CGFloat(Self.maxLongSide) / long)) else { return .failure("撮影できませんでした。もう一度お試しください") }
             image = scaled
         }
         let rect = image.extent.integral
         // アルファの面を持たない画像で書く（A10）
         guard let cg = OpaqueImage.cgImage(image, from: rect, context: context, colorSpace: Self.displayP3) else {
-            return .failure("選んだコマを仕上げられませんでした")
+            return .failure("写真を保存できませんでした。もう一度お試しください")
         }
-        guard let data = NightStacker.heif(cg) else { return .failure("選んだコマを HEIF にできませんでした") }
+        guard let data = NightStacker.heif(cg) else { return .failure("写真を保存できませんでした。もう一度お試しください") }
         return .done(CapturedPhoto(data: data, isProxy: false), candidates: candidates.count, faces: anyFaces)
     }
 

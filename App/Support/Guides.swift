@@ -269,8 +269,8 @@ enum GuideFrame: String, CaseIterable, Identifiable {
         case .cinema: return "2.39:1"
         case .inner: return "93% と 90% の二重の枠"
         case .safe: return Experimental.naming("点線の枠。大きさは 5〜100%（プロの表示の帯で変える）", "画面の少し内側に点線の枠")
-        case .tiktok, .shorts: return "ビデオで、文字やボタンに隠れやすい所（公式の型紙の値）"
-        case .reels: return "ビデオで、文字やボタンに隠れやすい所（広く使われている目安）"
+        case .tiktok, .shorts: return "ビデオで、文字やボタンに隠れやすい所（サービス公式の目安）"
+        case .reels: return "ビデオで、文字やボタンに隠れやすい所（一般的な目安）"
         }
     }
 

@@ -13,7 +13,7 @@ struct LookButton: View {
 
     private var summary: String {
         if look.isEmpty { return "なし" }
-        var parts = ["本体 \(look.body?.name ?? "なし")", "レンズ \(look.lens?.name ?? "なし")"]
+        var parts = ["カメラ \(look.body?.name ?? "なし")", "レンズ \(look.lens?.name ?? "なし")"]
         // レンズ（計算）F71 の絞り
         if let f = look.aperture { parts.append("絞り " + LookStrip.fSpoken(f)) }
         // 日付は 80年代風・90年代風・平成デジカメ風のときだけ添える（F20）
@@ -132,8 +132,8 @@ struct LookStrip: View {
     private var line: String {
         if let note { return note }
         // 選んであるが休んでいる写り（A5）。あとで勝手に戻るように見えないよう、理由を出す
-        if lensSide, let r = restingLens { return "「\(r.look.name)」は選んだままですが、いまは休みです。\(r.why)" }
-        if !lensSide, let r = restingBody { return "「\(r.look.name)」は選んだままですが、いまは休みです。\(r.why)" }
+        if lensSide, let r = restingLens { return "「\(r.look.name)」は、この撮影では使えません（選択は残っています）。\(r.why)" }
+        if !lensSide, let r = restingBody { return "「\(r.look.name)」は、この撮影では使えません（選択は残っています）。\(r.why)" }
         if let sideBlocked { return sideBlocked }
         if lensSide {
             // レンズ（計算）F71 のプレビューは近似（撮ったあとに光線を追った表で計算する）
@@ -142,7 +142,7 @@ struct LookStrip: View {
         }
         // フィルム（F70）のプレビューは、撮ったあとの現像の目安（画面のコマから計算するため）
         if let b = look.body, b.film != nil { return b.detail + "。プレビューは目安です" }
-        return look.body?.detail ?? "本体の写りを当てません"
+        return look.body?.detail ?? "カメラの写りを当てません"
     }
 
     /// 日付の切り替えを出すか（本体の側で、80年代風・90年代風・平成デジカメ風を選んでいるとき）
@@ -174,18 +174,18 @@ struct LookStrip: View {
     private var topRow: some View {
         HStack(spacing: 8) {
             StripSwitch<Bool>(label: "写りの種類",
-                        items: [.init(value: false, title: "本体", marked: chosenBody != nil),
+                        items: [.init(value: false, title: "カメラ", marked: chosenBody != nil),
                                 .init(value: true, title: "レンズ", marked: chosenLens != nil)],
                         selection: $lensSide)
             if lensSide {
                 if showsComputed {
                     StripSwitch<LensGroup>(label: "レンズの並び",
-                                items: [.init(value: .effect, title: "ふつう", marked: chosenLens != nil && chosenLens?.computed == nil),
+                                items: [.init(value: .effect, title: "通常", marked: chosenLens != nil && chosenLens?.computed == nil),
                                         .init(value: .computed, title: "計算", marked: chosenLens?.computed != nil)],
                                 selection: Binding(get: { lensGroup }, set: { lensGroupChoice = $0; note = nil }))
                 }
             } else {
-                StripSwitch<BodyGroup>(label: "本体の並び", items: bodyGroupItems,
+                StripSwitch<BodyGroup>(label: "カメラの並び", items: bodyGroupItems,
                             selection: Binding(get: { bodyGroup }, set: { bodyGroupChoice = $0; note = nil }))
             }
             Spacer(minLength: 0)
@@ -206,7 +206,7 @@ struct LookStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("すべて外す")
-                .accessibilityHint("本体とレンズの写りを、どちらも「なし」にします")
+                .accessibilityHint("カメラとレンズの写りを、どちらも「なし」にします")
                 .accessibilityShowsLargeContentViewer { Text("すべて外す") }
             }
         }
@@ -266,7 +266,7 @@ struct LookStrip: View {
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .bottom, spacing: Self.spacing) {
-                    sample(name: "なし", detail: "本体の写りを当てません", on: look.body == nil && restingBody == nil, action: { pick(nil) }) { NoneFigure() }
+                    sample(name: "なし", detail: "カメラの写りを当てません", on: look.body == nil && restingBody == nil, action: { pick(nil) }) { NoneFigure() }
                         .id(Self.noneID)
                     switch group {
                     case .now:
@@ -334,7 +334,7 @@ struct LookStrip: View {
                     Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
                         .tint(Theme.ink)
                         .frame(width: 104)
-                        .accessibilityLabel(lensSide ? "レンズの強さ" : "本体の強さ")
+                        .accessibilityLabel(lensSide ? "レンズの強さ" : "カメラの強さ")
                         .accessibilityValue("\(Int((strength * 100).rounded()))%")
                     Text("\(Int((strength * 100).rounded()))%")
                         .font(.footnote.monospacedDigit())
@@ -459,7 +459,7 @@ struct LookStrip: View {
         .buttonStyle(.plain)
         .disabled(off != nil && !explain)
         .accessibilityLabel(name + "。" + detail)
-        .accessibilityValue((resting ? "選んでありますが、いまは休みです。" : "") + (off.map { "使用できません。" + $0 } ?? ""))
+        .accessibilityValue((resting ? "この撮影では使えません。選択は残っています。" : "") + (off.map { "使用できません。" + $0 } ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text(name + "\n" + detail)
@@ -1046,7 +1046,7 @@ struct LensFigure: View {
 struct LookListScreen: View {
     var body: some View {
         List {
-            Section("本体（色・明暗・粒・輪郭）") {
+            Section("カメラ（色・コントラスト・粒子・シャープネス）") {
                 ForEach(BodyLook.current) { b in
                     row(name: b.name, detail: b.detail) { BodyFigure(look: b) }
                 }
@@ -1056,9 +1056,9 @@ struct LookListScreen: View {
                     row(name: l.name, detail: l.detail) { LensFigure(lens: l) }
                 }
             } header: {
-                Text("レンズ（ボケ・四隅の暗さ・ゆがみ・にじみ）")
+                Text("レンズ（ボケ・周辺減光・ゆがみ・にじみ）")
             } footer: {
-                Text("特徴をまねた疑似の効果です。実際のカメラやレンズと同じ写りにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・ProRes Log・書類では使えません。ビデオは SDR で録り、30fps までです。前後同時撮影では本体だけ使えます。背景のボケは「ポートレート」で撮った写真に付きます。")
+                Text("カメラやレンズの特徴に似せた効果です。実物と同じにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・ProRes Log・書類では使えません。\nビデオは SDR・30fps までです。\n同時撮影ではカメラの写りだけ使えます。\n背景のボケは「ポートレート」で撮った写真に付きます。")
                     .foregroundStyle(Theme.secondaryText)
             }
             // 年代（F20）。見るだけ
@@ -1067,9 +1067,9 @@ struct LookListScreen: View {
                     row(name: b.name, detail: b.detail) { BodyFigure(look: b) }
                 }
             } header: {
-                Text("年代（色・粒・画質・日付）")
+                Text("年代（色・粒子・画質・日付）")
             } footer: {
-                Text("年代の写りは「本体」の 1 つです。いまの本体とは同時に選べません。\(Experimental.naming("レンズと LUT とは", "レンズとは"))重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
+                Text("年代の写りは「カメラ」の 1 つです。ほかのカメラとは同時に選べません。\(Experimental.naming("レンズと LUT とは", "レンズとは"))重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
                     .foregroundStyle(Theme.secondaryText)
             }
             // レンズ（計算）F71。見るだけ。実機で確かめるまで Experimental.enabled のときだけ出す
@@ -1094,7 +1094,7 @@ struct LookListScreen: View {
                 } header: {
                     Text("フィルム（ProRAW から現像）")
                 } footer: {
-                    Text("撮った ProRAW の光をフィルムに当てたとして、ネガ（またはリバーサル）を計算で作り、スキャナーのように読んで HEIF で保存します。数値はフィルムの種類の性質に似せた近似で、実在のフィルムと同じ写りにはなりません。\n写真だけで使えます。ProRAW を撮れる機種の後ろのカメラだけです。ポートレート・同時撮影・LUT・連写とは組めません。レンズの写り（ボケ以外）は重ねられます。プレビューは目安です。")
+                    Text("撮った ProRAW の光をフィルムに当てたとして、ネガ（またはリバーサル）を計算で作り、スキャナーのように読んで HEIF で保存します。数値はフィルムの種類の性質に似せた近似で、実在のフィルムと同じ写りにはなりません。\n写真だけで使えます。ProRAW を撮れる機種の背面カメラだけです。ポートレート・同時撮影・LUT・連写とは組めません。レンズの写り（ボケ以外）は重ねられます。プレビューは目安です。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }

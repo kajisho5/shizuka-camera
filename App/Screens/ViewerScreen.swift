@@ -71,7 +71,7 @@ struct ViewerScreen: View {
         .alert("共有できませんでした", isPresented: $shareFailed) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("この写真・ビデオを書き出せませんでした（端末にまだ読み込まれていない、空き容量が足りないなど）。写真アプリからも共有できます。")
+            Text("この写真・ビデオを書き出せませんでした（iPhone にまだ読み込まれていない、空き容量が足りないなど）。写真アプリからも共有できます。")
         }
     }
 
@@ -617,7 +617,7 @@ private struct InfoSheet: View {
         NavigationStack {
             List {
                 LabeledContent("日時", value: ViewerScreen.dayText(asset.creationDate) + " " + ViewerScreen.clock(asset.creationDate))
-                LabeledContent("寸法", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                LabeledContent("画像サイズ", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
                 if asset.mediaType == .video {
                     LabeledContent("長さ", value: ViewerScreen.durationText(asset.duration))
                 }
