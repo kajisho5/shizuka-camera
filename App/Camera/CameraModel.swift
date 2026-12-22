@@ -722,8 +722,18 @@ final class CameraModel {
         }
     }
 
-    /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮り方は変えない（記録形式のシートで選ぶ）
+    /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮り方は変えない（記録形式のシートで選ぶ）。
+    /// 写真のモードでもう一度押したときは、パノラマをやめてふつうの写真に戻す（押しても何も起きなかったため。2026-12-22）
     func setPhoto() {
+        if !cam.recording, panoramaStatus == nil, settings.mode == .photo, !settings.portrait, settings.panorama {
+            guard !photosPending() else { return }
+            settings.panorama = false
+            cancelCountdown()
+            focusPoint = nil
+            applyConfig()
+            show(notice: "パノラマをやめて、ふつうの写真に戻しました")
+            return
+        }
         guard !cam.recording, panoramaStatus == nil, !(settings.mode == .photo && !settings.portrait) else { return }
         // setPortrait と同じ（D5）
         guard !photosPending() else { return }
@@ -838,12 +848,46 @@ final class CameraModel {
         if quadRunning { startDual() }
     }
 
+    /// 写真の「同時」を入れる前の撮り方・形式。やめたときに戻す
+    private struct BeforeDual {
+        let raw, proBayer, burst, bracket, night, longExposure, bestShot, allLenses: Bool
+
+        /// 休ませるものの名前（知らせに出す）
+        var names: [String] {
+            [(raw, "ProRAW"), (burst, "連写"), (bracket, "ブラケット"), (night, "夜"), (longExposure, "長時間露光"),
+             (bestShot, "ベストショット"), (allLenses, "全レンズ")].filter(\.0).map(\.1)
+        }
+    }
+
+    @ObservationIgnored private var beforeDual: BeforeDual?
+
+    private func rememberBeforeDual() {
+        beforeDual = BeforeDual(raw: settings.raw, proBayer: settings.proBayer, burst: settings.burst, bracket: settings.bracket,
+                                night: settings.night, longExposure: settings.longExposure, bestShot: settings.bestShot,
+                                allLenses: settings.allLenses)
+    }
+
+    /// 同時をやめた（動かせずに戻ったときも）：入れる前の撮り方・形式に戻す
+    private func restoreBeforeDual() {
+        guard let b = beforeDual else { return }
+        beforeDual = nil
+        settings.raw = b.raw
+        settings.proBayer = b.proBayer
+        settings.burst = b.burst
+        settings.bracket = b.bracket
+        settings.night = b.night
+        settings.longExposure = b.longExposure
+        settings.bestShot = b.bestShot
+        settings.allLenses = b.allLenses
+    }
+
     func toggleDual() {
         // 録画を始める・止める途中（recordBusy）も組み直さない（B3）
         guard dualAvailable, !cam.recording, !recordBusy else { return }
         if settings.mode == .photo {
             settings.dualPhoto.toggle()
             if settings.dualPhoto {
+                rememberBeforeDual()
                 // 写真の同時撮影（F48）は合成したコマから HEIF を作るので、いっしょに使えない撮り方・形式を外す
                 // （解像度の設定は変えずに覚えておき、同時をやめると元に戻る）
                 settings.raw = false
@@ -855,7 +899,15 @@ final class CameraModel {
                 settings.bestShot = false
                 settings.allLenses = false
                 // 使うカメラの選び方が分からないと言われた（2026-12-22）。動かなかったときは、その知らせに替わる
-                if quadAvailable { show(notice: "使うカメラは、左上の「HEIF」のボタンで選べます") }
+                let off = beforeDual?.names ?? []
+                let pause = off.isEmpty ? "" : "\(off.joined(separator: "・"))は、同時をやめるまで休みます"
+                if quadAvailable {
+                    show(notice: "使うカメラは、左上の「HEIF」のボタンで選べます" + (pause.isEmpty ? "" : "。" + pause), seconds: 6)
+                } else if !pause.isEmpty {
+                    show(notice: pause)
+                }
+            } else {
+                restoreBeforeDual()
             }
         } else {
             settings.dual.toggle()
@@ -955,7 +1007,10 @@ final class CameraModel {
                    mixAudio: settings.mixAudio, windNoise: settings.windNoise && MicRouter.isBuiltIn(mic)) { [weak self] why in
             guard let self else { return }
             self.show(notice: why)
-            if photo { self.settings.dualPhoto = false } else { self.settings.dual = false }
+            if photo {
+                self.settings.dualPhoto = false
+                self.restoreBeforeDual()
+            } else { self.settings.dual = false }
             self.syncBackend()
         }
     }
@@ -1458,6 +1513,15 @@ final class CameraModel {
         } else {
             setMode(.video)
         }
+    }
+
+    /// モードの列の「ビデオ」。ビデオのモードでもう一度押したときは、スローなどをやめてふつうのビデオに戻す
+    func setVideo() {
+        guard settings.mode == .video else { return setMode(.video) }
+        guard !cam.recording, !recordBusy, settings.videoKind != .normal else { return }
+        let was = settings.videoKind.kindName
+        setVideoKind(.normal)
+        show(notice: "\(was)をやめて、ふつうのビデオに戻しました")
     }
 
     func setMode(_ m: CaptureMode) {
@@ -2423,6 +2487,9 @@ final class CameraModel {
         let interval = settings.autoStill
         // あとからピント直しのシネマティック（F61）は、録画中の静止画を撮れない（写真の出力もコマの出力もつながない）
         // 写り・LUT を当てないシネマティック（D1）も撮れない（stillWhileRecordingAvailable と同じ）
+        if interval > 0, settings.videoKind != .timelapse, cam.cinematicRefocus || !stillWhileRecordingAvailable {
+            show(notice: "この記録形式では、録画中の写真は撮れません", seconds: 6)
+        }
         guard interval > 0, settings.videoKind != .timelapse, !cam.cinematicRefocus, stillWhileRecordingAvailable else { return }
         show(notice: interval < 60 ? "\(Int(interval)) 秒ごとに写真を撮ります" : "\(Int(interval / 60)) 分ごとに写真を撮ります")
         autoStillTask = Task { [weak self] in
@@ -2925,6 +2992,11 @@ final class CameraModel {
         guard !meterMode else { return }
         if !dragging {
             dragging = true
+            // 枠が出ていないと、変えた明るさの数字も見えない。真ん中に枠を出して数字を見せる（合わせる場所は変えない）
+            if focusPoint == nil, let b = previewLayer?.bounds, b.width > 0 {
+                focusPoint = CGPoint(x: b.midX, y: b.midY)
+                focusStamp = Date()
+            }
             dragStartBias = cam.exposureBias
         }
         let bias = dragStartBias - Float(dy / 150)
@@ -3060,6 +3132,9 @@ final class CameraModel {
         // 利用者が選んだ前後を覚える。ポートレート・シネマティックでは apply(_:) が前後を書き換えないので、ここで書く
         // （エンジンも、いま動いている側の反対を選ぶ）
         settings.front = !cam.front
+        if settings.mode == .photo, settings.panorama {
+            show(notice: settings.front ? "パノラマは後ろのカメラだけで撮れます。前ではふつうの写真になります" : "パノラマに戻りました")
+        }
         beginSwitch(flip: true)
         engine.switchCamera()
     }

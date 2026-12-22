@@ -51,7 +51,7 @@ struct DocumentReviewScreen: View {
                         Image(systemName: "xmark")
                     }
                     .accessibilityLabel("閉じる")
-                    .accessibilityHint("このまとめを終えて、ページを空にします")
+                    .accessibilityHint("PDF にしていないページがあれば、続けて撮るか削除するかを選びます")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(editing ? "完了" : "編集") {
@@ -61,12 +61,13 @@ struct DocumentReviewScreen: View {
                 }
             }
             .confirmationDialog("PDF にしていないページがあります", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("削除", role: .destructive) { finish() }
+                Button("カメラに戻って続けて撮る") { dismiss() }
+                Button("すべてのページを削除", role: .destructive) { finish() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
                 Text(doc.pages.allSatisfy(\.saved)
-                     ? "閉じると、このまとめのページは空になります。撮ったページは写真アプリに残ります。"
-                     : "閉じると、このまとめのページは空になります。写真アプリに保存できなかったページは残りません。")
+                     ? "続けて撮るときは、ページはこのまま残ります。削除しても、撮ったページは写真アプリに残ります。"
+                     : "続けて撮るときは、ページはこのまま残ります。削除すると、写真アプリに保存できなかったページは残りません。")
             }
             .alert(doc.problem ?? "", isPresented: Binding(get: { doc.problem != nil }, set: { if !$0 { doc.problem = nil } })) {
                 Button("OK", role: .cancel) { doc.problem = nil }
@@ -79,7 +80,8 @@ struct DocumentReviewScreen: View {
             // 共有のシートを閉じたら、一時フォルダに書き出した PDF を消す（ビューアの共有と同じ）
             .sheet(item: Binding(get: { shareURL.map { ShareTarget(url: $0) } }, set: { shareURL = $0?.url }),
                    onDismiss: removeSharedPDF) { target in
-                ActivitySheet(items: [target.url])
+                // 共有・保存まで終えたときだけ「PDF にした」とみなす（やめたときに、✕ で確認なしに消えないように）
+                ActivitySheet(items: [target.url]) { doc.exported = true }
             }
             .fullScreenCover(item: $editingPage, onDismiss: {
                 // 撮り直し：直す画面を閉じきってからカメラに戻る（次に撮った 1 枚をそのページと入れ替える）
@@ -252,7 +254,6 @@ struct DocumentReviewScreen: View {
             let url = try await Task.detached(priority: .userInitiated) {
                 try DocumentSession.makePDF(pages, name: name, searchable: searchable)
             }.value
-            doc.exported = true
             sharedPDF = url
             shareURL = url
         } catch {
@@ -297,8 +298,15 @@ private struct ShareTarget: Identifiable {
 
 private struct ActivitySheet: UIViewControllerRepresentable {
     let items: [Any]
+    /// 共有・保存を最後まで終えた（やめたときは呼ばない）
+    let completed: @MainActor () -> Void
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let completed = completed
+        vc.completionWithItemsHandler = { _, done, _, _ in
+            if done { Task { @MainActor in completed() } }
+        }
+        return vc
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

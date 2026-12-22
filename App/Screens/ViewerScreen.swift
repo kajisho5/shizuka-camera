@@ -185,7 +185,10 @@ struct ViewerScreen: View {
                     highlightText.toggle()
                 } label: {
                     Image(systemName: "text.viewfinder")
-                        .font(.title3)
+                        .font(.title3.weight(highlightText ? .bold : .regular))
+                        .foregroundStyle(highlightText ? Color(.systemBackground) : Color.primary)
+                        .padding(6)
+                        .background(Circle().fill(highlightText ? Color.primary : Color.clear))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(current?.mediaType != .image)
@@ -433,8 +436,17 @@ private struct AssetVideo: View {
                         .background(Circle().fill(Color.black.opacity(0.55)))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(failed ? "再生できませんでした" : "再生")
-                .disabled(failed)
+                .accessibilityLabel(failed ? "再生できませんでした。もう一度再生" : "再生")
+                if failed {
+                    Text("再生できませんでした。押すともう一度試します")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.7)))
+                        .offset(y: 64)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .task(id: asset.localIdentifier) {
@@ -451,6 +463,7 @@ private struct AssetVideo: View {
             failed = true
             return
         }
+        failed = false
         let p = AVPlayer(playerItem: item)
         player = p
         p.play()

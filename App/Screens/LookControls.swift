@@ -195,10 +195,12 @@ struct LookStrip: View {
                     chooseBody(nil)
                     chooseLens(nil)
                 } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 15, weight: .semibold))
+                    // 1 つ戻す印（↩）に見えていたので、文字にする（2026-12-22）
+                    Text("外す")
+                        .font(.footnote.weight(.semibold))
+                        .fixedSize()
                         .foregroundStyle(Theme.ink)
-                        .frame(width: 36, height: Self.rowHeight)
+                        .frame(height: Self.rowHeight)
                         .background(Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()))
                         .contentShape(Rectangle())
                 }

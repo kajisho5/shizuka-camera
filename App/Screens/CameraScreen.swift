@@ -722,7 +722,10 @@ struct CameraScreen: View {
                 PreviewView(
                     session: model.engine.session,
                     onLayer: { model.attach(previewLayer: $0) },
-                    onTap: { model.tap(at: $0, devicePoint: $1) },
+                    onTap: { p, device in
+                        // 写りの帯が開いているあいだのタップは、帯を閉じる（閉じ方が分からないため。2026-12-22）
+                        if lookOpen { lookOpen = false } else { model.tap(at: p, devicePoint: device) }
+                    },
                     onLongPress: { model.longPress(at: $0, devicePoint: $1) },
                     onVerticalDrag: { model.verticalDrag($0, ended: $1) },
                     onPinch: { model.pinch($0, at: $1, ended: $2) },
@@ -1386,6 +1389,8 @@ struct CameraScreen: View {
         if isDocument && model.doc.quad == nil { n.append(.docEmpty) }
         if model.cam.locked { n.append(.locked) }
         if magnify { n.append(.magnify) }
+        // 押した結果の知らせは、ほかの注意が 2 つ出ていても必ず見せる
+        if n.count > 2, let i = n.firstIndex(where: { if case .notice = $0 { true } else { false } }), i >= 2 { return [n[0], n[i]] }
         return Array(n.prefix(2))
     }
 
@@ -1433,7 +1438,7 @@ struct CameraScreen: View {
             chip(Text("紙を画面に入れてください"))
         case .locked:
             // おまかせはやさしい言葉、プロはカメラの用語（A21）
-            chip(Label(model.proActive ? "AE/AF ロック" : "ピントと明るさを固定", systemImage: "lock.fill"))
+            chip(Label("AE/AF ロック中・タップで解除", systemImage: "lock.fill"))
         case .magnify:
             chip(Text("拡大 3×"))
         }
@@ -1563,7 +1568,7 @@ struct CameraScreen: View {
             if !model.host.locked { modeLabel("書類", on: isDocument) { model.setMode(.document) } }
             modeLabel("写真", on: settings.mode == .photo && !model.portraitOn) { model.setPhoto() }
             // 種類（スローなど）は前に選んだまま（最後にシネマティックで終えた人は、ビデオの種類＝シネマティックで始まる）
-            modeLabel("ビデオ", on: isVideo) { model.setMode(.video) }
+            modeLabel("ビデオ", on: isVideo) { model.setVideo() }
             // ポートレート（F19）は奥行きを取れる機種だけ。ロック中の拡張では出さない
             if model.cam.portraitAvailable && !model.host.locked {
                 modeLabel("ポートレート", on: model.portraitOn) { model.setPortrait(true) }

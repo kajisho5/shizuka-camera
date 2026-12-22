@@ -85,7 +85,7 @@ struct DocumentEditScreen: View {
                 ToolbarItem(placement: .topBarLeading) {
                     // 四隅・向き・仕上げを変えていたら、捨ててよいかを確かめる（変えていなければすぐ閉じる）
                     Button("キャンセル") {
-                        if let page, page.edit != edit { confirmCancel = true } else { dismiss() }
+                        if let page, page.edit != edit || appliedToAll { confirmCancel = true } else { dismiss() }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -124,7 +124,7 @@ struct DocumentEditScreen: View {
                 Button("変更を捨てる", role: .destructive) { dismiss() }
                 Button("直しを続ける", role: .cancel) {}
             } message: {
-                Text("このページは開く前のままになります。")
+                Text(appliedToAll ? "このページも、ほかのページも、開く前のままになります。" : "このページは開く前のままになります。")
             }
         }
         .preferredColorScheme(.dark)
@@ -363,10 +363,9 @@ struct DocumentEditScreen: View {
                     }
                 }
             }
-            Button(appliedToAll ? "すべてのページに当てました" : "この仕上げをすべてのページに当てる") {
-                let filter = edit.filter
+            Button(appliedToAll ? "「完了」ですべてのページに当てます" : "この仕上げをすべてのページに当てる") {
+                // 当てるのは「完了」を押したとき（キャンセルで元のままに戻れるように）
                 appliedToAll = true
-                Task { await doc.applyFilterToAll(filter) }
             }
             .font(.subheadline)
             .frame(minHeight: 44)
@@ -408,7 +407,11 @@ struct DocumentEditScreen: View {
         let e = edit
         let id = pageID
         let session = doc
-        Task { await session.apply(e, to: id) }
+        let all = appliedToAll
+        Task {
+            await session.apply(e, to: id)
+            if all { await session.applyFilterToAll(e.filter) }
+        }
         dismiss()
     }
 
