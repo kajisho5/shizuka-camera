@@ -289,4 +289,6 @@ iOS 27 から、App Store の製品ページのいちばん上（ヘッダー）
 - App Store Connect に 1.0.2 が「提出準備中」である（2026-12-22 に確かめた）。ビルドは選ばれていない。このリポの作業では作っていない。1.0.2 のビルドを作る前に、project.yml の MARKETING_VERSION と store/metadata.json の whatsNew を直す。
 - サイトは「近日公開」をやめ、App Store へのリンクにした（site/src/build.py の STORE）。
 - TestFlight の落ちた報告は 3 件（2026-12-22）：2 件はビルド 46 の色温度の読み取りで、修正済み（CaptureEngine.temperatureAndTint）。1 件は Phase 0 の検証用アプリ（ビルド 5）。App Store から入れた人の落ちた報告は、ここでは見ていない。
-- 残り：同時撮影（DualCamera・QuadCamera）は縦持ちの角度を 90 と決め打ちしたまま（1 台のときは直した。P314 の近く）。実機で前のカメラの画が正しい向きか確かめてから直す。
+- 同時撮影の向き：DualCamera・QuadCamera は角度を 90 で頼むが、横長で届いたコマは DualCamera.upright が縦へ回す。
+  縦持ちの角度が 90 と 0 のカメラ、鏡のあり・なしの 4 通りを計算で確かめ、どれも正立した。コードは変えていない。
+  正方形のコマが届く場合は見分けられない。実機では確かめていない（docs/03 の P50）。
