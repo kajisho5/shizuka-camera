@@ -156,14 +156,16 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
         ) { [weak self] note in
             guard let self else { return }
-            let reset = (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+            let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
+            self.setStartError(error)
+            let reset = error?.code == .mediaServicesWereReset
             self.sessionQueue.async {
                 // 止まったら録画を閉じてそこまでを保存し、止まる前のコマを捨てる（L1）
                 if !self.session.isRunning { self.closeRecording(note: CaptureEngine.stoppedNote) }
                 // アプリが同時撮影を使っているときは 1 回だけ動かし直す（L4）
                 if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
                 self.state.running = self.session.isRunning
-                if !reset, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
+                if !reset, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
                 self.publish()
             }
         })
@@ -312,40 +314,23 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                failed: @escaping @MainActor (String) -> Void) {
         sessionQueue.async {
             self.wantsRunning = true
+            /// 始められなかった：動かし直しの対象から外して理由を返す
+            func giveUp(_ why: String) {
+                self.wantsRunning = false
+                Task { @MainActor in failed(why) }
+            }
             if !self.configured {
-                if let why = self.configure(photo: photo) {
-                    Task { @MainActor in failed(why) }
-                    return
-                }
+                if let why = self.configure() { return giveUp(why) }
                 self.configured = true
-            } else if self.configuredPhoto != photo {
-                guard let back = self.backDevice else {
-                    Task { @MainActor in failed("カメラをつなげませんでした") }
-                    return
-                }
-                self.session.beginConfiguration()
+            }
+            let refit = self.configuredPhoto != photo
+            if refit {
+                // 形式は止めてから選び直す（重い形式を試しているあいだに、動いているセッションがエラーで止まらないように）
+                if self.session.isRunning { self.session.stopRunning() }
                 if self.frontStale {
                     // カメラごとの同時撮影（F68）が前のカメラの形式を変えたので、1080p・30fps に戻す
                     self.frontStale = false
-                    if let front = self.devices.first(where: { $0.position == .front }), let fmt = Self.format(front) {
-                        do {
-                            try front.lockForConfiguration()
-                            front.activeFormat = fmt
-                            if front.isAutoVideoFrameRateEnabled { front.isAutoVideoFrameRateEnabled = false }
-                            let d = CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps))
-                            front.setFixedFrameDuration(d)
-                            front.unlockForConfiguration()
-                        } catch {
-                            AppLog.error("前のカメラを設定できませんでした", error)
-                            self.notice("前のカメラを設定できませんでした。")
-                        }
-                    }
-                }
-                let fitted = self.fitBackFormat(back, photo: photo)
-                self.session.commitConfiguration()
-                if !fitted {
-                    Task { @MainActor in failed(Self.costNote(photo: photo)) }
-                    return
+                    self.restoreFrontFormat()
                 }
             }
             self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
@@ -354,7 +339,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.windNoise = windNoise
             self.setAudio(withAudio)
             self.applyWindNoise()
-            if !self.session.isRunning { self.session.startRunning() }
+            // 音までつないだあとの負荷で形式を選ぶ（負荷はつないでいるもの全部で決まる）
+            if refit {
+                guard let back = self.backDevice else { return giveUp("カメラをつなげませんでした") }
+                guard self.fitBackFormat(back, photo: photo) else { return giveUp(Self.costNote(photo: photo)) }
+            }
+            if !self.session.isRunning { self.startWithFallback() }
             // 熱いあいだは下げたフレームレートのまま（C15）
             self.applyFrameRate()
             // 動かし直した（形式を当て直した）あとのコマだけを使う（C2）
@@ -362,10 +352,67 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.state.running = self.session.isRunning
             self.state.audio = self.micInput != nil
             self.state.mode = photo ? .photo : .video
+            if self.session.isRunning { self.state.interruption = nil }
             self.publish()
             if !self.session.isRunning {
-                Task { @MainActor in failed("前と後ろのカメラを同時に動かせませんでした") }
+                // 次に入れたときは、形式を選ぶ所からやり直す
+                self.configuredPhoto = nil
+                giveUp("前と後ろのカメラを同時に動かせませんでした" + self.startErrorNote())
             }
+        }
+    }
+
+    /// 動かす。始まらなければ、負荷が収まった次に軽い形式に替えて動かし直す（sessionQueue の上で）。
+    /// startRunning は始まるか失敗するまで戻らず、失敗は runtimeErrorNotification で届く（Apple の説明）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturesession/startrunning()
+    private func startWithFallback() {
+        setStartError(nil)
+        session.startRunning()
+        guard let back = backDevice, let photo = configuredPhoto else { return }
+        while !session.isRunning, !lighterFits.isEmpty {
+            let next = lighterFits.removeFirst()
+            AppLog.note("同時撮影が始まらないので軽い形式にする：\(Self.formatText(next.format, fps: next.fps))\(startErrorNote(always: true))")
+            guard commitBack(back, next.format, next.fps) else { return }
+            _ = fitted(next.format, fps: next.fps, photo: photo)
+            session.startRunning()
+        }
+    }
+
+    /// 最後に届いた実行時のエラー（通知は別のスレッドで届くので lock で守る）
+    private var startError: AVError?
+    private func setStartError(_ e: AVError?) {
+        lock.lock()
+        startError = e
+        lock.unlock()
+    }
+
+    /// 始まらなかった理由の番号。確認用のビルドの知らせと、記録にだけ出す
+    private func startErrorNote(always: Bool = false) -> String {
+        guard always || Experimental.enabled else { return "" }
+        lock.lock()
+        let e = startError
+        lock.unlock()
+        return String(format: "（%@・負荷 %.2f／%.2f）", e.map { "エラー \($0.code.rawValue)" } ?? "エラーなし",
+                      session.hardwareCost, session.systemPressureCost)
+    }
+
+    private static func formatText(_ f: AVCaptureDevice.Format, fps: Int32) -> String {
+        let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        return "\(d.width)×\(d.height)・\(fps)fps"
+    }
+
+    /// 前のカメラを 1080p・30fps に戻す（sessionQueue の上で、止めてから）
+    private func restoreFrontFormat() {
+        guard let front = devices.first(where: { $0.position == .front }), let fmt = Self.format(front) else { return }
+        do {
+            try front.lockForConfiguration()
+            front.activeFormat = fmt
+            if front.isAutoVideoFrameRateEnabled { front.isAutoVideoFrameRateEnabled = false }
+            front.setFixedFrameDuration(CMTime(value: 1, timescale: CMTimeScale(Self.spec.fps)))
+            front.unlockForConfiguration()
+        } catch {
+            AppLog.error("前のカメラを設定できませんでした", error)
+            notice("前のカメラを設定できませんでした。")
         }
     }
 
@@ -418,7 +465,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     }
 
     /// 2 つのカメラと出力をつなぐ（sessionQueue の上で）。できなければ理由を返す
-    private func configure(photo: Bool) -> String? {
+    private func configure() -> String? {
         guard Self.isSupported,
               let back = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
@@ -481,11 +528,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             devices.append(dev)
         }
         backDevice = back
-        // 2 つのカメラの負荷が上限を超える組み合わせは動かせない（Apple の AVCaptureMultiCamSession の決まり）。
-        // 後ろのカメラの形式を候補の順に当てて、上限に収まるものを使う（写真では大きい順。ビデオは 1080p だけ）
-        if !fitBackFormat(back, photo: photo) {
-            return fail(Self.costNote(photo: photo))
-        }
+        // 後ろのカメラの形式は、この構成を確定したあとに start で選ぶ（fitBackFormat）
         for d in devices where d.isGeometricDistortionCorrectionSupported && d.isGeometricDistortionCorrectionEnabled != distortionCorrection {
             do {
                 try d.lockForConfiguration()
@@ -555,36 +598,64 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         photo ? "この機種では、前と後ろを同時に撮れません" : "この機種では、この画質で前と後ろを同時に録れません"
     }
 
-    /// 後ろのカメラに形式を当てる（sessionQueue の上で、構成の変更のあいだに呼ぶ）。候補を順に試し、
-    /// 2 つのカメラの負荷（hardwareCost）と熱の負荷（systemPressureCost）がどちらも 1 以下に収まった形式で止める。
-    /// 写真で 30fps では収まらなければ 15fps でも試し、それでも熱の負荷が収まらなければ、hardwareCost だけ収まる最初の形式にする
-    /// （QuadCamera.fit と同じ考え。C4）。hardwareCost が収まらなければ false
+    /// 負荷が収まった形式のうち、いま使っているものより軽いもの（動かなかったときに順に試す）
+    private var lighterFits: [(format: AVCaptureDevice.Format, fps: Int32)] = []
+
+    /// 後ろのカメラの形式を選ぶ（sessionQueue の上で、止めてから。構成の変更のあいだに呼ばない）。候補を順に当てて確定し、
+    /// 2 つのカメラの負荷（hardwareCost）と熱の負荷（systemPressureCost）がどちらも 1 以下の形式を先に、
+    /// 次に hardwareCost だけ収まる形式を熱の負荷の低い順に使う。hardwareCost がどれも収まらなければ false。
+    /// 負荷は必ず commitConfiguration のあとに読む：確定するまでセッションの構成は変わらない（Apple の説明）。
+    /// 2026-12-22 まで確定の前に読んでいて、重すぎる形式のまま動かそうとしていた
+    /// https://developer.apple.com/documentation/avfoundation/avcapturesession/beginconfiguration()
     /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/hardwarecost
     /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost
     private func fitBackFormat(_ dev: AVCaptureDevice, photo: Bool) -> Bool {
         configuredPhoto = nil
-        let candidates = photo ? Self.photoFormats(dev) : (Self.format(dev).map { [$0] } ?? [])
+        lighterFits = []
         // 写真は 4:2:0 で受け取る（1200 万画素を BGRA で 30 コマ受け取ると、メモリの行き来が倍近くになる）。
         // ビデオはいままでどおり BGRA
         let pixel = photo ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_32BGRA
         backOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: pixel]
+        // 写真は大きさごとに 1 つだけ試す（同じ大きさの形式がいくつもある）。ビデオは 1080p だけ
+        var sizes = Set<Int64>()
+        let candidates = (photo ? Self.photoFormats(dev) : (Self.format(dev).map { [$0] } ?? [])).filter {
+            let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+            return sizes.insert(Int64(d.width) << 32 | Int64(d.height)).inserted
+        }
         // 写真はコマを 1 枚使うだけなので、15fps に下げてもよい。ビデオは 30fps で録る
         let rates: [Int32] = photo ? [Self.specFps, 15] : [Self.specFps]
-        var fallback: (AVCaptureDevice.Format, Int32)?
+        var good: [(format: AVCaptureDevice.Format, fps: Int32)] = []
+        var hot: [(format: AVCaptureDevice.Format, fps: Int32, heat: Float)] = []
         for fps in rates {
             for f in candidates where f.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) && Double(fps) <= $0.maxFrameRate }) {
-                guard setBack(dev, format: f, fps: fps) else { return false }
-                guard session.hardwareCost <= 1 else { continue }
-                if session.systemPressureCost <= 1 {
-                    return fitted(f, fps: fps, photo: photo)
-                }
-                if fallback == nil { fallback = (f, fps) }
+                guard commitBack(dev, f, fps) else { return false }
+                let hw = session.hardwareCost, heat = session.systemPressureCost
+                AppLog.note(String(format: "同時撮影の負荷：%@ hardwareCost %.3f systemPressureCost %.3f", Self.formatText(f, fps: fps), hw, heat))
+                guard hw <= 1 else { continue }
+                if heat <= 1 { good.append((f, fps)) } else { hot.append((f, fps, heat)) }
             }
         }
-        if let fb = fallback, setBack(dev, format: fb.0, fps: fb.1) {
-            return fitted(fb.0, fps: fb.1, photo: photo)
+        // 大きい順に並んでいる。動かなかったときに試すのは、画素数 × コマ数が前より小さいものだけ
+        var order = good
+        order += hot.sorted { $0.heat < $1.heat }.map { ($0.format, $0.fps) }
+        guard let first = order.first, commitBack(dev, first.format, first.fps) else { return false }
+        func load(_ x: (format: AVCaptureDevice.Format, fps: Int32)) -> Int {
+            let d = CMVideoFormatDescriptionGetDimensions(x.format.formatDescription)
+            return Int(d.width) * Int(d.height) * Int(x.fps)
         }
-        return false
+        var last = load(first)
+        for x in order.dropFirst() where load(x) * 10 <= last * 7 && lighterFits.count < 3 {
+            lighterFits.append(x)
+            last = load(x)
+        }
+        return fitted(first.format, fps: first.fps, photo: photo)
+    }
+
+    /// 後ろのカメラに形式を当てて構成を確定する（このあとで負荷を読める）
+    private func commitBack(_ dev: AVCaptureDevice, _ f: AVCaptureDevice.Format, _ fps: Int32) -> Bool {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        return setBack(dev, format: f, fps: fps)
     }
 
     /// 後ろのカメラに形式とフレームレートを当てる。当てられなければ知らせて false

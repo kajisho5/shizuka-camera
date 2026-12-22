@@ -672,16 +672,23 @@ struct CameraScreen: View {
                 }
             }
         } label: {
+            // 見た目はメニューの外（下の background）で描く。ラベルに描くと、メニューを開いているあいだシステムがラベルを隠し、
+            // 選んだとたんに上の行の並びが変わると隠れたまま戻らないことがある（2026-12-22 の利用者の画面で「…」が消えていた。推測）
+            Color.clear
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .rotatesWithDevice()
                 .frame(width: 40, height: 40)
-                .camGlass(Circle(), fallback: Theme.surf, interactive: true)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .camGlass(Circle(), fallback: Theme.surf)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("タイマー・同時・ライト")
         .accessibilityValue(values.joined(separator: "、"))
         .accessibilityShowsLargeContentViewer { Label("タイマー・同時・ライト", systemImage: "ellipsis") }

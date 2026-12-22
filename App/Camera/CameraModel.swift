@@ -852,6 +852,8 @@ final class CameraModel {
                 settings.longExposure = false
                 settings.bestShot = false
                 settings.allLenses = false
+                // 使うカメラの選び方が分からないと言われた（2026-12-22）。動かなかったときは、その知らせに替わる
+                if quadAvailable { show(notice: "使うカメラは、左上の「HEIF」のボタンで選べます") }
             }
         } else {
             settings.dual.toggle()
