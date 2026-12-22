@@ -12,8 +12,8 @@ struct PreviewView: UIViewRepresentable {
     var onLongPress: (CGPoint, CGPoint) -> Void
     /// 上下のなぞり（始まりからの縦の移動量 pt。上がマイナス）。ended で終わり。
     var onVerticalDrag: (CGFloat, Bool) -> Void
-    /// ピンチ（始まりからの倍率）。ended で終わり。
-    var onPinch: (CGFloat, Bool) -> Void
+    /// ピンチ（始まりからの倍率、2 本の指の真ん中の画面の座標）。ended で終わり。
+    var onPinch: (CGFloat, CGPoint, Bool) -> Void
     /// カメラを組み直している（直前の画をぼかして出す）
     var switching = false
     /// 前後の切り替え（裏返す動きを付ける。「視差効果を減らす」がオンなら付けない）
@@ -109,8 +109,8 @@ struct PreviewView: UIViewRepresentable {
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
             switch g.state {
-            case .began, .changed: parent.onPinch(g.scale, false)
-            case .ended, .cancelled, .failed: parent.onPinch(g.scale, true)
+            case .began, .changed: parent.onPinch(g.scale, g.location(in: g.view), false)
+            case .ended, .cancelled, .failed: parent.onPinch(g.scale, g.location(in: g.view), true)
             default: break
             }
         }

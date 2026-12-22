@@ -159,6 +159,8 @@ struct CameraState: Equatable {
     var quad = false
     /// カメラごとの同時撮影で、いま受け取っているカメラ（プレビューに並べる順）
     var quadLenses: [QuadCamera.Lens] = []
+    /// 同時撮影で拡大しているカメラと、その画角に対する倍率（1 倍のものは入れない）。前後の同時では広角と前
+    var lensZoom: [QuadCamera.Lens: Double] = [:]
     /// ポートレート（F19）を使える機種か（奥行きを取れるカメラがあるか。モードの列に出すか）
     var portraitAvailable = false
     /// いまの撮り方（ポートレート・シネマティック）を、反対側のカメラでも使えるか（使えなければ前後の切り替えを出さない。D3）

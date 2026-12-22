@@ -137,6 +137,8 @@ final class CameraModel {
     private var stopRequested = false
     private var countdownTask: Task<Void, Never>?
     private var pinchBase: Double?
+    /// 同時撮影でつまんでいるカメラと、つまみ始めたときの倍率
+    private var lensPinch: (lens: QuadCamera.Lens, base: Double)?
     private var dragStartBias: Float = 0
     private var dragging = false
     private var noticeTask: Task<Void, Never>?
@@ -1164,7 +1166,14 @@ final class CameraModel {
         }
         quad.onState = { [weak self] s in
             guard let self, self.dualRunning, self.quadRunning else { return }
-            if s.running { self.quadLastGood = Set(s.quadLenses) }
+            if s.running {
+                self.quadLastGood = Set(s.quadLenses)
+                // 画ごとに操作できることは、見ただけでは分からないので 1 回だけ知らせる
+                if !UserDefaults.standard.bool(forKey: "hint.lensTouch") {
+                    UserDefaults.standard.set(true, forKey: "hint.lensTouch")
+                    self.show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
+                }
+            }
             self.cam = s
         }
         engine.onDocument = { [weak self] q in
@@ -2871,8 +2880,7 @@ final class CameraModel {
     }
 
     func tap(at viewPoint: CGPoint, devicePoint: CGPoint) {
-        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
-        guard !dualRunning else { return }
+        guard !dualRunning else { return focusLens(at: viewPoint) }
         guard permission == .allowed else { return }
         if cam.locked {
             // ロック中のタップは解除（F4）
@@ -2899,8 +2907,8 @@ final class CameraModel {
     }
 
     func longPress(at viewPoint: CGPoint, devicePoint: CGPoint) {
-        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
-        guard !dualRunning else { return }
+        // 同時撮影では固定（AE/AF ロック）はせず、タップと同じように合わせる
+        guard !dualRunning else { return focusLens(at: viewPoint) }
         guard permission == .allowed else { return }
         focusPoint = viewPoint
         focusStamp = Date()
@@ -2910,7 +2918,7 @@ final class CameraModel {
 
     /// 上になぞると明るく、下になぞると暗く。150pt で 1EV。
     func verticalDrag(_ dy: CGFloat, ended: Bool) {
-        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
+        // 同時撮影のあいだは明るさの補正をしない（タップした所には合わせる。focusLens）
         guard !dualRunning else { return }
         guard permission == .allowed else { return }
         // シャッター速度と ISO が両方手動のあいだは明るさが決まっているので、なぞっても変えない（露出計。F22）
@@ -2949,9 +2957,53 @@ final class CameraModel {
         return Zoom48.needsSwitch(from: now, to: value, byButton: byButton, ultra48: cam.ultraWideIn48)
     }
 
-    func pinch(_ scale: CGFloat, ended: Bool) {
-        // 同時撮影のあいだはピント・明るさ・倍率を操作しない（2 つのカメラはそれぞれ自動）
-        guard !dualRunning else { return }
+    // MARK: - 同時撮影のカメラごとのピントと拡大
+
+    /// 画面のその場所に出ているカメラと、その画の中の場所（0〜1）、画の幅 ÷ 高さ。画の外なら nil
+    private func lensTarget(at p: CGPoint) -> (lens: QuadCamera.Lens, point: CGPoint, aspect: CGFloat)? {
+        guard permission == .allowed, cam.running, let size = previewLayer?.bounds.size, size.width > 0, size.height > 0 else { return nil }
+        if quadRunning {
+            for (lens, cell) in zip(cam.quadLenses, QuadCamera.cells(count: cam.quadLenses.count, size: size)) {
+                let r = QuadCamera.fitted(cell)
+                guard r.contains(p), r.width > 0, r.height > 0 else { continue }
+                return (lens, CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height), r.width / r.height)
+            }
+            return nil
+        }
+        return (dualSwapped ? .front : .wide, CGPoint(x: p.x / size.width, y: p.y / size.height), size.width / size.height)
+    }
+
+    /// 触ったカメラだけ、その場所にピントと明るさを合わせる
+    private func focusLens(at p: CGPoint) {
+        guard let t = lensTarget(at: p) else { return }
+        focusPoint = p
+        let stamp = Date()
+        focusStamp = stamp
+        if quadRunning { quad.focus(t.lens, at: t.point, aspect: t.aspect) } else { dual.focus(t.lens, at: t.point, aspect: t.aspect) }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.focusStamp == stamp, self.dualRunning else { return }
+            self.focusPoint = nil
+        }
+    }
+
+    /// そのカメラだけ拡大する（1 でそのカメラの元の画角）
+    func zoomLens(_ lens: QuadCamera.Lens, to z: Double) {
+        let refused: @MainActor () -> Void = { [weak self] in
+            self?.show(notice: "この機種の同時撮影では、\(lens.longName)をズームできません")
+        }
+        if quadRunning { quad.setZoom(lens, to: z, refused: refused) } else { dual.setZoom(lens, to: z, refused: refused) }
+    }
+
+    private func pinchLens(_ scale: CGFloat, at p: CGPoint, ended: Bool) {
+        if lensPinch == nil, let t = lensTarget(at: p) { lensPinch = (t.lens, cam.lensZoom[t.lens] ?? 1) }
+        guard let now = lensPinch else { return }
+        if ended { lensPinch = nil }
+        zoomLens(now.lens, to: min(max(now.base * Double(scale), 1), LensControl.maxZoom))
+    }
+
+    func pinch(_ scale: CGFloat, at point: CGPoint, ended: Bool) {
+        guard !dualRunning else { return pinchLens(scale, at: point, ended: ended) }
         let base = pinchBase ?? cam.displayZoom
         pinchBase = ended ? nil : base
         let value = base * Double(scale)

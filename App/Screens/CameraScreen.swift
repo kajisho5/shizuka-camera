@@ -725,7 +725,7 @@ struct CameraScreen: View {
                     onTap: { model.tap(at: $0, devicePoint: $1) },
                     onLongPress: { model.longPress(at: $0, devicePoint: $1) },
                     onVerticalDrag: { model.verticalDrag($0, ended: $1) },
-                    onPinch: { model.pinch($0, ended: $1) },
+                    onPinch: { model.pinch($0, at: $1, ended: $2) },
                     switching: model.switching,
                     flip: model.switchFlip,
                     reduceMotion: reduceMotion,
@@ -861,7 +861,7 @@ struct CameraScreen: View {
                         .allowsHitTesting(false)
                 }
                 if model.quadRunning {
-                    QuadLabels(lenses: model.cam.quadLenses)
+                    QuadLabels(lenses: model.cam.quadLenses, zoom: model.cam.lensZoom) { model.zoomLens($0, to: $1) }
                 } else if model.dualRunning {
                     // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
                     let area = model.dualPhotoOn && settings.aspect != .r4x3
@@ -869,6 +869,11 @@ struct CameraScreen: View {
                     PiPHandle(spot: settings.dualCorner, area: area,
                               floor: min(area.maxY, size.height - max(bottomInset, 0)), swapped: model.dualSwapped) {
                         model.moveDual(to: $0, save: $1)
+                    }
+                    let big: QuadCamera.Lens = model.dualSwapped ? .front : .wide
+                    if let z = model.cam.lensZoom[big] {
+                        LensTag(name: nil, zoom: z) { model.zoomLens(big, to: 1) }
+                            .position(x: size.width / 2, y: size.height - max(bottomInset, 0) - 28)
                     }
                 }
                 // 顔・体・犬猫の枠（F63）。タップは下のプレビューが受け、枠の中なら CameraModel.tap がその物に合わせる
@@ -2541,34 +2546,80 @@ private struct AspectMask: View {
 private struct QuadLabels: View {
     /// 並べているカメラ（プレビューの順）
     let lenses: [QuadCamera.Lens]
+    /// 拡大しているカメラの倍率
+    let zoom: [QuadCamera.Lens: Double]
+    let setZoom: (QuadCamera.Lens, Double) -> Void
 
     var body: some View {
         GeometryReader { geo in
             // QuadCamera.grid と同じ区画。各区画の中央に保存する範囲（3:4）を収めて描いているので、その下端の内側に名前を置く
             let cells = QuadCamera.cells(count: lenses.count, size: geo.size)
+            let places = QuadCamera.placeNames(count: lenses.count)
             ForEach(Array(lenses.enumerated()), id: \.element.rawValue) { n, lens in
                 if n < cells.count {
                     let fit = QuadCamera.fitted(cells[n])
-                    Text(lens.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.black.opacity(0.5)))
+                    let z = zoom[lens] ?? 1
+                    LensTag(name: lens.name, zoom: zoom[lens]) { setZoom(lens, 1) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(n < places.count ? places[n] : "")、\(lens.longName)")
+                        .accessibilityValue("ズーム \(String(format: "%.1f", z)) 倍")
+                        .accessibilityHint("上下にスワイプでズームします")
+                        .accessibilityAdjustableAction { d in
+                            switch d {
+                            case .increment: setZoom(lens, min(z * 1.5, LensControl.maxZoom))
+                            case .decrement: setZoom(lens, max(z / 1.5, 1))
+                            @unknown default: break
+                            }
+                        }
                         .position(x: fit.midX, y: fit.maxY - 16)
                 }
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("カメラごとの同時撮影のプレビュー")
-        .accessibilityValue(zip(QuadCamera.placeNames(count: lenses.count), lenses)
-            .map { "\($0.0) \($0.1.longName)" }.joined(separator: "、"))
+    }
+}
+
+/// 同時撮影のカメラの名前と、拡大しているときの倍率。拡大しているあいだは押すと元の画角に戻る
+private struct LensTag: View {
+    let name: String?
+    let zoom: Double?
+    let reset: () -> Void
+
+    var body: some View {
+        if let zoom {
+            Button(action: reset) {
+                HStack(spacing: 5) {
+                    if let name { Text(name) }
+                    Text(String(format: "ズーム %.1f×", zoom)).monospacedDigit()
+                    Image(systemName: "xmark").font(.caption2.weight(.bold))
+                }
+                .modifier(TagLook())
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("ズーム \(String(format: "%.1f", zoom)) 倍")
+            .accessibilityHint("ダブルタップで元の画角に戻します")
+        } else if let name {
+            Text(name).modifier(TagLook()).allowsHitTesting(false)
+        }
+    }
+
+    private struct TagLook: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.black.opacity(0.5)))
+        }
     }
 }
 
 /// 同時撮影の小窓の上に重ねる、置き場所を変えるための透明な部品（F16）。
-/// ドラッグすると小窓の画が指についてきて、離した所に留まる。押すと 4 つの角から選べる。録画中も動かせる
+/// ドラッグすると小窓の画が指についてきて、離した所に留まる。つまむと大きさが変わる。押すと 4 つの角と大きさから選べる。録画中もできる
 private struct PiPHandle: View {
     let spot: PiPSpot
     /// 小窓を置く枠（プレビューの全体か、写真の縦横比の枠）
@@ -2594,18 +2645,30 @@ private struct PiPHandle: View {
         s.rect(width: area.width, height: area.height).offsetBy(dx: area.minX, dy: area.minY)
     }
 
-    private func choose(_ c: PiPCorner) {
+    /// 角・大きさを選んだ（動かし方を知っている人には、案内を出さない）
+    private func choose(_ s: PiPSpot) {
         moved = true
         showsHint = false
-        move(PiPSpot(c), true)
+        move(s, true)
     }
 
-    private func dragged(_ t: CGSize) -> PiPSpot {
-        let start = grabbed ?? place(spot)
+    /// 真ん中を保ったまま、大きさを変えて t だけ動かす。枠と操作の内側に収める
+    private func changed(from start: CGRect, by t: CGSize, scale: Double) -> PiPSpot {
         let gap: CGFloat = 8
-        let x = min(max(start.minX + t.width, area.minX + gap), area.maxX - gap - start.width)
-        let y = min(max(start.minY + t.height, area.minY + gap), max(floor - gap - start.height, area.minY + gap))
-        return PiPSpot(origin: CGPoint(x: x - area.minX, y: y - area.minY), width: area.width, height: area.height)
+        let bottom = floor - gap
+        var size = place(PiPSpot(.topLeft, scale: scale)).size
+        let fit = min(1, (area.width - gap * 2) / size.width, (bottom - area.minY - gap) / size.height)
+        let s = scale * Double(fit)
+        size = place(PiPSpot(.topLeft, scale: s)).size
+        let x = min(max(start.midX + t.width - size.width / 2, area.minX + gap), area.maxX - gap - size.width)
+        let y = min(max(start.midY + t.height - size.height / 2, area.minY + gap), max(bottom - size.height, area.minY + gap))
+        return PiPSpot(origin: CGPoint(x: x - area.minX, y: y - area.minY), scale: s, width: area.width, height: area.height)
+    }
+
+    /// 大きさだけ変える（角に置いているときは、その角のまま）
+    private func resized(_ scale: Double) -> PiPSpot {
+        if let c = spot.corner { return PiPSpot(c, scale: scale) }
+        return changed(from: place(spot), by: .zero, scale: scale)
     }
 
     /// ドラッグを終える（離したとき・取り消されたとき）。いまの場所を覚える
@@ -2627,26 +2690,36 @@ private struct PiPHandle: View {
             // 部品ごと動くので、移動の量は画面の座標で測る
             .gesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .simultaneously(with: MagnifyGesture(minimumScaleDelta: 0.02))
                     .updating($touching) { _, t, _ in t = true }
                     .onChanged { v in
-                        if grabbed == nil { grabbed = place(spot) }
-                        let s = dragged(v.translation)
+                        let start = grabbed ?? place(spot)
+                        grabbed = start
+                        let s = changed(from: start, by: v.first?.translation ?? .zero,
+                                        scale: spot.scale * Double(v.second?.magnification ?? 1))
                         live = s
                         move(s, false)
                     }
                     .onEnded { _ in settle() }
             )
             .onChange(of: touching) { _, now in if !now { settle() } }
-            .confirmationDialog("小窓の置き場所", isPresented: $choosing) {
+            .confirmationDialog("小窓の位置と大きさ", isPresented: $choosing) {
                 ForEach(PiPCorner.allCases) { c in
-                    Button(c.name) { choose(c) }
+                    Button(c.name) { choose(PiPSpot(c, scale: spot.scale)) }
+                }
+                Button("大きく") { choose(resized(spot.scale * 1.3)) }
+                    .disabled(spot.scale >= PiPSpot.scales.upperBound)
+                Button("小さく") { choose(resized(spot.scale / 1.3)) }
+                    .disabled(spot.scale <= PiPSpot.scales.lowerBound)
+                if spot.scale != 1 {
+                    Button("標準の大きさ") { choose(resized(1)) }
                 }
             }
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(swapped ? "後ろのカメラ" : "前のカメラ")
             .accessibilityValue(spot.name)
-            .accessibilityHint("ダブルタップで置き場所を選びます")
+            .accessibilityHint("ダブルタップで位置と大きさを選びます")
             .accessibilityAction { choosing = true }
             .position(x: r.midX, y: r.midY)
             .overlay(alignment: .topLeading) { hint(r) }
@@ -2672,7 +2745,7 @@ private extension PiPHandle {
             let height: CGFloat = 32
             HStack(spacing: 0) {
                 if !isLeft { Spacer(minLength: 0) }
-                Label("ドラッグで動かせます", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                Label("ドラッグで移動、ピンチで拡大縮小", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)

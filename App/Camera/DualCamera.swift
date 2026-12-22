@@ -23,8 +23,9 @@ enum PiPCorner: String, CaseIterable, Identifiable {
 
     /// 画面（縦長のプレビュー）に対する小窓の位置と大きさ。原点は左上、値は幅・高さに対する割合。
     /// design-spec §2：128×170pt、左右は端から 24pt、上は 20pt、下は倍率・LUT のボタンの上（約 14%）。幅 393pt の画面を基準にした比率
-    func rect(width w: CGFloat, height h: CGFloat) -> CGRect {
-        let pw = w * 128 / 393
+    /// scale は大きさ（1 が標準）
+    func rect(width w: CGFloat, height h: CGFloat, scale: CGFloat = 1) -> CGRect {
+        let pw = w * 128 / 393 * scale
         let ph = pw * 170 / 128
         let mx = w * 24 / 393
         let x = isLeft ? mx : w - mx - pw
@@ -33,50 +34,63 @@ enum PiPCorner: String, CaseIterable, Identifiable {
     }
 }
 
-/// 小窓の置き場所。角か、ドラッグで置いた好きな場所。設定には文字で残す（角の名前は前のバージョンと同じなので、そのまま読める）
+/// 小窓の置き場所と大きさ。角か、ドラッグで置いた好きな場所。設定には文字で残す
+/// （「topLeft」「0.1,0.2」、大きさを変えていれば「topLeft*1.5」。角の名前は前のバージョンと同じなので、そのまま読める）
 struct PiPSpot: RawRepresentable, Equatable, Sendable {
     /// 角に置いているとき
     let corner: PiPCorner?
     /// 好きな場所のとき：小窓の左上の、枠の幅・高さに対する割合
     private let x: Double
     private let y: Double
+    /// 大きさ（1 が標準。幅が画面の約 3 分の 1）
+    let scale: Double
 
     static let topLeft = PiPSpot(.topLeft)
+    static let scales: ClosedRange<Double> = 0.6...2
 
-    init(_ corner: PiPCorner) {
+    init(_ corner: PiPCorner, scale: Double = 1) {
         self.corner = corner
         x = 0
         y = 0
+        self.scale = Self.fit(scale)
     }
 
     /// 枠（原点は左上）の中の小窓の左上から作る
-    init(origin: CGPoint, width: CGFloat, height: CGFloat) {
+    init(origin: CGPoint, scale: Double, width: CGFloat, height: CGFloat) {
         corner = nil
         x = width > 0 ? Double(origin.x / width) : 0
         y = height > 0 ? Double(origin.y / height) : 0
+        self.scale = Self.fit(scale)
     }
 
     init?(rawValue: String) {
-        if let c = PiPCorner(rawValue: rawValue) {
-            self.init(c)
+        let parts = rawValue.split(separator: "*")
+        guard let place = parts.first, parts.count <= 2 else { return nil }
+        let size = parts.count == 2 ? Double(parts[1]) : 1
+        guard let size, size.isFinite else { return nil }
+        if let c = PiPCorner(rawValue: String(place)) {
+            self.init(c, scale: size)
             return
         }
-        let v = rawValue.split(separator: ",").compactMap { Double($0) }
+        let v = place.split(separator: ",").compactMap { Double($0) }
         guard v.count == 2, v.allSatisfy({ (0...1).contains($0) }) else { return nil }
         corner = nil
         x = v[0]
         y = v[1]
+        scale = Self.fit(size)
     }
 
-    var rawValue: String { corner?.rawValue ?? "\(x),\(y)" }
+    private static func fit(_ s: Double) -> Double { min(max(s, scales.lowerBound), scales.upperBound) }
+
+    var rawValue: String { (corner?.rawValue ?? "\(x),\(y)") + (scale == 1 ? "" : "*\(scale)") }
 
     /// 読み上げ用
     var name: String { corner?.name ?? "好きな場所" }
 
     /// 小窓の位置と大きさ（原点は左上）。縦横比の違う枠に替わっても、枠の外に出ないように収める
     func rect(width w: CGFloat, height h: CGFloat) -> CGRect {
-        if let corner { return corner.rect(width: w, height: h) }
-        let size = PiPCorner.topLeft.rect(width: w, height: h).size
+        if let corner { return corner.rect(width: w, height: h, scale: scale) }
+        let size = PiPCorner.topLeft.rect(width: w, height: h, scale: scale).size
         return CGRect(x: min(max(w * x, 0), max(w - size.width, 0)), y: min(max(h * y, 0), max(h - size.height, 0)),
                       width: size.width, height: size.height)
     }
@@ -151,6 +165,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     // コマ（queue の上で触る）
     private var latestBack: CIImage?
     private var latestFront: CIImage?
+    /// 届いたコマの大きさと鏡。後ろは .wide、前は .front（queue の上で触る）
+    private var raw: [QuadCamera.Lens: LensControl.Raw] = [:]
     private var latestComposite: CIImage?
     /// 後ろのカメラの最後のコマの時刻（写真の保存で年代の写りの時計に使う。F48）
     private var latestBackSeconds: Double = 0
@@ -192,6 +208,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         state.videoOptions = [Self.spec]
         state.video = Self.spec
         observeSession()
+        watchSubject()
     }
 
     /// アプリが同時撮影を使っている（start から stop まで）。中断・メディアの仕組みの作り直しのあとに動かし直すかに使う。sessionQueue の上で触る
@@ -374,6 +391,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             }
             let refit = self.configuredPhoto != photo
             if refit {
+                self.releaseLenses()
                 // 形式は止めてから選び直す（重い形式を試しているあいだに、動いているセッションがエラーで止まらないように）
                 if self.session.isRunning { self.session.stopRunning() }
                 if self.frontStale {
@@ -485,12 +503,65 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         sessionQueue.async {
             self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
+            self.releaseLenses()
             // 止める前のコマを持ち続けない（次に動かしたときに古いコマを写真にしない。カメラのバッファも返す。C2）
             self.forgetFrames(before: CMClockGetTime(self.session.synchronizationClock ?? CMClockGetHostTimeClock()))
             self.state.running = false
             self.publish()
             if let then { Task { @MainActor in then() } }
         }
+    }
+
+    // MARK: - 1 つずつのカメラのピントと拡大
+
+    /// 画に出ている所（0〜1）にピントと明るさを合わせる。aspect は画に出ている所の幅 ÷ 高さ
+    func focus(_ lens: QuadCamera.Lens, at p: CGPoint, aspect: CGFloat) {
+        queue.async {
+            guard let raw = self.raw[lens] else { return }
+            self.sessionQueue.async {
+                guard let (dev, out) = self.control(lens) else { return }
+                LensControl.focus(dev, at: LensControl.devicePoint(p, aspect: aspect, raw: raw, front: lens == .front, output: out))
+            }
+        }
+    }
+
+    /// 拡大する。このカメラでは拡大できなければ refused を呼ぶ（メインスレッド）
+    func setZoom(_ lens: QuadCamera.Lens, to z: Double, refused: @escaping @MainActor () -> Void) {
+        sessionQueue.async {
+            guard let (dev, _) = self.control(lens) else { return }
+            guard let now = LensControl.zoom(dev, to: z) else {
+                Task { @MainActor in refused() }
+                return
+            }
+            self.state.lensZoom[lens] = now > 1.01 ? now : nil
+            self.publish()
+        }
+    }
+
+    /// 操作するカメラと出力（sessionQueue の上で）
+    private func control(_ lens: QuadCamera.Lens) -> (AVCaptureDevice, AVCaptureOutput)? {
+        guard session.isRunning else { return nil }
+        if lens == .front { return devices.first { $0.position == .front }.map { ($0, frontOut) } }
+        return backDevice.map { ($0, backOut) }
+    }
+
+    /// カメラの拡大とピントを元に戻す（sessionQueue の上で）
+    private func releaseLenses() {
+        devices.forEach(LensControl.release)
+        state.lensZoom = [:]
+    }
+
+    /// タップでピントを合わせた所から被写体が変わったら、中央の自動に戻す
+    private func watchSubject() {
+        sessionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            guard let self, let dev = note.object as? AVCaptureDevice else { return }
+            self.sessionQueue.async {
+                guard self.session.isRunning, self.devices.contains(dev) else { return }
+                LensControl.resetFocus(dev)
+            }
+        })
     }
 
     /// カメラが止まったとき：録画中ならそこまでを保存し、止まる前のコマを捨てる（sessionQueue の上で呼ぶ。L1）
@@ -860,6 +931,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         // 動かし直す前（形式を当て直す前）のコマは使わない（C2）
         let framePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if framePTS.isValid, framePTS < acceptFrom { return }
+        raw[output === frontOut ? .front : .wide] = LensControl.Raw(
+            size: CGSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb)), mirrored: connection.isVideoMirrored)
         let image = Self.upright(CIImage(cvPixelBuffer: pb), front: output === frontOut, mirrored: connection.isVideoMirrored)
         if output === frontOut {
             latestFront = image

@@ -219,6 +219,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var latest: [CIImage?] = Array(repeating: nil, count: Lens.allCases.count)
     /// いま受け取っているレンズ（Lens の順。プレビューの並びと保存する分。queue の上で触る）
     private var active: [Lens] = []
+    /// 届いたコマの大きさと鏡（queue の上で触る）
+    private var raw: [Lens: LensControl.Raw] = [:]
 
     override init() {
         super.init()
@@ -236,6 +238,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         state.quad = true
         state.zoomPresets = []
         observeSession()
+        watchSubject()
     }
 
     /// 中断・実行時のエラーを受けて、止まったことと理由を画面に伝え、必要なら動かし直す（DualCamera と同じ）
@@ -275,6 +278,20 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 self.state.running = self.session.isRunning
                 self.state.interruption = nil
                 self.publish()
+            }
+        })
+    }
+
+    /// タップでピントを合わせた所から被写体が変わったら、中央の自動に戻す
+    private func watchSubject() {
+        sessionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            guard let self, let dev = note.object as? AVCaptureDevice else { return }
+            self.sessionQueue.async {
+                guard self.session.isRunning, let connected = self.connected,
+                      Self.plans[connected]?.devices.contains(dev) == true else { return }
+                LensControl.resetFocus(dev)
             }
         })
     }
@@ -352,6 +369,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         sessionQueue.async {
             self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
+            self.releaseLenses()
             self.state.running = false
             self.publish()
             self.queue.async {
@@ -360,6 +378,45 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             }
             if let then { Task { @MainActor in then() } }
         }
+    }
+
+    // MARK: - 1 つずつのカメラのピントと拡大
+
+    /// 画に出ている所（0〜1）にピントと明るさを合わせる。aspect は画に出ている所の幅 ÷ 高さ
+    func focus(_ lens: Lens, at p: CGPoint, aspect: CGFloat) {
+        queue.async {
+            guard let raw = self.raw[lens] else { return }
+            self.sessionQueue.async {
+                guard let (dev, out) = self.control(lens) else { return }
+                LensControl.focus(dev, at: LensControl.devicePoint(p, aspect: aspect, raw: raw, front: lens == .front, output: out))
+            }
+        }
+    }
+
+    /// 拡大する。このカメラでは拡大できなければ refused を呼ぶ（メインスレッド）
+    func setZoom(_ lens: Lens, to z: Double, refused: @escaping @MainActor () -> Void) {
+        sessionQueue.async {
+            guard let (dev, _) = self.control(lens) else { return }
+            guard let now = LensControl.zoom(dev, to: z) else {
+                Task { @MainActor in refused() }
+                return
+            }
+            self.state.lensZoom[lens] = now > 1.01 ? now : nil
+            self.publish()
+        }
+    }
+
+    /// 操作するカメラと出力（sessionQueue の上で）
+    private func control(_ lens: Lens) -> (AVCaptureDevice, AVCaptureOutput)? {
+        guard session.isRunning, let connected, let dev = Self.plans[connected]?.device(for: lens) else { return nil }
+        return (dev, outputs[lens.rawValue])
+    }
+
+    /// つないでいるカメラの拡大とピントを元に戻す（sessionQueue の上で）
+    private func releaseLenses() {
+        guard let connected, let plan = Self.plans[connected] else { return }
+        plan.devices.forEach(LensControl.release)
+        state.lensZoom = [:]
     }
 
     /// 試験の画面（プロの試験）から：同時に使える組を 1 つずつつないで形式を当て、負荷を読む（動かさない）。結果の行を返す（メインスレッド）
@@ -392,6 +449,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         guard let plan = Self.plans[lenses] else { return "この機種では、選んだカメラを同時に使えません" }
         // 動いているまま入力・形式を入れ替えず、止めてから当てる
         if session.isRunning { session.stopRunning() }
+        releaseLenses()
         if let why = reconnect(lenses, plan) { return why }
         // 負荷は、つなぎ方を確定したあとに読む（fit）
         guard let chosen = fit(plan) else {
@@ -634,6 +692,10 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let i = outputs.firstIndex(where: { $0 === output }), let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if let lens = Lens(rawValue: i) {
+            raw[lens] = LensControl.Raw(size: CGSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb)),
+                                        mirrored: connection.isVideoMirrored)
+        }
         latest[i] = DualCamera.upright(CIImage(cvPixelBuffer: pb), front: i == Lens.front.rawValue, mirrored: connection.isVideoMirrored)
         // 広角（使わなければ最初のカメラ）のコマを時計にして、並べたプレビューを作る
         let clock = active.contains(.wide) ? Lens.wide : active.first
