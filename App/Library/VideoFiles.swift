@@ -27,6 +27,10 @@ enum VideoFiles {
         }
     }
 
+    /// 空いている名前を選んで、そこへ置き終わるまでを 1 つずつ行うための鍵。
+    /// 名前は秒までなので、同時撮影の 2〜4 枚や連写をいっせいに残すと同じ名前を選び、上書きし合って 1 枚しか残らない
+    private static let placing = NSLock()
+
     /// 同じ名前があれば「_2」「_3」を付けた名前
     static func freeURL(in dir: URL, name: String) -> URL {
         let base = (name as NSString).deletingPathExtension
@@ -45,7 +49,8 @@ enum VideoFiles {
         // 中身の形式（HEIF・JPEG・DNG）に合わせた拡張子を付ける
         let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
         let file = name(at: Date(), ext: type?.preferredFilenameExtension ?? "heic")
-        try data.write(to: freeURL(in: try folder(sub), name: file), options: .atomic)
+        let dir = try folder(sub)
+        try placing.withLock { try data.write(to: freeURL(in: dir, name: file), options: .atomic) }
     }
 
     /// 録ったファイルに付ける名前（録り始めた時刻）。写真アプリの情報・共有・ファイルアプリで見える
@@ -77,14 +82,17 @@ enum VideoFiles {
 
     /// 録ったファイルを書類のフォルダ（sub があればその中）へ移す
     static func moveTo(_ url: URL, folder sub: String?, name: String) throws -> URL {
-        let dest = freeURL(in: try folder(sub), name: name)
+        let dir = try folder(sub)
         do {
-            try FileManager.default.moveItem(at: url, to: dest)
+            return try placing.withLock {
+                let dest = freeURL(in: dir, name: name)
+                try FileManager.default.moveItem(at: url, to: dest)
+                return dest
+            }
         } catch {
             AppLog.error("ビデオをファイルアプリへ移す", error)
             throw FileError.failed("ファイルアプリにビデオを保存できませんでした。空き容量を確かめてください。")
         }
-        return dest
     }
 }
 

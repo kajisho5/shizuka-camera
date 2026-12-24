@@ -191,8 +191,8 @@ struct DocumentReviewScreen: View {
                 doc.exported = false
             }
             .onDelete { set in
-                doc.pages.remove(atOffsets: set)
-                doc.exported = false
+                // 撮り直すつもりだったページなら、その印も消す（残すと、次から 1 枚ごとに「撮り直し中」になって撮れない）
+                for id in set.map({ doc.pages[$0].id }) { doc.remove(id) }
                 if doc.pages.isEmpty { editing = false }
             }
         }

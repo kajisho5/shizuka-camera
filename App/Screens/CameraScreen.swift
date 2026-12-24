@@ -237,7 +237,7 @@ struct CameraScreen: View {
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
-            ViewerScreen(library: model.library, host: model.host, finishing: model.finishing)
+            ViewerCover(model: model)
         }
         .onChange(of: model.wantsSettings, initial: true) { _, want in
             // ロック中の拡張から「設定」でアプリを開いたとき
@@ -1132,5 +1132,15 @@ struct CameraScreen: View {
 
     private func chip<Content: View>(_ content: Content) -> some View {
         NoteChip { content }
+    }
+}
+
+/// ビューア。保存の残りの数は開いているあいだも減っていくので、この部品の body で読んで渡す
+/// （カメラの画面の中で読むと、数が変わるたびにカメラの画面が描き直される）
+private struct ViewerCover: View {
+    let model: CameraModel
+
+    var body: some View {
+        ViewerScreen(library: model.library, host: model.host, finishing: model.finishing)
     }
 }
