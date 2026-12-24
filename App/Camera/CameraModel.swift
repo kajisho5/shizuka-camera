@@ -45,13 +45,17 @@ final class CameraModel {
     /// ロック中の拡張から開いたアプリで、ビューアを出してほしいとき true
     var wantsViewer = false
 
-    private(set) var cam = CameraState() {
-        didSet {
-            // カメラが止まったら（中断・裏へ回った・エラー）タイマーをやめる。止まったカメラでは撮れない（L11）
-            if oldValue.running, !cam.running, countdown != nil {
-                cancelCountdown()
-                show(notice: "カメラが止まったので、タイマーをやめました")
-            }
+    /// カメラの状態。変わった項目を読んでいる画面だけが作り直される（CameraBoard）
+    let cam = CameraBoard()
+
+    /// 届いた状態に替える
+    private func replaceCam(_ s: CameraState) {
+        let wasRunning = cam.running
+        cam.set(s)
+        // カメラが止まったら（中断・裏へ回った・エラー）タイマーをやめる。止まったカメラでは撮れない（L11）
+        if wasRunning, !s.running, countdown != nil {
+            cancelCountdown()
+            show(notice: "カメラが止まったので、タイマーをやめました")
         }
     }
     /// 記録の向き（写真・ビデオを録る向きと同じ値。90 が縦持ち、0・180 が横持ち）。構図の線と枠（F32）を回すのに使う
@@ -214,6 +218,13 @@ final class CameraModel {
     var spatialNeedsLandscape: Bool {
         settings.mode == .video && cam.video?.kind == .spatial && !capturesLandscape
     }
+
+    var isVideo: Bool { settings.mode == .video }
+    var isDocument: Bool { settings.mode == .document }
+    /// タイムラプス（F33）
+    var isTimelapse: Bool { isVideo && timelapseOn }
+    /// 縦横比を使うか（F14）。写真のモードで、ProRAW でないとき
+    var showsAspect: Bool { settings.mode == .photo && !rawOn && !bayerOn && !panoramaOn }
 
     /// 画面の設定から作る、カメラに頼む構成
     var config: CaptureConfig {
@@ -966,7 +977,9 @@ final class CameraModel {
                 // 同時撮影が同じカメラの形式・フレームレートを変えたので、エンジンの形式を当て直させる（C3）
                 self.engine.deviceTouchedElsewhere()
                 // 書類は 1 倍で始める（同時撮影から書類へ移ったときも。setMode と同じ。B13）
-                self.engine.start(config: self.config, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch)
+                let c = self.config
+                self.engine.start(config: c, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch,
+                                  number: self.ask(c))
             }
             if wasQuad { quad.stop(then: next) } else { dual.stop(then: next) }
         }
@@ -1150,7 +1163,8 @@ final class CameraModel {
             return
         }
         settings.mic = c.id
-        applyConfig()
+        // 外付けのマイクどうしの差し替えは構成に表れないので、いつも組み直す
+        applyConfig(always: true)
     }
 
     /// 前回選んだマイクに戻す。つながっていなければ内蔵（自動）にして知らせる。
@@ -1175,7 +1189,7 @@ final class CameraModel {
         settings.mic = MicChoice.auto.id
         _ = MicRouter.apply(.auto, mix: settings.mixAudio)
         show(notice: "マイクが外れたので、内蔵マイクに戻しました")
-        if !cam.recording { applyConfig() }
+        if !cam.recording { applyConfig(always: true) }
     }
 
     init(settings: AppSettings, host: HostActions, lockedStore: LockedStore? = nil) {
@@ -1213,7 +1227,7 @@ final class CameraModel {
         dual.onState = { [weak self] s in
             guard let self, self.dualRunning, !self.quadRunning else { return }
             let wasRecording = self.cam.recording
-            self.cam = s
+            self.replaceCam(s)
             if wasRecording && !s.recording { self.flushAnnouncements() }
         }
         dual.onNotice = { [weak self] text in
@@ -1229,7 +1243,7 @@ final class CameraModel {
                     self.show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
                 }
             }
-            self.cam = s
+            self.replaceCam(s)
         }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
@@ -1298,7 +1312,7 @@ final class CameraModel {
             }
         }
         let wasRecording = cam.recording
-        cam = s
+        replaceCam(s)
         if wasRecording && !s.recording { flushAnnouncements() }
         // 録画を止める操作のあとで録画がもう終わっていたら、止める途中の印を外す（終わった知らせを待つものが残っていない）
         if !s.recording && recordBusy && stoppingRecording && recordStart == nil {
@@ -1427,7 +1441,8 @@ final class CameraModel {
             dualRunning = false
             syncBackend()
         } else {
-            engine.start(config: config, zoom: settings.zoom, torch: settings.torch)
+            let c = config
+            engine.start(config: c, zoom: settings.zoom, torch: settings.torch, number: ask(c))
         }
         await loadLatestThumbnail()
     }
@@ -1544,15 +1559,35 @@ final class CameraModel {
             pushLUT()
             pushLook()
             beginSwitch(flip: false)
-            engine.apply(config: config, zoom: 1)
+            let c = config
+            engine.apply(config: c, zoom: 1, number: ask(c))
         } else {
             // 書類から戻るときは、書類の 1 倍ではなく前に使っていた倍率で組み直す
             applyConfig(zoom: fromDocument ? settings.zoom : nil)
         }
     }
 
-    /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く
-    func applyConfig(zoom: Double? = nil) {
+    /// エンジンに最後に頼んだ構成と、その番号。エンジンは組み終えると cam.built に同じ番号を返す
+    @ObservationIgnored private var asked: (config: CaptureConfig, number: Int)?
+    @ObservationIgnored private var askCount = 0
+
+    private func ask(_ c: CaptureConfig) -> Int {
+        askCount += 1
+        asked = (c, askCount)
+        return askCount
+    }
+
+    /// いまと同じ構成か（もう組んである、または、同じ構成をいま組んでいるところ）
+    private func alreadyBuilt(_ c: CaptureConfig) -> Bool {
+        guard cam.running, let asked, asked.config == c else { return false }
+        guard let built = cam.built, built.number >= asked.number else { return true }
+        return built.config == c
+    }
+
+    /// 設定（モード・解像度・ビデオの記録形式）を変えたあとに呼ぶ。次に撮る分から効く。
+    /// カメラの組み方が変わらない設定（1:1 → 16:9 など）では組み直さない（組み直すと、そのたびにプレビューが止まってぼけるため）。
+    /// 倍率を渡したとき・always のとき（マイクの差し替えなど、構成に表れない変化）は、同じ構成でも組み直す
+    func applyConfig(zoom: Double? = nil, always: Bool = false) {
         // 録画を始める・止める途中（recordBusy）に組み直すと、録画の開始・保存とぶつかる（B3）
         // 止めているあいだ（C1）は組み直さない。閉じて動かすときに、そのときの構成で動かす
         guard permission == .allowed, !cam.recording, !recordBusy, !overlayPaused, !StoreDemo.active else { return }
@@ -1564,11 +1599,19 @@ final class CameraModel {
         // 写真で手動の明るさを使えないとき（A1）は、ビデオで決めたシャッター速度・ISO を自動に戻す
         if !manualExposureAllowed && (cam.pro.manual.duration != nil || cam.pro.manual.iso != nil) { autoExposure() }
         if wantsDual || dualRunning {
+            let leaving = dualRunning
             syncBackend()
             if dualRunning { return }
+            if leaving {
+                // 同時撮影をやめるところ：同じカメラを 2 つのセッションで同時に使えないので、止まったあとで syncBackend がいまの構成で動かす
+                beginSwitch(flip: false)
+                return
+            }
         }
+        let c = config
+        if !always, zoom == nil, alreadyBuilt(c) { return }
         beginSwitch(flip: false)
-        engine.apply(config: config, zoom: zoom ?? cam.displayZoom)
+        engine.apply(config: c, zoom: zoom ?? cam.displayZoom, number: ask(c))
     }
 
     /// 写真アプリへの保存を断られているか（A5。ロック中の拡張は撮った分を自分の置き場に残すので出さない）
@@ -1988,7 +2031,11 @@ final class CameraModel {
     var panoramaOn: Bool { settings.mode == .photo && settings.panorama && !settings.front && !portraitOn && !host.locked }
 
     /// 撮っているあいだの様子（撮っていなければ nil）
-    private(set) var panoramaStatus: PanoramaStatus?
+    private(set) var panoramaStatus: PanoramaStatus? {
+        didSet { panoramaActive = panoramaStatus != nil }
+    }
+    /// パノラマを撮っているところか（進み具合は細かく変わるので、始まりと終わりだけを見たい画面はこちらを読む）
+    private(set) var panoramaActive = false
 
     /// 記録形式のシートの「枚数と重ね方」でパノラマをやめる（B1。ほかの撮り方を選んだとき）
     func clearPanorama() {
@@ -3136,7 +3183,7 @@ final class CameraModel {
             show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前では通常の写真になります" : "パノラマに戻りました")
         }
         beginSwitch(flip: true)
-        engine.switchCamera()
+        engine.switchCamera(number: ask(config))
     }
 
     // MARK: - 切り替えの見せ方
@@ -3237,6 +3284,6 @@ extension CameraModel {
             break
         }
         thumbnail = StoreDemo.image
-        cam = s
+        replaceCam(s)
     }
 }

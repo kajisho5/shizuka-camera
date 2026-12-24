@@ -179,6 +179,14 @@ struct CameraState: Equatable {
     var hot = false
     /// 組み直した回数。画面は、切り替えの間のぼかしを外す合図に使う
     var configGeneration = 0
+    /// いまの組み方のもとになった頼み（CameraModel.applyConfig が、同じ構成の組み直しを省くのに使う）
+    var built: Built?
+
+    /// 頼みの番号と、頼まれた構成（組めなかった・断ったときは nil）
+    struct Built: Equatable {
+        var number: Int
+        var config: CaptureConfig?
+    }
     /// 背面のレンズと、それぞれの画面の倍率（プロに入るとき、いまの倍率に近いレンズを選ぶのに使う。F21）
     var lensStops: [LensStop] = []
     /// プロ（F21〜F30）
@@ -558,7 +566,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     // MARK: - 開始・停止
 
     /// 前回の状態（モード、前面／背面、解像度、倍率、ライト）でセッションを組み立てて動かす
-    func start(config c: CaptureConfig, zoom: Double, torch: Bool) {
+    func start(config c: CaptureConfig, zoom: Double, torch: Bool, number: Int) {
         queue.async {
             if !self.observingErrors {
                 self.observeRuntimeErrors()
@@ -568,6 +576,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.config = c
             self.wantsRunning = true
             self.reconfigure(c, zoom: zoom)
+            self.state.built = .init(number: number, config: self.device == nil ? nil : c)
             if !self.session.isRunning { self.session.startRunning() }
             self.state.running = self.session.isRunning
             if self.state.running { self.state.interruption = nil }
@@ -602,11 +611,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     /// モード・前面／背面・解像度・ビデオの記録形式を変える
-    func apply(config c: CaptureConfig, zoom: Double) {
+    func apply(config c: CaptureConfig, zoom: Double, number: Int) {
         queue.async {
-            guard !self.isRecording else { return }
+            guard !self.isRecording else {
+                // 断ったことも返す（返さないと、画面は「いま組んでいるところ」と思って、同じ構成の頼みを省き続ける）
+                self.state.built = .init(number: number, config: nil)
+                self.publish()
+                return
+            }
             self.config = c
             self.reconfigure(c, zoom: zoom)
+            self.state.built = .init(number: number, config: self.device == nil ? nil : c)
             self.publish()
         }
     }
@@ -2317,13 +2332,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - 前面／背面
 
-    func switchCamera() {
+    func switchCamera(number: Int) {
         queue.async {
-            guard var c = self.config, !self.isRecording else { return }
+            guard var c = self.config, !self.isRecording else {
+                self.state.built = .init(number: number, config: nil)
+                self.publish()
+                return
+            }
             c.front = !self.state.front
             self.config = c
             self.wantTorch = false
             self.reconfigure(c, zoom: 1)
+            self.state.built = .init(number: number, config: self.device == nil ? nil : c)
             self.publish()
         }
     }

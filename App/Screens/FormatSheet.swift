@@ -70,7 +70,7 @@ struct FormatSheet: View {
 
     // MARK: - 写真
 
-    var cam: CameraState { model.cam }
+    var cam: CameraBoard { model.cam }
 
     // 部品は小さく分ける（型の確認が終わらなくなるのを避ける）
     private var photoForm: some View {

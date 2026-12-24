@@ -32,7 +32,11 @@ struct DocPage: Identifiable {
 @Observable
 final class DocumentSession {
     /// いま検出している四隅（無ければ nil）
-    private(set) var quad: DocQuad?
+    private(set) var quad: DocQuad? {
+        didSet { found = quad != nil }
+    }
+    /// 紙を見つけているか（四隅は細かく動くので、見つけた・見失っただけを見たい画面はこちらを読む）
+    private(set) var found = false
     /// App Store のスクリーンショット用の場面（シミュレータだけ。StoreDemo）で、決めた四隅を出す
     func storeDemo(quad: DocQuad) { self.quad = quad }
     /// 紙が止まっていて、自動撮影を待っているところ
