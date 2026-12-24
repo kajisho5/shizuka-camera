@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 
+# 前の撮影は止めない（撮る画面を変えて並べて頼むことがある）。コミットごとに 1 回
 concurrency:
-  group: ui-review-${{ github.ref }}
-  cancel-in-progress: true
+  group: ui-review-${{ github.sha }}
 
 jobs:
   shots:
