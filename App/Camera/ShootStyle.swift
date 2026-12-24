@@ -124,11 +124,15 @@ extension CameraModel {
         return settings.burst ? .burst : .single
     }
 
+    /// 画面に出す撮影方法。選べないあいだは、選んであるものではなく、いま撮る 1 枚を出す
+    var shootShown: ShootKind { shootFixed == nil ? shootKind : .single }
+
     /// 一覧に並べる撮影方法。機種やロック中の拡張で使えないものは出さない（F13）。いまのカメラで使えないだけのものは出す（shootOffReason）
     var shootKinds: [ShootKind] {
         var list: [ShootKind] = [.single, .burst]
         // 夜・長時間露光・ベストショット（プレビューのコマから作る）：カーネルを読めた機種で、ロック中の拡張以外
-        if NightKernels.shared != nil && !host.locked { list += [.night, .longExposure, .bestShot] }
+        // （拡張は使えるメモリが少ないので、読みに行かないように先に見る。Warmup と同じ）
+        if !host.locked && NightKernels.shared != nil { list += [.night, .longExposure, .bestShot] }
         // 全レンズ（F55）：背面のまとめたカメラがあり、おまかせ（プロはレンズ 1 本で撮る）のとき
         if Experimental.enabled && cam.allLensesAvailable && !settings.front && !proActive && !host.locked { list.append(.allLenses) }
         // AE ブラケット（F27）：プロの写真で、この構成で 3 枚以上撮れるとき
@@ -162,7 +166,8 @@ extension CameraModel {
               !cam.recording, !collecting, !bestShotBusy, burstCount == nil else { return nil }
         // 数えているタイマーは、前の撮影方法のためのもの
         cancelCountdown()
-        let raw = rawOn ? "ProRAW" : bayerWanted ? "Bayer RAW" : nil
+        // 前面カメラで休ませている ProRAW も外れるので、選んであるかで見る
+        let raw = settings.raw ? "ProRAW" : bayerWanted ? "Bayer RAW" : nil
         settings.burst = kind == .burst
         settings.bracket = kind == .bracket
         settings.longExposure = kind == .longExposure
@@ -213,10 +218,12 @@ extension CameraModel {
     /// 「ライト」を出すか
     var showsTorch: Bool { cam.torchSupported && settings.mode != .document }
 
-    /// 「ライト」をいま使えない理由。使えるときは nil（カメラが動き出すまでは分からないので、薄くしない）
+    /// 「ライト」をいま使えない理由。使えるときは nil
     var torchOffReason: String? {
         if dualRunning { return "同時撮影では使えません" }
-        guard cam.running, !cam.torchAvailable else { return nil }
+        guard !cam.torchAvailable else { return nil }
+        // カメラが動き出すまでは、選んである側で決める（前面カメラで、薄い・濃いがちらつかないように）
+        guard cam.running else { return settings.front ? "背面カメラで使えます" : nil }
         return cam.front ? "背面カメラで使えます" : "いまは使えません"
     }
 

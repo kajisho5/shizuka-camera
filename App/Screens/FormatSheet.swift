@@ -248,7 +248,7 @@ struct FormatSheet: View {
     /// おまかせ：撮影方法は、カメラの画面の、倍率の左のボタンで選ぶ（案1。2026-12-24）。ここには、いまの撮影方法と説明だけを出す
     private var photoShootNote: some View {
         Section {
-            LabeledContent("撮影方法", value: model.shootKind.name)
+            LabeledContent("撮影方法", value: model.shootShown.name)
         } footer: {
             Text((model.shootFixed.map { "\($0)では 1 枚ずつ撮ります。" }
                   ?? "シャッターの左上のボタンで選べます。" + (model.shootKind == .single || model.panoramaOn ? "" : "\n" + (model.nightOn ? nightNote : shootNote))))

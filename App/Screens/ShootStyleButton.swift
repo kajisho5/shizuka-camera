@@ -32,7 +32,7 @@ struct ShootStyleButton: View {
                 .disabled(model.recordBusy)
             }
         } else {
-            let kind = model.shootKind
+            let kind = model.shootShown
             let look = face(kind.short, symbol: kind.symbol, turns: kind.shortTurns, on: kind != .single)
             if let by = model.shootFixed {
                 fixed(look, title: "撮影方法", value: kind.name, symbol: kind.symbol, why: "\(by)では、撮影方法を選べません")

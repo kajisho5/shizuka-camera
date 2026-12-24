@@ -109,9 +109,10 @@ struct PiPSpot: RawRepresentable, Equatable, Sendable {
 final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     /// 機種で決まるので、1 回だけ調べる（画面を描き直すたびに読まれる）
     /// 画面の見た目を確かめる場面（シミュレータだけ）では、ボタンの並びを実機とそろえるために使えることにする（動かしはしない）
-    static let isSupported = AVCaptureMultiCamSession.isMultiCamSupported || StoreDemo.review
-        && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
-        && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
+    static let isSupported = StoreDemo.review
+        || (AVCaptureMultiCamSession.isMultiCamSupported
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil)
 
     static let spec = VideoSpec(resolution: .hd, fps: 30, hdr: false)
     /// 録るフレームレート（形式に当てる値）

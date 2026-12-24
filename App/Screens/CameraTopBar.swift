@@ -243,7 +243,7 @@ struct CameraTopBar: View {
     /// タイマーを変えた知らせ。連写を選んでいても、タイマーを使うあいだは 1 枚ずつ撮る
     private func timerChanged() {
         guard settings.timer > 0 else { return model.show(notice: "タイマー オフ") }
-        model.show(notice: "タイマー \(settings.timer) 秒" + (model.shootKind == .burst ? "・1 枚ずつ撮ります" : ""))
+        model.show(notice: "タイマー \(settings.timer) 秒" + (model.shootShown == .burst ? "・1 枚ずつ撮ります" : ""))
     }
 
     /// オンのタイマー（狭い画面で外に出す。A11）。丸の中に秒数を出す。押すと次の秒数へ（10 秒の次はオフ）

@@ -655,6 +655,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.state.running = false
             self.state.torchOn = false
             self.publish()
+            // 同時撮影のまま開いたとき（一度も組んでいない）：機種で決まる値だけ調べて伝える。止めたことを先に知らせて、待たせない
+            if !self.kindsKnown {
+                self.queue.async {
+                    guard !self.kindsKnown else { return }
+                    self.computeVideoKinds()
+                    self.publish()
+                }
+            }
         }
     }
 
@@ -803,8 +811,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return candidates.last { !is10Bit($0) } ?? candidates.last
     }
 
+    /// computeVideoKinds を 1 回でも済ませたか
+    private var kindsKnown = false
+
     /// スローと空間ビデオを録れるか（モードの列に出すか）
     private func computeVideoKinds() {
+        kindsKnown = true
         state.cinematicAvailable = cinematicCamera(front: false) != nil || cinematicCamera(front: true) != nil
         state.slowAvailable = mainBack().flatMap { Self.slowFormat($0) } != nil
         state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil

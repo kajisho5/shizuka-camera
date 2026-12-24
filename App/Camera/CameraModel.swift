@@ -1281,7 +1281,14 @@ final class CameraModel {
             engine.setRecordingDirectory { try lockedStore.newVideoURL() }
         }
         engine.onState = { [weak self] s in
-            guard let self, !self.dualRunning, !StoreDemo.active else { return }
+            guard let self, !StoreDemo.active else { return }
+            guard !self.dualRunning else {
+                // 同時撮影のあいだは、機種で決まる値だけを受け取る（同時撮影のまま開いても、ポートレートなどのボタンが出るように）
+                var now = self.cam.state
+                now.keepDeviceFacts(of: s)
+                self.cam.set(now)
+                return
+            }
             self.apply(s)
         }
         engine.assist.onFrame = { [weak self] f in
@@ -2006,10 +2013,10 @@ final class CameraModel {
 
     /// 全レンズで撮りたい（写真で選んでいて、使える撮り方のとき）。カメラに頼む構成はこれで決める（撮れるかはカメラの状態 cam.allLenses）。
     /// 背面のまとめたカメラを機種の標準の大きさで使うので、前面・プロ（レンズ 1 本）・ポートレート・パノラマ・前後同時・ProRAW・
-    /// コマから作る撮り方・ロック中の拡張では使わない
+    /// フィルム（ProRAW で撮って現像する）・コマから作る撮り方・ロック中の拡張では使わない
     var allLensesWanted: Bool {
         Experimental.enabled && !SilentFallback.framesOnly && settings.mode == .photo && settings.allLenses && !settings.front && !portraitOn && !panoramaOn && !dualPhotoOn
-            && !host.locked && !proActive && !settings.raw && !framePhotoOn
+            && !host.locked && !proActive && !settings.raw && !filmActive && !framePhotoOn
     }
 
     /// 全レンズ（F55）：1 回押すと、レンズごとの写真を 1 枚ずつ仕上げて保存する（写り・縦横比は 1 枚ずつ当てる）

@@ -16,7 +16,16 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 30
+    # 機種ごとに別の Mac で並べて撮る（1 台で順に撮ると 20 分を超える）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: pro
+            pattern: 'iPhone [0-9]+ Pro \('
+          - device: max
+            pattern: 'iPhone [0-9]+ Pro Max \('
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 27.2
@@ -31,19 +40,22 @@ jobs:
           cp design/review/project-review.yml project-review.yml
           scripts/get-xcodegen.sh
           /tmp/xcodegen/bin/xcodegen generate --spec project-review.yml
-      - name: Pick simulators
+      - name: Pick simulator
+        env:
+          PATTERN: ${{ matrix.pattern }}
         run: |
           set -euo pipefail
-          pick() { xcrun simctl list devices available | grep -E "$1" | tail -n 1 | grep -oE "[0-9A-F]{8}-[0-9A-F-]{27}"; }
-          xcrun simctl list devices available | grep -i iphone
-          echo "PRO=$(pick 'iPhone [0-9]+ Pro \(')" >> "$GITHUB_ENV"
-          echo "MAX=$(pick 'iPhone [0-9]+ Pro Max \(')" >> "$GITHUB_ENV"
+          id=$(xcrun simctl list devices available | grep -E "$PATTERN" | tail -n 1 | grep -oE "[0-9A-F]{8}-[0-9A-F-]{27}")
+          xcrun simctl list devices available | grep "$id"
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          # ビルドのあいだに起動しておく
+          xcrun simctl boot "$id" || true
       - name: Build
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
             -project ShizukaCamera.xcodeproj -scheme UIReview \
-            -configuration Debug -destination "platform=iOS Simulator,id=$PRO" -derivedDataPath dd \
+            -configuration Debug -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath dd \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "TEST BUILD SUCCEEDED" build.log
       - name: Shoot
@@ -53,21 +65,17 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p shots
-          for id in "$PRO" "$MAX"; do
-            xcrun simctl boot "$id" || true
-            xcrun simctl bootstatus "$id" -b
-            xcrun simctl status_bar "$id" override --time "9:41" --batteryState charged --batteryLevel 100
-            xcodebuild test-without-building \
-              -project ShizukaCamera.xcodeproj -scheme UIReview \
-              -destination "platform=iOS Simulator,id=$id" -derivedDataPath dd 2>&1 | tee -a test.log | grep -E "error:|Test Case.*(passed|failed)|TEST .*(SUCCEEDED|FAILED)" || true
-            xcrun simctl shutdown "$id" || true
-          done
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl status_bar "$SIM" override --time "9:41" --batteryState charged --batteryLevel 100
+          xcodebuild test-without-building \
+            -project ShizukaCamera.xcodeproj -scheme UIReview \
+            -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath dd 2>&1 | tee test.log | grep -E "error:|Test Case.*(passed|failed)|TEST .*(SUCCEEDED|FAILED)" || true
           ls -R shots | head -80
-          ! grep -q "TEST EXECUTE FAILED" test.log
+          grep -q "TEST EXECUTE SUCCEEDED" test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-review
+          name: ui-review-${{ matrix.device }}
           path: |
             shots
             build.log
