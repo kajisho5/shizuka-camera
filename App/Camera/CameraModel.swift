@@ -24,8 +24,9 @@ final class CameraModel {
     let quad = QuadCamera()
     /// 同時撮影のうち、いま動かしているのがカメラごとの同時撮影か（dualRunning も true）
     private(set) var quadRunning = false
-    /// プレビューに重ねて出している同時撮影の画。やめたあとも、ふつうのカメラの画が出るまで最後の画を残す（黒い画面を挟まない）
-    private(set) var dualShown: DualPreview?
+    /// プレビューに重ねて出している同時撮影の画（下から順に）。小窓とカメラごとを入れ替えるあいだは、前の最後の画の上に新しい画を重ねる。
+    /// やめたあとも、ふつうのカメラの画が出るまで最後の画を残す（黒い画面を挟まない）
+    private(set) var dualShown: [DualPreview] = []
 
     enum DualPreview {
         /// 小窓（F48）
@@ -960,7 +961,7 @@ final class CameraModel {
             let toQuad = quadOn
             beginSwitch(flip: false, swap: true)
             quadRunning = toQuad
-            dualShown = toQuad ? .each : .window
+            dualShown = toQuad ? [.window, .each] : [.each, .window]
             let next: @MainActor () -> Void = { [weak self] in
                 guard let self, self.dualRunning, self.quadRunning == toQuad else { return }
                 self.startDual()
@@ -973,7 +974,7 @@ final class CameraModel {
             beginSwitch(flip: false, swap: true)
             dualRunning = true
             quadRunning = quadOn
-            dualShown = quadRunning ? .each : .window
+            dualShown = [quadRunning ? .each : .window]
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
@@ -985,8 +986,9 @@ final class CameraModel {
                 self.startDual()
             }
         } else if !wantsDual && dualRunning {
-            // 同時撮影の最後の画は、ふつうのカメラの画が出るまで残す（dualShown。apply(_:) で外す）
+            // 同時撮影の最後の画は、ふつうのカメラの画が出るまで残す（apply(_:) で外す）。止まっていたときは残さない
             beginSwitch(flip: false, swap: true)
+            if !switching { dualShown = [] }
             dualRunning = false
             let wasQuad = quadRunning
             quadRunning = false
@@ -1351,9 +1353,10 @@ final class CameraModel {
             rawChecked = true
             if settings.raw && !s.rawAvailable { settings.raw = false }
         }
-        if let g = switchFrom, s.configGeneration != g { endSwitch() }
+        // 同時撮影をやめるところでは、まだ動き出していない知らせでぼかしを外さない
+        if let g = switchFrom, s.configGeneration != g, s.running || !swappingCameras { endSwitch() }
         // ふつうのカメラが動いたので、残していた同時撮影の最後の画を外す
-        if s.running, dualShown != nil { dualShown = nil }
+        if s.running, !dualShown.isEmpty { dualShown = [] }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
         // スロー・空間ビデオを録れないと分かったら、通常のビデオに戻す（F13：出せないものは出さない）
@@ -3230,8 +3233,10 @@ final class CameraModel {
         // 組み直しに失敗して合図が来なくても、ぼかしたままにしない
         switchTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(swap ? 5 : 1.5))
-            guard !Task.isCancelled else { return }
-            self?.endSwitch()
+            guard !Task.isCancelled, let self else { return }
+            self.endSwitch()
+            // ふつうのカメラが動かないままなら、止まった同時撮影の画を見せ続けない
+            if !self.dualRunning { self.dualShown = [] }
         }
     }
 
@@ -3241,6 +3246,8 @@ final class CameraModel {
         switchTimeout = nil
         switching = false
         swappingCameras = false
+        // 小窓とカメラごとを入れ替えたときは、下に残していた前の画を外す
+        if dualShown.count > 1 { dualShown.removeFirst(dualShown.count - 1) }
     }
 
     /// 同時撮影：動き出しただけではまだ画が無いので、合成した最初の 1 コマが画面に出てからぼかしを外す

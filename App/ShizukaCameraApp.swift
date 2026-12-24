@@ -32,10 +32,7 @@ struct ShizukaCameraApp: App {
                     }
                 }
             }
-            // ロック中の拡張に今の設定を渡す（F10。拡張はアプリの設定を読めない）
-            .task(id: settings.context) {
-                try? await ShizukaCaptureIntent.updateAppContext(settings.context)
-            }
+            .background { LockedContextSender(settings: settings) }
             // ロック中の拡張から「アプリを開く」で来たとき
             .onContinueUserActivity(NSUserActivityTypeLockedCameraCapture) { activity in
                 handleLocked(activity)
@@ -98,5 +95,31 @@ struct ShizukaCameraApp: App {
         case .viewer: model.wantsViewer = true
         case .systemSettings: HostActions.app.openSystemSettings()
         }
+    }
+}
+
+/// ロック中の拡張に今の設定を渡す（F10。拡張はアプリの設定を読めない）。
+/// ピンチのあいだは倍率が続けて変わるので、落ち着いてから 1 回だけ渡す。アプリを離れるときは待たない
+/// （すぐにロック画面から開いても、最後の設定で始まるように）
+private struct LockedContextSender: View {
+    let settings: AppSettings
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .task(id: settings.context) {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                await send()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .inactive else { return }
+                Task { await send() }
+            }
+    }
+
+    private func send() async {
+        try? await ShizukaCaptureIntent.updateAppContext(settings.context)
     }
 }
