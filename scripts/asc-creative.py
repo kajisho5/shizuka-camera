@@ -1,8 +1,10 @@
 """store/creative/<言語>/header.png・search.png を App Store Connect の「ヘッダー」と「検索結果」に入れる（iOS 27 からの creative assets）。
 アセットライブラリに画像を上げ、提出の準備中のバージョンの各言語に置く。いま置いてある分は入れ替える。鍵は環境変数から読む。
+公開中のバージョンの置き場所と、承認された画像には触らない（承認された画像は Apple も消させない。前の分は、次のバージョンが出ると自動でしまわれる）。
+  https://developer.apple.com/help/app-store-connect/manage-app-information/manage-your-app-store-assets
 作りの出典：https://developer.apple.com/documentation/appstoreconnectapi/app-asset-library
 枠の名前（placementGroup）は決め打ちにせず、Apple の一覧（appAssetLibraryRefData）から読む。"""
-import json, sys, time, urllib.request
+import hashlib, json, sys, time, urllib.request
 from pathlib import Path
 from asc_api import call, app_id
 
@@ -33,10 +35,15 @@ def groups_for(ref, ptype, spec):
     return out
 
 
+def image_name(f, lang):
+    """画像の名前。中身が違えば名前も違うので、公開中の画像とぶつからない。"""
+    return f"Sotto {f.stem} {lang} {hashlib.sha256(f.read_bytes()).hexdigest()[:8]}"
+
+
 def upload(lib, f, lang):
     data = f.read_bytes()
     img = must(call("POST", "/v1/appAssetLibraryImages", {"data": {"type": "appAssetLibraryImages",
-               "attributes": {"fileName": f"{lang}-{f.name}", "fileSize": len(data), "category": "CREATIVE_ASSETS", "referenceName": f"Sotto {f.stem} {lang}"},
+               "attributes": {"fileName": f"{lang}-{f.name}", "fileSize": len(data), "category": "CREATIVE_ASSETS", "referenceName": image_name(f, lang)},
                "relationships": {"assetLibrary": {"data": {"type": "appAssetLibraries", "id": lib}}}}}), f"{lang} {f.name} の場所を取る")["data"]
     for op in img["attributes"]["uploadOperations"]:
         req = urllib.request.Request(op["url"], method=op["method"], data=data[op["offset"]:op["offset"] + op["length"]],
@@ -76,20 +83,28 @@ def main():
             if not f.is_file():
                 print(f"{lang}：{name} がないので飛ばした")
                 continue
-            # 先にいまの分を外す（画像の名前は重ねられないので、上げる前に消す）
+            # 新しい画像を先に上げ、そろってから 1 つずつ置き換える（途中で止まっても、いまの分が残る）
+            same = must(call("GET", f"/v1/appAssetLibraries/{lib}/images", params={"filter[referenceName]": image_name(f, lang), "limit": 5}), "同じ画像を探す")["data"]
+            ready = next((o for o in same if o["attributes"]["state"] in ("PREPARE_FOR_SUBMISSION", "APPROVED")), None)
+            if ready:
+                image, spec = ready["id"], ready["attributes"]["specId"]
+                print(f"{lang}：同じ {name} がもうライブラリにあるので、それを使う（状態 {ready['attributes']['state']}）")
+            else:
+                image, spec = upload(lib, f, lang)
+            group = groups_for(ref, ptype, spec)
+            # 1 つの枠に 1 枚しか置けないので、このバージョンの置き場所だけを先に空ける
             old = must(call("GET", f"/v1/appStoreVersionLocalizations/{loc['id']}/placements", params={"filter[placementType]": ptype}), "いまの置き場所を読む")
             for o in old["data"]:
                 must(call("DELETE", f"/v1/appAssetLibraryPlacements/{o['id']}"), "いまの置き場所を外す")
-            for o in must(call("GET", f"/v1/appAssetLibraries/{lib}/images", params={"filter[referenceName]": f"Sotto {f.stem} {lang}", "limit": 50}), "前の画像を読む")["data"]:
-                must(call("DELETE", f"/v1/appAssetLibraryImages/{o['id']}"), "前の画像を消す")
-                print(f"{lang}：前の {name} を消した")
-            image, spec = upload(lib, f, lang)
-            group = groups_for(ref, ptype, spec)
             p = must(call("POST", "/v1/appAssetLibraryPlacements", {"data": {"type": "appAssetLibraryPlacements",
                      "attributes": {"placementType": ptype, "placementGroup": group[0]},
                      "relationships": {"image": {"data": {"type": "appAssetLibraryImages", "id": image}},
                                        "appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}}), f"{lang} {name} を置く")["data"]
             print(f"{lang}：{name} を入れた（{ptype}・枠 {group[0]}・状態 {p['attributes']['state']}）")
+        now = must(call("GET", f"/v1/appStoreVersionLocalizations/{loc['id']}/placements", params={"limit": 50}), "置いたものを読み直す")["data"]
+        kinds = [p["attributes"]["placementType"] for p in now]
+        count = {k: kinds.count(k) for k in sorted(set(kinds))}
+        print(f"{ver['attributes']['versionString']} {lang}：いま置いてある画像 {count}")
 
 
 main()
