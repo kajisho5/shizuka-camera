@@ -672,8 +672,9 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let full = CGRect(origin: .zero, size: job.fullSize)
         let accImage = CIImage(cvPixelBuffer: acc, options: [.colorSpace: NSNull()])
         guard let toned = k.tone.apply(extent: full, arguments: [accImage, Double(gain)]),
-              // アルファの面を持たない画像で書く（A10）
-              let cg = OpaqueImage.cgImage(toned, from: full, context: context, colorSpace: Self.displayP3) else {
+              // アルファの面を持たない画像で書く（A10）。アプリを離れたあとは GPU で描けないので、CPU で仕上げる
+              let cg = OpaqueImage.cgImage(toned, from: full, context: context, colorSpace: Self.displayP3)
+                ?? Self.toneOnCPU(acc, gain: gain) else {
             self.job = nil
             job.finished(.failure("重ねた写真を仕上げられませんでした"))
             return
@@ -689,6 +690,28 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             }
             finished(.done(CapturedPhoto(data: data, isProxy: false), frames: frames, skipped: skipped))
         }
+    }
+
+    /// 重ねたバッファから、CPU で仕上げの画を作る（StackTone）
+    private static func toneOnCPU(_ acc: CVPixelBuffer, gain: Float) -> CGImage? {
+        guard CVPixelBufferLockBaseAddress(acc, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(acc, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(acc) else { return nil }
+        let w = CVPixelBufferGetWidth(acc), h = CVPixelBufferGetHeight(acc), row = CVPixelBufferGetBytesPerRow(acc)
+        let pixels: Data?
+        switch CVPixelBufferGetPixelFormatType(acc) {
+        case kCVPixelFormatType_64RGBAHalf:
+            pixels = StackTone.displayP3(base, Float16.self, rowBytes: row, width: w, height: h, gain: gain)
+        case kCVPixelFormatType_128RGBAFloat:
+            pixels = StackTone.displayP3(base, Float.self, rowBytes: row, width: w, height: h, gain: gain)
+        default:
+            pixels = nil
+        }
+        guard let pixels, let provider = CGDataProvider(data: pixels as CFData) else { return nil }
+        AppLog.note("重ね撮りの仕上げを CPU で行った（GPU で描けなかった）")
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: displayP3,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     /// 仕上げの明るさの目安（線形の光の対数平均）。夜らしさを残すため、昼の標準（0.18）より暗め

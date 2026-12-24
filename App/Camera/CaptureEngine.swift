@@ -517,10 +517,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard session.outputs.contains(depthOutput) else { return }
         if s == .slow || s == .failed {
             liveBokehStopped = s
+            // 先にボケの計算を止め、撮影の途中の写真を受け取り終わってから外す（途中で外すと、撮った 1 枚が取り消されることがある）
+            lut.setLive(on: false)
+            waitForShots()
             session.beginConfiguration()
             session.removeOutput(depthOutput)
             session.commitConfiguration()
-            lut.setLive(on: false)
         }
         guard state.bokehPreview != s else { return }
         state.bokehPreview = s
@@ -1322,7 +1324,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     // 熱いあいだはコマを流さない（撮るときに理由を出す）
                     conn.isEnabled = !state.hot
                 }
-                bestShot.reset()
+                bestShot.finish(because: "撮り方が変わった")
             }
         } else if session.outputs.contains(bestShot.output) {
             bestShot.finish(because: "撮り方が変わった")
@@ -3827,12 +3829,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - ベストショット（F44）
 
-    /// ベストショットのコマを記録の向き（写真と同じ）で受け取る。向きが変わったら、前の向きで写したコマは捨てる（キューの上で）
+    /// ベストショットのコマを記録の向き（写真と同じ）で受け取る。向きが変わったら、押したあとなら前の向きのコマから選んで終え、
+    /// 前の向きで写したコマは捨てる（キューの上で）
     private func applyBestShotAngle() {
         guard state.bestShotReady, let conn = bestShot.output.connection(with: .video),
               let angle = recordAngle(), conn.isVideoRotationAngleSupported(angle), conn.videoRotationAngle != angle else { return }
+        bestShot.finish(because: "持つ向きが変わった")
         conn.videoRotationAngle = angle
-        bestShot.reset()
     }
 
     /// 押した前後のコマから 1 枚を選ぶ。写真の出力は使わない（シャッターの音の経路を通らない）。done はメインスレッド

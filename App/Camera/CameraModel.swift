@@ -3326,9 +3326,10 @@ final class CameraModel {
         cancelCountdown()
         focusPoint = nil
         settings.torch = false
-        // 利用者が選んだ前後を覚える。ポートレート・シネマティックでは apply(_:) が前後を書き換えないので、ここで書く
-        // （エンジンも、いま動いている側の反対を選ぶ）
-        settings.front = !cam.front
+        // 利用者が選んだ前後を覚える。ポートレート・シネマティックでは apply(_:) が前後を書き換えないので、ここで書く。
+        // まだ組んでいる途中なら、頼んである側の反対にする（すばやく 2 回押したら元に戻る）
+        let building = asked.flatMap { (cam.built?.number ?? 0) < $0.number ? $0.config.front : nil }
+        settings.front = !(building ?? cam.front)
         if settings.mode == .photo, settings.panorama {
             show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前面カメラでは通常の写真になります" : "パノラマに戻りました")
         }

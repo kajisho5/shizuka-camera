@@ -530,30 +530,38 @@ final class LUTStore {
 /// CIContext.createCGImage（RGBA8）の画像はアルファを持つ形（premultipliedLast）になり、そのまま HEIF に書くと透明度の面まで入ることがある。
 /// 写真は不透明なので、同じ画素のまま「アルファなし」（noneSkipLast）として作り直す（画素は写さない）
 enum OpaqueImage {
-    static func cgImage(_ image: CIImage, from rect: CGRect, context: CIContext, colorSpace: CGColorSpace) -> CGImage? {
-        guard let cg = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace), !isBlank(cg) else { return nil }
+    /// orOnCPU が true なら、GPU で描けなかったとき（アプリを離れたあと）に CPU で描き直す。
+    /// Core Image に初めからあるフィルタだけで作った画に使う（自作の Metal のカーネルが CPU で動くかは、Apple の説明に無い）
+    static func cgImage(_ image: CIImage, from rect: CGRect, context: CIContext, colorSpace: CGColorSpace, orOnCPU: Bool = false) -> CGImage? {
+        if let cg = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace), !isBlank(cg) { return opaque(cg) }
+        guard orOnCPU else { return nil }
+        let cpu = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+        guard let cg = cpu.createCGImage(image, from: rect, format: .RGBA8, colorSpace: colorSpace), !isBlank(cg) else { return nil }
+        AppLog.note("GPU で描けなかった画を CPU で描き直した")
         return opaque(cg)
     }
 
-    /// 何も描かれていない画か（どこを見てもアルファが 0）。写真は不透明なので、そうなるのは GPU の仕事が断られたとき。
+    /// 描かれていない所がある画か（縦横 4 つずつの 16 か所のどこかで、アルファが 0）。写真は不透明なので、そうなるのは GPU の仕事が断られたとき。
     /// 撮ってすぐにアプリを離れると、裏では GPU を使えない（Apple の説明）。真っ黒な写真を保存して、撮った写真を失わないように確かめる。
-    /// ふつうは真ん中の 1 画素を見るだけで終わる
+    /// 大きな画は分けて描かれるので、一部だけ描けた画も見つけられるように、全体に散らした所を見る
     /// https://developer.apple.com/documentation/metal/preparing-your-metal-app-to-run-in-the-background
     static func isBlank(_ cg: CGImage) -> Bool {
-        for (x, y) in [(2, 2), (1, 1), (3, 1), (1, 3), (3, 3)] {
-            let spot = CGRect(x: cg.width * x / 4, y: cg.height * y / 4, width: 1, height: 1)
-            var pixel: [UInt8] = [0, 0, 0, 0]
-            let read = pixel.withUnsafeMutableBytes { buf -> Bool in
-                guard let one = cg.cropping(to: spot),
-                      let ctx = CGContext(data: buf.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-                ctx.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                return true
-            }
+        let n = 4
+        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        return pixels.withUnsafeMutableBytes { buf -> Bool in
             // 読めなかったときは、描けたものとして扱う（正しい写真を捨てない）
-            if !read || pixel[3] != 0 { return false }
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            for j in 0..<n {
+                for i in 0..<n {
+                    let spot = CGRect(x: cg.width * (2 * i + 1) / (2 * n), y: cg.height * (2 * j + 1) / (2 * n), width: 1, height: 1)
+                    guard let one = cg.cropping(to: spot) else { return false }
+                    ctx.draw(one, in: CGRect(x: i, y: j, width: 1, height: 1))
+                }
+            }
+            ctx.flush()
+            return stride(from: 3, to: buf.count, by: 4).contains { buf[$0] == 0 }
         }
-        return true
     }
 
     /// 同じ画素で、アルファなしとして読む CGImage。作れなければ nil

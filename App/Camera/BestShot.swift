@@ -92,23 +92,15 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    /// 写しておいたコマを捨てる（向き・カメラが変わったとき。前の向きのコマを選ばないように）
-    func reset() {
-        queue.async {
-            self.ring.removeAll()
-            self.lastKept = -Double.infinity
-            // 前のコマの時刻を押した時刻にしない（C7）
-            self.lastSeen = nil
-        }
-    }
-
-    /// カメラが止まる・組み直されるとき：押したあとなら、写してあるコマから選んで終える（撮った分を黙って捨てない）。
-    /// 1 枚も無ければやめて、理由を伝える。because は理由（「カメラが止まった」など）
+    /// カメラが止まる・組み直される・持つ向きが変わるとき（その前に呼ぶ）：押したあとなら、写してあるコマから選んで終える
+    /// （撮った分を黙って捨てない。替わったあとのカメラや向きのコマを選ばない）。1 枚も無ければやめて、理由を伝える。
+    /// そのあと、写しておいたコマを捨てる。because は理由（「カメラが止まった」など）
     func finish(because: String) {
         queue.async {
             if let p = self.pending { self.settle(p, empty: "\(because)ので、ベストショットをやめました") }
             self.ring.removeAll()
             self.lastKept = -Double.infinity
+            // 前のコマの時刻を押した時刻にしない（C7）
             self.lastSeen = nil
         }
     }
@@ -297,7 +289,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         let rect = image.extent.integral
         // アルファの面を持たない画像で書く（A10）
-        guard let cg = OpaqueImage.cgImage(image, from: rect, context: context, colorSpace: Self.displayP3) else {
+        guard let cg = OpaqueImage.cgImage(image, from: rect, context: context, colorSpace: Self.displayP3, orOnCPU: true) else {
             return .failure("写真を保存できませんでした。もう一度お試しください")
         }
         guard let data = NightStacker.heif(cg) else { return .failure("写真を保存できませんでした。もう一度お試しください") }
