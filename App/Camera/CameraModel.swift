@@ -956,6 +956,11 @@ final class CameraModel {
         dual.set(swap: dualSwapped, corner: corner)
     }
 
+    /// 同時撮影をやめて、そのセッションが止まるのを待っているところ。止まったら、そのときの設定でふつうのカメラを動かすので、
+    /// それまではふつうのカメラを組み直さない（同じカメラを 2 つのセッションで同時に触らない）
+    @ObservationIgnored private var engineWaiting = false
+    @ObservationIgnored private var leaveCount = 0
+
     /// 設定に合わせて、通常のカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
@@ -995,8 +1000,15 @@ final class CameraModel {
             dualRunning = false
             let wasQuad = quadRunning
             quadRunning = false
+            engineWaiting = true
+            leaveCount += 1
+            let leave = leaveCount
             let next: @MainActor () -> Void = { [weak self] in
-                guard let self, !self.dualRunning else { return }
+                // 待つあいだに入り直して、またやめたときは、あとの分に任せる
+                guard let self, self.leaveCount == leave else { return }
+                self.engineWaiting = false
+                // 待つあいだに入り直した・アプリを離れた・設定などを開いたときは動かさない（戻ったときに start() が動かす）
+                guard !self.dualRunning, !self.stopRequested else { return }
                 self.pushLook()
                 // 同時撮影が同じカメラの形式・フレームレートを変えたので、エンジンの形式を当て直させる（C3）
                 self.engine.deviceTouchedElsewhere()
@@ -1480,7 +1492,7 @@ final class CameraModel {
         if wantsDual {
             dualRunning = false
             syncBackend()
-        } else {
+        } else if !engineWaiting {
             let c = config
             engine.start(config: c, zoom: settings.zoom, torch: settings.torch, number: ask(c))
         }
@@ -1598,6 +1610,7 @@ final class CameraModel {
         } else if m == .document {
             pushLUT()
             pushLook()
+            guard !engineWaiting else { return }
             beginSwitch(flip: false)
             let c = config
             engine.apply(config: c, zoom: 1, number: ask(c))
@@ -1645,6 +1658,7 @@ final class CameraModel {
             // 同時撮影をやめるところ：同じカメラを 2 つのセッションで同時に使えないので、止まったあとで syncBackend がいまの構成で動かす
             if leaving { return }
         }
+        if engineWaiting { return }
         let c = config
         if !always, zoom == nil, alreadyBuilt(c) { return }
         beginSwitch(flip: false)
@@ -3221,7 +3235,7 @@ final class CameraModel {
     func switchCamera() {
         // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
         // ポートレート・シネマティックで反対側のカメラが使えないときは替えない（ボタンも出さない。D3）
-        guard !cam.recording, !recordBusy, !dualRunning, nightProgress == nil, panoramaStatus == nil, cam.flipAvailable else { return }
+        guard !cam.recording, !recordBusy, !dualRunning, !swappingCameras, nightProgress == nil, panoramaStatus == nil, cam.flipAvailable else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false
@@ -3252,6 +3266,8 @@ final class CameraModel {
         guard permission == .allowed, cam.running else { return }
         switchFlip = flip
         switching = true
+        // 入れ替えの途中に設定を変えたときも、画が出るまで入れ替えの扱いのまま（シャッターを受けない）
+        let swap = swap || swappingCameras
         swappingCameras = swap
         switchFrom = cam.configGeneration
         switchCount += 1
