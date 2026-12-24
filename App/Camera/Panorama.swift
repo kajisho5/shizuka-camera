@@ -64,10 +64,12 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     let output = AVCaptureVideoDataOutput()
     let queue = DispatchQueue(label: "shizuka.panorama", qos: .userInitiated)
 
-    private let context: CIContext = {
+    /// 作るのが重いので、初めて使うときに作る（起動のときに、使わない機能の分まで作らない）
+    private static let sharedContext: CIContext = {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: [.cacheIntermediates: false]) }
         return CIContext(options: [.cacheIntermediates: false])
     }()
+    private var context: CIContext { Self.sharedContext }
     private static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 

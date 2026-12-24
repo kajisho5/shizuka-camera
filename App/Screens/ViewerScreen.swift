@@ -535,26 +535,20 @@ private struct ZoomableImage: UIViewRepresentable {
         let c = context.coordinator
         c.onZoom = onZoom
         c.layout()
+        c.highlight = highlight
         c.interaction?.selectableItemsHighlighted = highlight
         // 離れたページは等倍に戻す（戻ってきたときに拡大したまま・横に動かせないままにしない）
         if !active, sv.zoomScale != 1 { sv.setZoomScale(1, animated: false) }
-        guard let v = c.imageView, v.image !== image else { return }
-        // 細かい画像に替えるときは、いまの拡大のまま差し替える（見え方は同じ縦横比）
-        v.image = image
-        // 拡大したまま画面の大きさの画像に替わったときは、細かい画像をもう一度頼む（画面の更新の外で）
-        if sv.zoomScale > 1.01 {
-            Task { @MainActor in c.onZoom(true) }
+        if let v = c.imageView, v.image !== image {
+            // 細かい画像に替えるときは、いまの拡大のまま差し替える（見え方は同じ縦横比）
+            v.image = image
+            // 拡大したまま画面の大きさの画像に替わったときは、細かい画像をもう一度頼む（画面の更新の外で）
+            if sv.zoomScale > 1.01 {
+                Task { @MainActor in c.onZoom(true) }
+            }
+            c.forgetText()
         }
-        guard liveText else { return }
-        c.interaction?.analysis = nil
-        c.task?.cancel()
-        c.task = Task { @MainActor in
-            let config = ImageAnalyzer.Configuration([.text])
-            let analysis = try? await c.analyzer.analyze(image, configuration: config)
-            guard !Task.isCancelled else { return }
-            c.interaction?.analysis = analysis
-            c.interaction?.selectableItemsHighlighted = highlight
-        }
+        if liveText { c.readText(image, active: active) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -563,11 +557,44 @@ private struct ZoomableImage: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         let analyzer = ImageAnalyzer()
         var interaction: ImageAnalysisInteraction?
-        var task: Task<Void, Never>?
+        /// 写真の中の文字を調べているところ（調べ終えたあとも残す。もう一度調べないため）
+        private var task: Task<Void, Never>?
+        private var textDone = false
+        /// 文字を目立たせるか（analysis を外すと interaction の値は false に戻るので、こちらで覚えておく）
+        var highlight = false
         weak var imageView: UIImageView?
         weak var scrollView: UIScrollView?
         var onZoom: (Bool) -> Void = { _ in }
         private var lastBounds: CGSize = .zero
+
+        /// 画像が替わったので、前の画像で調べた文字を捨てる
+        func forgetText() {
+            task?.cancel()
+            task = nil
+            textDone = false
+            interaction?.analysis = nil
+        }
+
+        /// 写真の中の文字を調べる。重いので、いま見ている写真だけを、めくり終わってから調べる（通り過ぎた写真は調べない）
+        func readText(_ image: UIImage, active: Bool) {
+            guard active else {
+                if !textDone {
+                    task?.cancel()
+                    task = nil
+                }
+                return
+            }
+            guard task == nil else { return }
+            task = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                let analysis = try? await self.analyzer.analyze(image, configuration: ImageAnalyzer.Configuration([.text]))
+                guard !Task.isCancelled else { return }
+                self.textDone = true
+                self.interaction?.analysis = analysis
+                self.interaction?.selectableItemsHighlighted = self.highlight
+            }
+        }
 
         /// 等倍のとき、画像の枠を画面いっぱいにそろえる（向きや大きさが変わったときも）
         func layout() {

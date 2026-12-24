@@ -124,8 +124,9 @@ final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// 色の管理はしない（記録の値そのもの＝白とびを、そのまま測るため）。
     /// GPU の順番は低くする（録画のコマを当てる処理より後に回す。P241〜）
     /// https://developer.apple.com/documentation/coreimage/cicontextoption/priorityrequestlow
-    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false,
+    private static let sharedContext = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false,
                                               .priorityRequestLow: true])
+    private var context: CIContext { Self.sharedContext }
     private let lock = NSLock()
     private var options = AssistOptions()
     private var rotate = false
