@@ -35,6 +35,15 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_27.2*.app | grep -vi -e beta -e candidate | sort -V | tail -n 1)
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
+      # 行に「store」と書くと、提出用と同じ構成（試験中の機能を隠す）で撮る
+      - name: Hide experimental when asked (same as store build)
+        run: |
+          set -euo pipefail
+          if tail -n 1 ui-review-request.txt | grep -qw store; then
+            perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift
+            grep -q "static let enabled = false" App/Support/Experimental.swift
+            echo "提出用と同じ構成で撮る"
+          fi
       - name: Generate project
         run: |
           set -euo pipefail
