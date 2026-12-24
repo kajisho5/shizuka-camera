@@ -107,8 +107,8 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             guard let scaled = LookRender.scaled(image, by: Double(CGFloat(Self.maxLongSide) / long)) else { return nil }
             image = scaled
         }
-        // アルファの面を持たない画像で書く（A10）
-        guard let cg = OpaqueImage.cgImage(image, from: image.extent.integral, context: context, colorSpace: Self.displayP3) else { return nil }
+        // アルファの面を持たない画像で書く（A10）。撮ってすぐにアプリを離れて GPU で描けないときは、CPU で描く
+        guard let cg = OpaqueImage.cgImage(image, from: image.extent.integral, context: context, colorSpace: Self.displayP3, orOnCPU: true) else { return nil }
         return NightStacker.heif(cg)
     }
 }

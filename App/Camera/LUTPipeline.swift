@@ -452,8 +452,8 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         queue.async {
             guard self.writer != nil, let pb = self.lastWritten else { return done(nil) }
             let image = CIImage(cvPixelBuffer: pb, options: [.colorSpace: LUTMovieWriter.colorSpace]).oriented(self.recordingUpright)
-            // アルファの面を持たない HEIF にする（A10）
-            done(OpaqueImage.heif(image, context: self.context, colorSpace: LUTApply.colorSpace))
+            // アルファの面を持たない HEIF にする（A10）。もう当て終えたコマなので、GPU で描けないときは CPU で描ける
+            done(OpaqueImage.heif(image, context: self.context, colorSpace: LUTApply.colorSpace, orOnCPU: true))
         }
     }
 

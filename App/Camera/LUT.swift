@@ -583,10 +583,11 @@ enum OpaqueImage {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    /// 不透明の HEIF のデータ。thumbnail が true なら縮小画像も入れる（写真アプリやサムネイルが全体を展開しなくてよい）
+    /// 不透明の HEIF のデータ。thumbnail が true なら縮小画像も入れる（写真アプリやサムネイルが全体を展開しなくてよい）。
+    /// orOnCPU は cgImage と同じ（GPU で描けなかったときに CPU で描き直す）
     static func heif(_ image: CIImage, context: CIContext, colorSpace: CGColorSpace, quality: Double = 0.92,
-                     thumbnail: Bool = false) -> Data? {
-        guard let cg = cgImage(image, from: image.extent.integral, context: context, colorSpace: colorSpace) else { return nil }
+                     thumbnail: Bool = false, orOnCPU: Bool = false) -> Data? {
+        guard let cg = cgImage(image, from: image.extent.integral, context: context, colorSpace: colorSpace, orOnCPU: orOnCPU) else { return nil }
         let buf = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(buf, UTType.heic.identifier as CFString, 1, nil) else { return nil }
         var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]

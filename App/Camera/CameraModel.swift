@@ -1347,7 +1347,8 @@ final class CameraModel {
             guard let self, self.dualRunning, !self.quadRunning else { return }
             let wasRecording = self.cam.recording
             self.replaceCam(s)
-            if s.running { self.endSwitch(whenDrawnBy: self.dual.presenter) }
+            // 続けて替えたときは、最後に頼んだ形（写真かビデオか）で動くまでぼかしを外さない
+            if s.running, s.mode == (self.dualPhotoRunning ? .photo : .video) { self.endSwitch(whenDrawnBy: self.dual.presenter) }
             if wasRecording && !s.recording { self.flushAnnouncements() }
         }
         d.onNotice = { [weak self] text in
@@ -1365,7 +1366,8 @@ final class CameraModel {
                 self.quadLastGood = Set(s.quadLenses)
             }
             self.replaceCam(s)
-            if s.running { self.endSwitch(whenDrawnBy: self.quad.presenter) }
+            // 続けて組を替えたときは、最後に選んだ組で動くまでぼかしを外さない
+            if s.running, Set(s.quadLenses) == self.quadLenses { self.endSwitch(whenDrawnBy: self.quad.presenter) }
             self.offerLensHint()
         }
         return q
@@ -1492,8 +1494,11 @@ final class CameraModel {
         // （書き換えると、書類から写真に戻ったときに前面を選んでいたのに背面になる）
         // ポートレート・シネマティックも、選んだ側で使えないときは反対側のカメラで動くので書き換えない
         // （利用者がこの中で前後を切り替えたときは、switchCamera で設定を書き換える）
-        if !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)) && s.mode != .document
-            && !s.portrait && !s.cinematic, settings.front != s.front {
+        // カメラを組む前の状態（前後は初めの値）・頼んだ構成を組み終える前の状態でも書き換えない。
+        // 同時撮影で開いてすぐに離れたり、切り替えの途中でモードを替えたりすると、選んだ前後が元に戻ってしまう
+        if let built = s.built, built.config != nil, built.number >= (asked?.number ?? 0),
+           !(s.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)), s.mode != .document,
+           !s.portrait, !s.cinematic, settings.front != s.front {
             // 本当に変わったときだけ書く（D3）
             settings.front = s.front
         }
@@ -3322,7 +3327,8 @@ final class CameraModel {
     func switchCamera() {
         // 夜（F41）でコマを集めているあいだは替えない（別のカメラのコマが混ざる）
         // ポートレート・シネマティックで反対側のカメラが使えないときは替えない（ボタンも出さない。D3）
-        guard !cam.recording, !recordBusy, !dualRunning, !swappingCameras, nightProgress == nil, panoramaStatus == nil, cam.flipAvailable else { return }
+        // 同時撮影が止まるのを待っているあいだも替えない（同じカメラを 2 つのセッションで触らない）
+        guard !cam.recording, !recordBusy, !dualRunning, !swappingCameras, !swapWaiting, nightProgress == nil, panoramaStatus == nil, cam.flipAvailable else { return }
         cancelCountdown()
         focusPoint = nil
         settings.torch = false

@@ -235,6 +235,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     /// アプリが同時撮影を使っている（start から stop まで）。中断・メディアの仕組みの作り直しのあとに動かし直すかに使う。sessionQueue の上で触る
     private var wantsRunning = false
+    /// エラーのあとの動かし直しの上限。sessionQueue の上で触る
+    private var restarts = RestartLimit()
     private var sessionObservers: [NSObjectProtocol] = []
 
     /// 中断・実行時のエラーを受けて、止まったことと理由を画面に伝え、必要なら動かし直す（B2。CaptureEngine と同じ）
@@ -250,10 +252,18 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.sessionQueue.async {
                 // 止まったら録画を閉じてそこまでを保存し、止まる前のコマを捨てる（L1）
                 if !self.session.isRunning { self.closeRecording(note: CaptureEngine.stoppedNote) }
-                // アプリが同時撮影を使っているときは 1 回だけ動かし直す（L4）
-                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                // アプリが同時撮影を使っているときは動かし直す（L4。続けて失敗するときは RestartLimit の回数まで）
+                var gaveUp = false
+                if self.wantsRunning, !self.session.isRunning {
+                    if self.restarts.allow() {
+                        self.session.startRunning()
+                        self.restarts.done()
+                    } else {
+                        gaveUp = true
+                    }
+                }
                 self.state.running = self.session.isRunning
-                if !reset, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
+                if !reset || gaveUp, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
                 self.publish()
             }
         })
@@ -276,7 +286,12 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         ) { [weak self] _ in
             guard let self else { return }
             self.sessionQueue.async {
-                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                if !self.wantsRunning {
+                    // 中断のあいだに使うのをやめた：システムが動かし直していても止める（ほかのセッションとカメラを取り合わない）
+                    self.session.stopRunning()
+                } else if !self.session.isRunning {
+                    self.session.startRunning()
+                }
                 self.state.running = self.session.isRunning
                 self.state.interruption = nil
                 self.publish()
@@ -416,7 +431,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             if refit || !self.session.isRunning { self.releaseLenses() }
             if refit {
                 // 形式は止めてから選び直す（重い形式を試しているあいだに、動いているセッションがエラーで止まらないように）
-                if self.session.isRunning { self.session.stopRunning() }
+                self.session.stopRunning()
                 self.restoreFrontFormat()
             }
             self.session.automaticallyConfiguresApplicationAudioSession = !manualAudio
@@ -519,7 +534,10 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
         sessionQueue.async {
             self.wantsRunning = false
-            if self.session.isRunning { self.session.stopRunning() }
+            // 中断で止まっているとき（isRunning は false）も呼ぶ。呼ばないと、中断が終わったときにシステムが動かし直し、
+            // 次に動かしたセッションとカメラを取り合う（Apple の説明：stopRunning を呼ばなければ、動かす頼みは残る）
+            // https://developer.apple.com/documentation/avfoundation/avcapturesession/interruptionreason/videodevicenotavailableinbackground
+            self.session.stopRunning()
             self.releaseLenses()
             // 止める前のコマを持ち続けない（次に動かしたときに古いコマを写真にしない。カメラのバッファも返す。C2）
             self.forgetFrames(before: CMClockGetTime(self.session.synchronizationClock ?? CMClockGetHostTimeClock()))
@@ -704,7 +722,8 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 let want: Int32? = stop ? 15 : hot ? 24 : nil
                 if self.heatFps != want {
                     self.heatFps = want
-                    self.applyFrameRate()
+                    // 止めたあとは当てない（同じカメラを、ふつうのカメラが使っている）。次に動かすときに start が当てる
+                    if self.wantsRunning { self.applyFrameRate() }
                 }
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
@@ -1093,6 +1112,14 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         let cube: LUTCube?
         let strength: Double
         let dateText: String?
+
+        /// 写り（本体）だけを外したもの
+        var withoutBody: PhotoEffects {
+            PhotoEffects(body: nil, bodyStrength: 0, light: light, cube: cube, strength: strength, dateText: dateText)
+        }
+
+        /// 書き出す色。写り・LUT を当てないときは Display P3（カメラの色を sRGB に切り詰めない。C11）
+        var colorSpace: CGColorSpace { body == nil && cube == nil ? FramePresenter.displayP3 : LUTApply.colorSpace }
     }
 
     /// 写真の合成。後ろのコマの中央 3:4 を土台に、縦横比の枠の内側に小窓を置き、写り（本体）→ LUT → 日付の順に当てる（ビデオの同時撮影と同じ順）。
@@ -1150,18 +1177,29 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             }
             let seconds = self.latestBackSeconds.isFinite ? self.latestBackSeconds : 0
             let clock = EraClock(seconds: seconds, frame: self.eraFrame, seed: self.eraSeed)
-            let out = Self.photoComposite(back: back, front: front, swap: swap, corner: corner, aspect: aspect,
-                                          scale: 1, effects: fx, clock: clock)
-            let area = out.image.extent.intersection(out.area.integral)
-            let cropped = out.image.cropped(to: area)
-                .transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
-            // 写り・LUT を当てないときは Display P3 で書く（カメラの色を sRGB に切り詰めない。C11）
-            let space = fx.body == nil && fx.cube == nil ? FramePresenter.displayP3 : LUTApply.colorSpace
+            /// 合成して、縦横比の枠で切り抜いた画（ここではまだ描かない）
+            func picture(_ fx: PhotoEffects) -> CIImage {
+                let out = Self.photoComposite(back: back, front: front, swap: swap, corner: corner, aspect: aspect,
+                                              scale: 1, effects: fx, clock: clock)
+                let area = out.image.extent.intersection(out.area.integral)
+                return out.image.cropped(to: area)
+                    .transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
+            }
+            let full = picture(fx)
+            // 写り（自作の Metal のカーネル）を当てた画は CPU で描き直せないので、写りを外した画も用意しておく
+            let plainFx = fx.body == nil ? nil : fx.withoutBody
+            let plain = plainFx.map(picture)
             // HEIF に書くのは別のキューで（このキューで書くと、そのあいだのコマが落ちる。C1）
             let context = self.presenter.context
             self.encodeQueue.async {
-                let data = OpaqueImage.heif(cropped, context: context, colorSpace: space)
-                Task { @MainActor in done(data) }
+                var data = OpaqueImage.heif(full, context: context, colorSpace: fx.colorSpace, orOnCPU: plain == nil)
+                // 撮ってすぐにアプリを離れると、GPU で描けない。撮った写真は失わない（写りを外して保存する。1 つのカメラの写真と同じ）
+                if data == nil, let plain, let plainFx {
+                    data = OpaqueImage.heif(plain, context: context, colorSpace: plainFx.colorSpace, orOnCPU: true)
+                    if data != nil { self.notice("写りを当てられなかったので、そのまま保存します") }
+                }
+                let result = data
+                Task { @MainActor in done(result) }
             }
         }
     }
@@ -1249,13 +1287,14 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 return
             }
             self.lock.lock()
-            let plain = self.body == nil && self.cube == nil
+            let hasBody = self.body != nil
+            let plain = !hasBody && self.cube == nil
             self.lock.unlock()
             // 写り・LUT を当てないときは Display P3 で書く（C11）
             let space = plain ? FramePresenter.displayP3 : LUTApply.colorSpace
             let context = self.presenter.context
             self.encodeQueue.async {
-                let data = OpaqueImage.heif(img, context: context, colorSpace: space)
+                let data = OpaqueImage.heif(img, context: context, colorSpace: space, orOnCPU: !hasBody)
                 Task { @MainActor in done(data) }
             }
         }

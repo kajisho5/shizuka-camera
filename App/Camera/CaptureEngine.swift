@@ -385,6 +385,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var interruptionObservers: [NSObjectProtocol] = []
     /// アプリがカメラを動かしたい（start から stop まで）。中断が終わったときに動かし直すかに使う
     private var wantsRunning = false
+    /// エラーのあとの動かし直しの上限。キューの上で触る
+    private var restarts = RestartLimit()
     /// 画面の表示の倍率 = videoZoomFactor × displayScale
     private var displayScale: Double = 1
     /// 48MP の単体カメラの構成か（F3）
@@ -634,7 +636,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.night.finish(because: "カメラが止まった")
             self.bestShot.finish(because: "カメラが止まった")
             self.panorama.finish(because: "カメラが止まった")
-            if self.session.isRunning { self.session.stopRunning() }
+            // 中断で止まっているとき（isRunning は false）も呼ぶ。呼ばないと、中断が終わったときにシステムが動かし直し、
+            // 次に動かした同時撮影のセッションとカメラを取り合う（Apple の説明：stopRunning を呼ばなければ、動かす頼みは残る）
+            // https://developer.apple.com/documentation/avfoundation/avcapturesession/interruptionreason/videodevicenotavailableinbackground
+            self.session.stopRunning()
             self.state.running = false
             self.state.torchOn = false
             self.publish()
@@ -2827,14 +2832,21 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                     if self.lutRecording { self.lut.stopRecording(note: Self.stoppedNote) }
                     if self.timelapseRecording { self.timelapse.stop(note: Self.stoppedNote) }
                 }
-                // アプリがカメラを使っているときは 1 回だけ動かし直す（メディアの仕組みの作り直し、それ以外のエラーとも）
+                // アプリがカメラを使っているときは動かし直す（メディアの仕組みの作り直し、それ以外のエラーとも。
+                // 続けて失敗するときは RestartLimit の回数まで）
+                var gaveUp = false
                 if self.wantsRunning, !self.session.isRunning {
-                    self.session.startRunning()
-                    self.relight()
+                    if self.restarts.allow() {
+                        self.session.startRunning()
+                        self.restarts.done()
+                        self.relight()
+                    } else {
+                        gaveUp = true
+                    }
                 }
                 self.state.running = self.session.isRunning
-                // 作り直し以外のエラーで動かし直せなかったときは、理由を画面に出す（L4）
-                if err?.code != .mediaServicesWereReset, !self.session.isRunning {
+                // 作り直し以外のエラーで動かし直せなかったとき・動かし直すのをあきらめたときは、理由を画面に出す（L4）
+                if err?.code != .mediaServicesWereReset || gaveUp, !self.session.isRunning {
                     self.state.interruption = Self.runtimeStopText
                 }
                 self.publish()
@@ -2867,8 +2879,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
-                // ふつうはセッションが自分で動き直す。動いていなければ、アプリがカメラを使っているときだけ動かし直す
-                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                if !self.wantsRunning {
+                    // 中断のあいだに使うのをやめた：システムが動かし直していても止める（同時撮影のセッションとカメラを取り合わない）
+                    self.session.stopRunning()
+                } else if !self.session.isRunning {
+                    // ふつうはセッションが自分で動き直す。動いていなければ動かし直す
+                    self.session.startRunning()
+                }
                 self.relight()
                 self.state.running = self.session.isRunning
                 self.state.interruption = nil

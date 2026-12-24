@@ -208,6 +208,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private var connected: Set<Lens>?
     private var state = CameraState()
     private var wantsRunning = false
+    /// エラーのあとの動かし直しの上限。sessionQueue の上で触る
+    private var restarts = RestartLimit()
     private var sessionObservers: [NSObjectProtocol] = []
     private var pressureObservation: NSKeyValueObservation?
     private var frontConnection: AVCaptureConnection?
@@ -254,10 +256,18 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.sessionQueue.async {
                 // 止まる前のコマを写真にしない
                 if !self.session.isRunning { self.forgetFrames() }
-                // アプリが使っているときは 1 回だけ動かし直す
-                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                // アプリが使っているときは動かし直す（続けて失敗するときは RestartLimit の回数まで）
+                var gaveUp = false
+                if self.wantsRunning, !self.session.isRunning {
+                    if self.restarts.allow() {
+                        self.session.startRunning()
+                        self.restarts.done()
+                    } else {
+                        gaveUp = true
+                    }
+                }
                 self.state.running = self.session.isRunning
-                if !reset, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
+                if !reset || gaveUp, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
                 self.publish()
             }
         })
@@ -279,7 +289,12 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         ) { [weak self] _ in
             guard let self else { return }
             self.sessionQueue.async {
-                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                if !self.wantsRunning {
+                    // 中断のあいだに使うのをやめた：システムが動かし直していても止める（ほかのセッションとカメラを取り合わない）
+                    self.session.stopRunning()
+                } else if !self.session.isRunning {
+                    self.session.startRunning()
+                }
                 self.state.running = self.session.isRunning
                 self.state.interruption = nil
                 self.publish()
@@ -380,7 +395,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     func stop(then: (@MainActor () -> Void)? = nil) {
         sessionQueue.async {
             self.wantsRunning = false
-            if self.session.isRunning { self.session.stopRunning() }
+            // 中断で止まっているときも呼ぶ（呼ばないと、中断が終わったときにシステムが動かし直す。DualCamera と同じ）
+            self.session.stopRunning()
             self.releaseLenses()
             self.forgetFrames()
             self.state.running = false
@@ -467,7 +483,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private func prepare(_ lenses: Set<Lens>, logAll: Bool = false) -> String? {
         guard let plan = Self.plans[lenses] else { return "この機種では、選んだカメラを同時に使えません" }
         // 動いているまま入力・形式を入れ替えず、止めてから当てる
-        if session.isRunning { session.stopRunning() }
+        session.stopRunning()
         releaseLenses()
         if let why = reconnect(lenses, plan) { return why }
         // ふつうのカメラで使っていた倍率・AE/AF ロック・明るさの補正を持ち込まない
@@ -590,7 +606,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.sessionQueue.async {
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
-                self.applyFrameRate()
+                // 止めたあとは当てない（同じカメラを、ふつうのカメラが使っている）。次に動かすときに start が当てる
+                if self.wantsRunning { self.applyFrameRate() }
                 self.publish()
             }
         }
@@ -846,7 +863,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 var lost = lostBefore
                 for (lens, image) in crops {
                     // 写り・LUT は保存の前の仕上げで当てるので、ここではカメラの色のまま Display P3 で書く（C11）。アルファなし（A10）
-                    if let data = OpaqueImage.heif(image, context: context, colorSpace: FramePresenter.displayP3) {
+                    // 撮ってすぐにアプリを離れて GPU で描けないときは、CPU で描く
+                    if let data = OpaqueImage.heif(image, context: context, colorSpace: FramePresenter.displayP3, orOnCPU: true) {
                         shots.append(Shot(lens: lens, data: data))
                     } else {
                         lost.append(lens)
