@@ -4,7 +4,7 @@
 LP の動く板の JS は site/src/lp.js を site/public/lp.js に写す）。"""
 from pathlib import Path
 from html import escape
-import hashlib, shutil
+import hashlib, json, shutil
 
 SRC = Path(__file__).resolve().parent
 OUT = SRC.parent / "public"
@@ -35,9 +35,31 @@ OG_ALT = {"ja": "Sotto。寝顔を、起こさずに。シャッターの音を�
 # App Store のページ（2026-12-19 公開。出しているのは日本の App Store だけ）
 STORE_ID = "6844407632"
 STORE = f"https://apps.apple.com/jp/app/id{STORE_ID}"
+PRICE = 1000  # 円。App Store の値段（docs/STATUS.md）
 PAGES = []  # 書き出したページの住所（sitemap.xml 用）
+SCREENS = range(1, 6)  # 撮る画面の写真 screen-1〜5.webp。design/store/shots の 1〜5.png を 660×1434 の WebP にしたもの
 
-def head(t, title, desc, path, theme):
+def app_data(lang, desc):
+    """検索エンジンに渡すアプリの情報（https://schema.org/SoftwareApplication）。評価は、引用できるものが無いので載せない"""
+    data = {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Sotto",
+        "url": BASE + T[lang]["root"],
+        "description": desc,
+        "image": f"{BASE}/icon-192.png",
+        "screenshot": [f"{BASE}/screen-{n}.webp" for n in SCREENS],
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "iOS 27",
+        "inLanguage": "ja",
+        "installUrl": STORE,
+        "offers": {"@type": "Offer", "price": PRICE, "priceCurrency": "JPY", "url": STORE},
+        "publisher": {"@type": "Organization", "name": "SEVENTHWELL", "url": "https://seventh-well.com/"},
+    }
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">{body}</script>\n'
+
+def head(t, title, desc, path, theme, extra=""):
     url = BASE + path
     alt_ja = BASE + (path[3:] if path.startswith("/en/") else path)
     alt_en = BASE + ("/en" + path if not path.startswith("/en/") else path)
@@ -70,7 +92,7 @@ def head(t, title, desc, path, theme):
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/site.css?v={ver('site.css')}">
-</head>
+{extra}</head>
 <body class="{theme}">
 """
 
@@ -107,9 +129,9 @@ def footer(t):
 def other_lang(path):
     return path[3:] or "/" if path.startswith("/en/") else "/en" + path
 
-def page(lang, path, title, desc, theme, current, body):
+def page(lang, path, title, desc, theme, current, body, extra=""):
     t = T[lang]
-    html = head(t, title, desc, path, theme) + topbar(t, current, other_lang(path)) + body + footer(t)
+    html = head(t, title, desc, path, theme, extra) + topbar(t, current, other_lang(path)) + body + footer(t)
     rel = path.strip("/")
     f = OUT / (rel + ".html" if rel and not rel.endswith("/") else (rel + "/index.html" if rel else "index.html"))
     if path.endswith("/") and rel:
@@ -127,6 +149,12 @@ AUTO = {
   kicker="SILENT CAMERA FOR iPHONE",
   h1="寝顔を、<br>起こさずに。",
   lead="Sotto は、シャッターの音を鳴らさずに写真とビデオを撮れるカメラです。開けばすぐ撮れて、撮ったものは写真アプリに入ります。",
+  screens_h="撮る画面",
+  screens=[("シャッター音を|鳴らさずに撮る","写真を撮る画面。左上に、音を消している印が出ている"),
+           ("ビデオも静かに残す","ビデオを録画している画面。左上に「無音」、上の真ん中に録画した時間が出ている"),
+           ("写りを選ぶ","写りの種類を選ぶ画面"),
+           ("書類はまっすぐに","机の上の書類の四隅を見つけた画面"),
+           ("QR コードも読む","QR コードを読み取った画面。読み取ったアドレスと「コピー」「開く」のボタンが出ている")],
   scenes_h="こんなときに",
   scenes=[("赤ちゃんやペットの寝顔","写真・連写・ベストショット"),("発表会・式典","4K ビデオ・録画中の写真"),("図書館・会議の資料","書類モード・PDF"),("カフェのごはん","写り・年代の写り"),("夜景・星空","重ね撮り")],
   feat_h="できること",
@@ -149,6 +177,12 @@ AUTO = {
   kicker="SILENT CAMERA FOR iPHONE",
   h1="Capture the moment.<br>Keep the quiet.",
   lead="Sotto takes photos and videos without the shutter sound. Open it and shoot — your shots go straight into Photos. (The app's screens are in Japanese.)",
+  screens_h="How it looks",
+  screens=[("No shutter sound","The photo screen. A mute mark is at the top left"),
+           ("Quiet video, too","A video being recorded. The top left says silent in Japanese, and the recording time is at the top"),
+           ("Choose a look","The panel for choosing a look"),
+           ("Straighten documents","A sheet of paper on a desk with its four corners found"),
+           ("Read QR codes","A QR code has been read. Its address is shown with the Copy and Open buttons")],
   scenes_h="Made for",
   scenes=[("A sleeping baby or pet","Photo · Burst · Best shot"),("Recitals and ceremonies","4K video · Stills while recording"),("Libraries and meetings","Document mode · PDF"),("Food at a quiet café","Looks · Era looks"),("Night scenes and stars","Night stacking")],
   feat_h="What it does",
@@ -204,6 +238,10 @@ def auto_page(lang):
   <a class="btn" href="{t['root']}pro">{c['pro_a']}</a>
 </section>
 """ if PRO_SHOWN else ""
+    def caption(s):  # 「|」は、折り返してよい所
+        return "".join(f"<span>{x}</span>" for x in s.split("|")) if "|" in s else s
+    screens = "".join(f"""<li><img src="/screen-{n}.webp" width="660" height="1434" alt="{escape(alt)}" loading="lazy" decoding="async"><p>{caption(cap)}</p></li>"""
+                      for n, (cap, alt) in zip(SCREENS, c["screens"], strict=True))
     scenes = "".join(f"<li><span>{a}</span><small>{b}</small></li>" for a, b in c["scenes"])
     feats = "".join(f"<div><h3>{a}</h3><p>{b}</p></div>" for a, b in c["feats"])
     body = f"""<main class="lp">
@@ -220,6 +258,10 @@ def auto_page(lang):
   <p class="cta"><a href="{STORE}">{t['store']}</a><small>{t['iphone']}</small></p>
 </section>
 <section>
+  <h2>{c['screens_h']}</h2>
+  <ul class="screens">{screens}</ul>
+</section>
+<section>
   <h2>{c['scenes_h']}</h2>
   <ul class="scenes">{scenes}</ul>
 </section>
@@ -229,7 +271,7 @@ def auto_page(lang):
 </section>
 {tease}</main>
 {SCRIPT}"""
-    page(lang, t["root"], c["title"], c["desc"], "soft", "auto", body)
+    page(lang, t["root"], c["title"], c["desc"], "soft", "auto", body, app_data(lang, c["desc"]))
 
 # ---------------- Pro LP ----------------
 PRO = {
