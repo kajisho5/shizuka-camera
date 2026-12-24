@@ -161,7 +161,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             case .ok: return ""
             case .tooFew: return "2 つ以上選びます"
             case .notTogether: return "この機種では同時に使えません"
-            case .overload: return "この組み合わせは、この iPhone では使えません"
+            case .overload: return "この組み合わせは、この機種では使えません"
             }
         }
     }
@@ -201,7 +201,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private let sessionQueue = DispatchQueue(label: "shizuka.quad.session")
     private let queue = DispatchQueue(label: "shizuka.quad.frames", qos: .userInitiated)
     /// 写真の HEIF を書くキュー（C1）
-    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .utility)
+    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .userInitiated)
     /// Lens の順の出力
     private let outputs: [AVCaptureVideoDataOutput] = Lens.allCases.map { _ in AVCaptureVideoDataOutput() }
     /// いまつないでいる組（sessionQueue の上で触る）。つないでいなければ nil
@@ -252,8 +252,12 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.setStartError(error)
             let reset = error?.code == .mediaServicesWereReset
             self.sessionQueue.async {
-                if reset, self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                // 止まる前のコマを写真にしない
+                if !self.session.isRunning { self.forgetFrames() }
+                // アプリが使っているときは 1 回だけ動かし直す
+                if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
                 self.state.running = self.session.isRunning
+                if !reset, self.wantsRunning, !self.session.isRunning { self.state.interruption = CaptureEngine.runtimeStopText }
                 self.publish()
             }
         })
@@ -264,6 +268,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
             let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(CaptureEngine.interruptionText)
             self.sessionQueue.async {
+                self.forgetFrames()
                 self.state.running = false
                 self.state.interruption = why
                 self.publish()
@@ -320,11 +325,18 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 return
             }
             if !self.session.isRunning { self.startWithFallback() }
+            // 熱いあいだは下げたフレームレートのまま
+            self.applyFrameRate()
             self.state.running = self.session.isRunning
-            if self.session.isRunning { self.state.interruption = nil }
+            if self.session.isRunning {
+                self.state.interruption = nil
+                self.knownSteps[lenses] = self.step
+            }
             self.publish()
-            if !self.session.isRunning {
+            // 電話などでカメラを使えないだけなら、失敗にしない（中断が終わったら動かし直す。observeSession）
+            if !self.session.isRunning, !self.session.isInterrupted {
                 self.wantsRunning = false
+                self.knownSteps[lenses] = nil
                 let why = "選んだカメラを同時に動かせませんでした" + self.startErrorNote()
                 Task { @MainActor in failed(why) }
             }
@@ -336,11 +348,11 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         setStartError(nil)
         session.startRunning()
         guard let lenses = connected, let plan = Self.plans[lenses] else { return }
-        while !session.isRunning, !lighterSteps.isEmpty {
-            let next = lighterSteps.removeFirst()
-            AppLog.note("カメラごとの同時撮影が始まらないので軽い形式にする：上限 \(next.cap / 10_000) 万画素・\(next.fps)fps\(startErrorNote(always: true))")
-            guard commit(plan, cap: next.cap, fps: next.fps) else { return }
-            showSize(currentFit(plan), plan: plan)
+        while !session.isRunning, !session.isInterrupted, let now = step {
+            let why = startErrorNote(always: true)
+            guard let next = search(plan, in: Self.steps.filter { $0.load < now.load }) else { return }
+            AppLog.note("カメラごとの同時撮影が始まらないので軽い形式にする：\(next.text)\(why)")
+            use(next, plan)
             session.startRunning()
         }
     }
@@ -370,14 +382,16 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
             self.releaseLenses()
+            self.forgetFrames()
             self.state.running = false
             self.publish()
-            self.queue.async {
-                // 保存しないコマを持ち続けない（カメラのバッファーを返す）
-                self.latest = Array(repeating: nil, count: Lens.allCases.count)
-            }
             if let then { Task { @MainActor in then() } }
         }
+    }
+
+    /// 持っているコマを捨てる（止まる前のコマを写真にしない。カメラのバッファーも返す）
+    private func forgetFrames() {
+        queue.async { self.latest = Array(repeating: nil, count: Lens.allCases.count) }
     }
 
     // MARK: - 1 つずつのカメラのピントと拡大
@@ -430,7 +444,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 .sorted { a, b in a.count != b.count ? a.count > b.count : Self.label(a) < Self.label(b) }
             for lenses in sets {
                 lines.append("■ \(Self.label(lenses))")
-                if let why = self.prepare(lenses) { lines.append("つなげませんでした：\(why)") }
+                self.knownSteps[lenses] = nil
+                if let why = self.prepare(lenses, logAll: true) { lines.append("つなげませんでした：\(why)") }
                 lines += self.fitLines
             }
             // 試験のあとは何もつながない（本体のカメラが同じカメラを使えるように）
@@ -447,19 +462,21 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         lenses.sorted { $0.rawValue < $1.rawValue }.map(\.name).joined(separator: "・")
     }
 
-    /// lenses の組をつなぎ（違う組がつないであれば外してから）、形式を当てる（sessionQueue の上で）。できなければ理由
-    private func prepare(_ lenses: Set<Lens>) -> String? {
+    /// lenses の組をつなぎ（違う組がつないであれば外してから）、形式を当てる（sessionQueue の上で）。できなければ理由。
+    /// logAll は、使わない段の負荷も全部読む（試験の画面）
+    private func prepare(_ lenses: Set<Lens>, logAll: Bool = false) -> String? {
         guard let plan = Self.plans[lenses] else { return "この機種では、選んだカメラを同時に使えません" }
         // 動いているまま入力・形式を入れ替えず、止めてから当てる
         if session.isRunning { session.stopRunning() }
         releaseLenses()
         if let why = reconnect(lenses, plan) { return why }
-        // 負荷は、つなぎ方を確定したあとに読む（fit）
-        guard let chosen = fit(plan) else {
+        // ふつうのカメラで使っていた倍率・AE/AF ロック・明るさの補正を持ち込まない
+        releaseLenses()
+        // 負荷は、つなぎ方を確定したあとに読む
+        guard fit(lenses, plan, logAll: logAll) else {
             Self.markUnfit(lenses)
-            return "この組み合わせは、この iPhone では使えません（\(Self.label(lenses))）"
+            return "この組み合わせは、この機種では使えません（\(Self.label(lenses))）"
         }
-        showSize(chosen, plan: plan)
         state.quadLenses = plan.lenses
         return nil
     }
@@ -482,11 +499,13 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         return nil
     }
 
-    /// 保存の大きさを画面に出す
-    private func showSize(_ chosen: Fit, plan: Plan) {
+    /// 使う段が決まった：保存の大きさを画面に出す
+    private func use(_ s: Step, _ plan: Plan) {
+        step = s
         // 縦向きで受け取るので、形式の幅と高さを入れ替えた大きさの中央 3:4 が保存の大きさ（広角のカメラ、使わなければ最初のカメラの値）
         let ref = plan.lenses.contains(.wide) ? Lens.wide : plan.lenses[0]
-        if let dim = chosen.dimensions[ref] {
+        if let dev = plan.device(for: ref) {
+            let dim = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
             let size = DualCamera.photoBase(CGRect(x: 0, y: 0, width: Int(dim.height), height: Int(dim.width))).size
             state.photoWidth = Int32(size.width)
             state.photoHeight = Int32(size.height)
@@ -562,7 +581,7 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 端末の熱の状態を見る。熱いあいだは画面の注意を出す（state.hot）
+    /// 端末の熱の状態を見る。熱いあいだは画面の注意を出し（state.hot）、フレームレートを下げる（冷めたら戻す）
     private func observePressure(_ device: AVCaptureDevice) {
         pressureObservation = device.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] d, _ in
             let level = d.systemPressureState.level
@@ -571,82 +590,113 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             self.sessionQueue.async {
                 guard self.state.hot != hot else { return }
                 self.state.hot = hot
+                self.applyFrameRate()
                 self.publish()
             }
         }
     }
 
-    /// 当てた形式
-    private struct Fit {
-        /// レンズごとの、受け取るコマの大きさ（横長のまま）
-        let dimensions: [Lens: CMVideoDimensions]
+    /// つないだカメラのフレームレートを、使っている段の値にする。熱いあいだは 15fps（写真なので、画質は変わらない。sessionQueue の上で）
+    private func applyFrameRate() {
+        guard let step, let connected, let plan = Self.plans[connected] else { return }
+        let fps = state.hot ? min(step.fps, 15) : step.fps
+        let dur = CMTime(value: 1, timescale: CMTimeScale(fps))
+        for d in plan.devices {
+            guard d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) && Double(fps) <= $0.maxFrameRate }),
+                  d.activeVideoMinFrameDuration != dur || d.activeVideoMaxFrameDuration != dur else { continue }
+            do {
+                try d.lockForConfiguration()
+                if d.isAutoVideoFrameRateEnabled { d.isAutoVideoFrameRateEnabled = false }
+                d.setFixedFrameDuration(dur)
+                d.unlockForConfiguration()
+            } catch {
+                AppLog.error("カメラごと：フレームレートを変えられませんでした", error)
+            }
+        }
     }
 
-    /// 形式を段ごとに当て、hardwareCost が 1 以下に収まる最初の段で止める（sessionQueue の上で、構成の変更のあいだに呼ぶ）。
-    /// systemPressureCost も 1 以下になる段を探し、無ければ hardwareCost だけ収まった最初の段に戻す。どの段でも収まらなければ nil
-    /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost
-    private func fit(_ plan: Plan) -> Fit? {
-        var lines: [String] = []
-        defer { fitLines = lines }
-        lines.append("つなぎ方：\(plan.name)")
-        lighterSteps = []
-        var good: [(cap: Int, fps: Int32)] = []
-        var hot: [(cap: Int, fps: Int32, heat: Float)] = []
-        for cap in Self.pixelCaps {
-            for fps in Self.rates {
-                guard commit(plan, cap: cap, fps: fps) else {
-                    lines.append("上限 \(cap / 10_000) 万画素・\(fps)fps：使える形式がありません")
+    /// 形式の段：受け取るコマの画素数の上限とフレームレート
+    private struct Step {
+        let cap: Int
+        let fps: Int32
+
+        /// 1 秒に受け取る画素の数（軽い順に試すときの目安）
+        var load: Int { cap * Int(fps) }
+        var text: String { "上限 \(cap / 10_000) 万画素・\(fps)fps" }
+    }
+
+    /// 試す段の順（大きい順。同じ大きさなら 30fps を先に）
+    private static let steps: [Step] = pixelCaps.flatMap { cap in rates.map { Step(cap: cap, fps: $0) } }
+
+    /// いま使っている段（sessionQueue の上で触る）
+    private var step: Step?
+    /// 前に動いた段（組ごとに覚える）。次からは探さずにこれを当てるので、すぐ始まる
+    private var knownSteps: [Set<Lens>: Step] = [:]
+
+    /// 形式を選んで当てる（sessionQueue の上で、止めてから）。どの段でも負荷が収まらなければ false
+    private func fit(_ lenses: Set<Lens>, _ plan: Plan, logAll: Bool) -> Bool {
+        fitLines = ["つなぎ方：\(plan.name)"]
+        step = nil
+        if let known = knownSteps[lenses], commit(plan, known), session.hardwareCost <= 1 {
+            use(known, plan)
+            return true
+        }
+        if logAll {
+            for s in Self.steps {
+                guard commit(plan, s) else {
+                    fitLines.append("\(s.text)：使える形式がありません")
                     continue
                 }
-                let hw = session.hardwareCost
-                let sp = session.systemPressureCost
-                lines.append(String(format: "上限 %d 万画素・%dfps：hardwareCost %.3f、systemPressureCost %.3f", cap / 10_000, fps, hw, sp))
-                guard hw <= 1 else { continue }
-                if sp <= 1 { good.append((cap, fps)) } else { hot.append((cap, fps, sp)) }
+                fitLines.append("\(s.text)：" + costText)
             }
         }
-        // 熱の負荷も収まる段を大きい順に、次に hardwareCost だけ収まる段を熱の負荷の低い順に使う
-        var order = good
-        order += hot.sorted { $0.heat < $1.heat }.map { ($0.cap, $0.fps) }
-        if let first = order.first, commit(plan, cap: first.cap, fps: first.fps) {
-            // 動かなかったときに試す、前より軽い段
-            var last = first.cap * Int(first.fps)
-            for x in order.dropFirst() where x.cap * Int(x.fps) < last {
-                lighterSteps.append(x)
-                last = x.cap * Int(x.fps)
-            }
-            let result = currentFit(plan)
-            let note = good.isEmpty ? "使う形式（systemPressureCost は 1 を超える。長く動かすと止まることがある）：" : "使う形式："
-            lines.append(note + fitText(result, fps: first.fps))
-            return result
+        guard let chosen = search(plan, in: Self.steps) else {
+            fitLines.append("どの形式でも hardwareCost が 1 を超えました")
+            return false
         }
-        lines.append("どの形式でも hardwareCost が 1 を超えました")
-        return nil
+        use(chosen, plan)
+        let warm = session.systemPressureCost > 1
+        fitLines.append((warm ? "使う形式（systemPressureCost は 1 を超える。長く動かすと止まることがある）：" : "使う形式：") + formatText(plan, chosen))
+        return true
     }
 
-    /// 負荷が収まった段のうち、いま使っているものより軽いもの（動かなかったときに順に試す）
-    private var lighterSteps: [(cap: Int, fps: Int32)] = []
+    /// 段を順に当てて確定し、hardwareCost と systemPressureCost がどちらも 1 以下になる最初の段を返す（当てたままにする）。
+    /// 無ければ hardwareCost だけ収まる段のうち、熱の負荷がいちばん低いもの。負荷は構成を確定したあとに読む（commit）
+    /// https://developer.apple.com/documentation/avfoundation/avcapturemulticamsession/systempressurecost
+    private func search(_ plan: Plan, in list: [Step]) -> Step? {
+        var hot: (step: Step, heat: Float)?
+        for s in list {
+            guard commit(plan, s) else { continue }
+            let heat = session.systemPressureCost
+            AppLog.note("カメラごとの負荷：\(s.text) \(costText)")
+            guard session.hardwareCost <= 1 else { continue }
+            if heat <= 1 { return s }
+            if heat < hot?.heat ?? .infinity { hot = (s, heat) }
+        }
+        guard let hot, commit(plan, hot.step) else { return nil }
+        return hot.step
+    }
+
+    private var costText: String {
+        String(format: "hardwareCost %.3f、systemPressureCost %.3f", session.hardwareCost, session.systemPressureCost)
+    }
 
     /// 段の形式を当てて構成を確定する。負荷はこのあとに読む：確定するまでセッションの構成は変わらない（Apple の説明）
     /// https://developer.apple.com/documentation/avfoundation/avcapturesession/beginconfiguration()
-    private func commit(_ plan: Plan, cap: Int, fps: Int32) -> Bool {
+    private func commit(_ plan: Plan, _ s: Step) -> Bool {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        return apply(plan, cap: cap, fps: fps)
+        return apply(plan, cap: s.cap, fps: s.fps)
     }
 
-    private func currentFit(_ plan: Plan) -> Fit {
-        var dims: [Lens: CMVideoDimensions] = [:]
-        for lens in plan.lenses {
-            if let dev = plan.device(for: lens) { dims[lens] = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription) }
-        }
-        return Fit(dimensions: dims)
-    }
-
-    private func fitText(_ result: Fit, fps: Int32) -> String {
-        result.dimensions.sorted { $0.key.rawValue < $1.key.rawValue }
-            .map { "\($0.key.name) \($0.value.width)×\($0.value.height)" }
-            .joined(separator: "、") + "、\(fps)fps"
+    /// 当てた形式（試験の画面に出す）
+    private func formatText(_ plan: Plan, _ s: Step) -> String {
+        plan.lenses.compactMap { lens in
+            plan.device(for: lens).map { dev in
+                let d = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+                return "\(lens.name) \(d.width)×\(d.height)"
+            }
+        }.joined(separator: "、") + "、\(s.fps)fps"
     }
 
     /// その段の形式をカメラごとに当てる。どれかのカメラに当てられる形式が無ければ false

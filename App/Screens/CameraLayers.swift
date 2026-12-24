@@ -808,6 +808,8 @@ struct PiPHandle: View {
     let spot: PiPSpot
     /// 小窓を置く枠（プレビューの全体か、写真の縦横比の枠）
     let area: CGRect
+    /// 小窓の上の端を置ける、いちばん上（枠の上が画面の外に切れているときは、見えている所の上）
+    let ceiling: CGFloat
     /// 小窓の下の端を置ける、いちばん下。操作の下に入ると、つかみ直せなくなるため
     let floor: CGFloat
     let swapped: Bool
@@ -816,6 +818,12 @@ struct PiPHandle: View {
     /// ドラッグのあいだの場所と、つかんだときの小窓
     @State private var live: PiPSpot?
     @State private var grabbed: CGRect?
+    /// つかんでからの移動の量と倍率。片方の指を先に離しても、画が飛ばないように最後の値を持つ
+    @State private var shift: CGSize = .zero
+    @State private var zoom: Double = 1
+    /// つまみ始めたときの倍率（つまんでいなければ nil）と、つかんでから一度でもつまんだか
+    @State private var pinchBase: Double?
+    @State private var pinched = false
     /// ドラッグの途中で取り消された（電話など）ときに、つかんだままにしない
     @GestureState private var touching = false
     @State private var choosing = false
@@ -841,11 +849,12 @@ struct PiPHandle: View {
         let gap: CGFloat = 8
         let bottom = floor - gap
         var size = place(PiPSpot(.topLeft, scale: scale)).size
-        let fit = min(1, (area.width - gap * 2) / size.width, (bottom - area.minY - gap) / size.height)
+        let top = ceiling + gap
+        let fit = min(1, (area.width - gap * 2) / size.width, (bottom - top) / size.height)
         let s = scale * Double(fit)
         size = place(PiPSpot(.topLeft, scale: s)).size
         let x = min(max(start.midX + t.width - size.width / 2, area.minX + gap), area.maxX - gap - size.width)
-        let y = min(max(start.midY + t.height - size.height / 2, area.minY + gap), max(bottom - size.height, area.minY + gap))
+        let y = min(max(start.midY + t.height - size.height / 2, top), max(bottom - size.height, top))
         return PiPSpot(origin: CGPoint(x: x - area.minX, y: y - area.minY), scale: s, width: area.width, height: area.height)
     }
 
@@ -860,9 +869,40 @@ struct PiPHandle: View {
         guard let s = live else { return }
         live = nil
         grabbed = nil
+        shift = .zero
+        zoom = 1
+        pinchBase = nil
+        pinched = false
         moved = true
         showsHint = false
         move(s, true)
+    }
+
+    /// ドラッグとピンチの続き。つまんだあとは大きさだけを変える（2 本の指の真ん中のずれや、残った 1 本の指で動かさない）
+    private func follow(drag: CGSize?, pinch: CGFloat?) {
+        let start = grabbed ?? place(spot)
+        grabbed = start
+        if let pinch {
+            let base = pinchBase ?? zoom
+            pinchBase = base
+            pinched = true
+            zoom = base * Double(pinch)
+        } else {
+            pinchBase = nil
+            if !pinched, let drag { shift = drag }
+        }
+        let s = changed(from: start, by: shift, scale: spot.scale * zoom)
+        live = s
+        move(s, false)
+    }
+
+    /// 好きな場所に置いた小窓が、操作の下に入っていれば出す（写真で下のほうに置いてからビデオにすると、つかめなくなるため）
+    private func liftAboveControls() {
+        let r = place(spot)
+        // 大きさがまだ決まっていないとき・置く余地が無いときは触らない（覚えている場所を壊さない）
+        guard live == nil, spot.corner == nil, r.height > 0, floor - ceiling > r.height / 2, r.maxY > floor - 8 else { return }
+        let s = changed(from: r, by: .zero, scale: spot.scale)
+        if s != spot { move(s, true) }
     }
 
     var body: some View {
@@ -876,17 +916,11 @@ struct PiPHandle: View {
                 DragGesture(minimumDistance: 4, coordinateSpace: .global)
                     .simultaneously(with: MagnifyGesture(minimumScaleDelta: 0.02))
                     .updating($touching) { _, t, _ in t = true }
-                    .onChanged { v in
-                        let start = grabbed ?? place(spot)
-                        grabbed = start
-                        let s = changed(from: start, by: v.first?.translation ?? .zero,
-                                        scale: spot.scale * Double(v.second?.magnification ?? 1))
-                        live = s
-                        move(s, false)
-                    }
+                    .onChanged { follow(drag: $0.first?.translation, pinch: $0.second?.magnification) }
                     .onEnded { _ in settle() }
             )
             .onChange(of: touching) { _, now in if !now { settle() } }
+            .onChange(of: floor, initial: true) { _, _ in liftAboveControls() }
             .confirmationDialog("小窓の位置と大きさ", isPresented: $choosing) {
                 ForEach(PiPCorner.allCases) { c in
                     Button(c.name) { choose(PiPSpot(c, scale: spot.scale)) }

@@ -85,9 +85,17 @@ enum LensControl {
         }
     }
 
-    /// ほかのカメラの使い方に残さないように、拡大とピントを元に戻す
+    /// ほかのカメラの使い方に残さない・持ち込まないように、拡大・ピント・明るさの補正を元に戻す
     static func release(_ d: AVCaptureDevice) {
         if !d.isVirtualDevice { _ = zoom(d, to: 1) }
         resetFocus(d)
+        guard d.exposureTargetBias != 0 else { return }
+        do {
+            try d.lockForConfiguration()
+            d.setExposureTargetBias(0, completionHandler: nil)
+            d.unlockForConfiguration()
+        } catch {
+            AppLog.error("明るさの補正を元に戻せませんでした", error)
+        }
     }
 }

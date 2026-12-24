@@ -21,6 +21,17 @@ struct PreviewView: UIViewRepresentable {
     var reduceMotion = false
     /// プロのあいだ（読み上げの言葉を「フォーカス」にする。docs/02 のプロの用語）
     var pro = false
+    /// 触ったときに合わせるカメラ
+    var touch = Touch.single
+
+    enum Touch {
+        /// 1 つのカメラ（長押しで AE/AF ロック）
+        case single
+        /// 同時撮影の大きい画面のカメラ（ロックはしない）
+        case window
+        /// 並べて出しているカメラのうち、触った画のカメラ（真ん中は画のあいだ）
+        case each
+    }
 
     func makeUIView(context: Context) -> PreviewUIView {
         let v = PreviewUIView()
@@ -44,12 +55,20 @@ struct PreviewView: UIViewRepresentable {
         return v
     }
 
-    /// 読み上げの説明と、長押しの AE/AF ロックを VoiceOver の操作でも使えるようにする（中央で固定。D2）
+    /// 読み上げの説明と、長押しの AE/AF ロックを VoiceOver の操作でも使えるようにする（中央で固定。D2）。
+    /// 同時撮影ではロックしないので、できることだけを出す
     private func applyAccessibility(_ v: PreviewUIView, _ c: Coordinator) {
-        v.accessibilityHint = pro ? "ダブルタップでフォーカス合わせ" : "ダブルタップでピント合わせ"
-        let name = pro ? "中央で明るさとフォーカスを固定（AE/AF ロック）" : "中央で明るさとピントを固定（AE/AF ロック）"
+        let word = pro ? "フォーカス" : "ピント"
+        v.accessibilityHint = "ダブルタップで\(word)合わせ"
+        let name: String? = switch touch {
+        case .single: "中央で露出と\(word)を固定（AE/AF ロック）"
+        case .window: "中央で\(word)を合わせる"
+        case .each: nil
+        }
         if v.accessibilityCustomActions?.first?.name != name {
-            v.accessibilityCustomActions = [UIAccessibilityCustomAction(name: name, target: c, selector: #selector(Coordinator.lockCenter(_:)))]
+            v.accessibilityCustomActions = name.map {
+                [UIAccessibilityCustomAction(name: $0, target: c, selector: #selector(Coordinator.lockCenter(_:)))]
+            }
         }
     }
 

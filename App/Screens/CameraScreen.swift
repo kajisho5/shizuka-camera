@@ -206,7 +206,10 @@ struct CameraScreen: View {
         .onChange(of: settings.videoKind) { _, _ in closeStrips() }
         .onChange(of: settings.portrait) { _, _ in closeStrips() }
         .onChange(of: settings.pro) { _, _ in closeStrips() }
-        .onChange(of: showFormat) { _, v in if v { closeStrips() } }
+        .onChange(of: showFormat) { _, v in
+            model.formatSheetOpen = v
+            if v { closeStrips() }
+        }
         .onChange(of: showSettings) { _, v in if v { closeStrips() } }
         .onChange(of: showViewer) { _, v in if v { closeStrips() } }
         // 録画中もプロの操作の帯は開いたまま（明るさ・ピント・WB は変えられる。design-spec §9）
@@ -407,8 +410,11 @@ struct CameraScreen: View {
                     session: model.engine.session,
                     onLayer: { model.attach(previewLayer: $0) },
                     onTap: { p, device in
-                        // 写りの帯が開いているあいだのタップは、帯を閉じる（閉じ方が分からないため。2026-12-22）
-                        if lookOpen { lookOpen = false } else { model.tap(at: p, devicePoint: device) }
+                        // 写りの帯が開いているあいだのタップは、帯を閉じる（閉じ方が分からないため。2026-12-22）。
+                        // 帯を出せなくなって消えているときは、印だけ残っていても、ふつうにピントを合わせる
+                        let shown = lookOpen && showsLook
+                        lookOpen = false
+                        if !shown { model.tap(at: p, devicePoint: device) }
                     },
                     onLongPress: { model.longPress(at: $0, devicePoint: $1) },
                     onVerticalDrag: { model.verticalDrag($0, ended: $1) },
@@ -416,7 +422,8 @@ struct CameraScreen: View {
                     switching: model.switching,
                     flip: model.switchFlip,
                     reduceMotion: reduceMotion,
-                    pro: model.proActive
+                    pro: model.proActive,
+                    touch: !model.dualRunning ? .single : model.quadRunning ? .each : .window
                 )
         }
     }
@@ -547,10 +554,8 @@ struct CameraScreen: View {
                 if model.quadRunning {
                     QuadLabelsLayer(model: model)
                 } else if model.dualRunning {
-                    // 写真（F48）で縦横比を切り抜くときは、小窓は切り抜きの枠の角に置く（保存する写真と同じ位置）
-                    let area = model.dualPhotoOn && settings.aspect != .r4x3
-                        ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
-                    PiPHandle(spot: settings.dualCorner, area: area,
+                    let area = pipArea(size)
+                    PiPHandle(spot: settings.dualCorner, area: area, ceiling: max(area.minY, 0),
                               floor: min(area.maxY, size.height - max(bottomInset, 0)), swapped: model.dualSwapped) {
                         model.moveDual(to: $0, save: $1)
                     }
@@ -755,6 +760,17 @@ struct CameraScreen: View {
                 ShutterFlash(model: model)
             }
         }
+    }
+
+    /// 小窓を置く枠（プレビューの座標）。保存する画と同じ位置になるようにする
+    private func pipArea(_ size: CGSize) -> CGRect {
+        if model.dualPhotoOn {
+            // 写真（F48）で縦横比を切り抜くときは、切り抜きの枠の中に置く
+            return settings.aspect != .r4x3 ? AspectMask.rect(aspect: settings.aspect, in: size) : CGRect(origin: .zero, size: size)
+        }
+        // ビデオは 16:9。画面が短い機種では、プレビューの上下が切れて見える（切れた分も枠に入れる）
+        let height = size.width * 16 / 9
+        return CGRect(x: 0, y: (size.height - height) / 2, width: size.width, height: height)
     }
 
     /// 日付の写し込み（F20）がオンのあいだ、下の行（LUT・倍率・写り）を上げる量。

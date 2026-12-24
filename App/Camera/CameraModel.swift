@@ -37,8 +37,6 @@ final class CameraModel {
         /// カメラごと（F68）
         case each
     }
-    /// カメラごとの同時撮影がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
-    @ObservationIgnored private var quadTouchedFormats = false
     /// ポートレートの 48MP を撮れないと知らせたカメラ（前なら true。T6）
     @ObservationIgnored private var portrait48Noted: Bool?
     /// カメラごとの同時撮影で、最後に動いた組（選び直した組が負荷で動かなかったとき、ここへ戻す）
@@ -146,8 +144,9 @@ final class CameraModel {
 
     /// マイクの抜き差しの知らせ（F17）
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
-    /// start() の途中（二重に動かさない）
+    /// start() の途中（二重に動かさない）と、呼ばれた回数（続けて呼ばれたら、最後のものだけを進める）
     private var starting = false
+    @ObservationIgnored private var startCount = 0
     /// stop() で止めるよう頼んでから、次に start() するまで true。
     /// エンジンは止め終えてから running=false を届けるので、その前に戻ってきた start() が
     /// cam.running（まだ true）を見て何もせず、カメラが止まったままになるのを防ぐ
@@ -869,15 +868,27 @@ final class CameraModel {
         var next = quadLenses
         if on { next.insert(lens) } else { next.remove(lens) }
         settings.dualLenses = next.map(\.rawValue).sorted()
-        if quadRunning {
-            beginSwitch(flip: false, swap: true)
-            startDual()
-        }
+        guard quadRunning else { return syncBackend() }
+        beginSwitch(flip: false, swap: true)
+        // 前のセッションが止まるのを待っているところなら、止まったあとに新しい組で動く
+        if !swapWaiting { startDual() }
     }
 
     /// 写真の「同時」を入れる前の撮り方・形式。やめたときに戻す
-    private struct BeforeDual {
+    private struct BeforeDual: Codable {
         let raw, proBayer, burst, bracket, night, longExposure, bestShot, allLenses: Bool
+
+        private static let key = "dualPhoto.before"
+
+        /// 同時のままアプリを閉じて、次に開いてからやめたときも戻せるように、端末に残す
+        static func load() -> BeforeDual? {
+            UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(BeforeDual.self, from: $0) }
+        }
+
+        static func save(_ b: BeforeDual?) {
+            guard let b, let data = try? JSONEncoder().encode(b) else { return UserDefaults.standard.removeObject(forKey: key) }
+            UserDefaults.standard.set(data, forKey: key)
+        }
 
         /// 休ませるものの名前（知らせに出す）
         var names: [String] {
@@ -886,7 +897,9 @@ final class CameraModel {
         }
     }
 
-    @ObservationIgnored private var beforeDual: BeforeDual?
+    @ObservationIgnored private var beforeDual = BeforeDual.load() {
+        didSet { BeforeDual.save(beforeDual) }
+    }
 
     private func rememberBeforeDual() {
         beforeDual = BeforeDual(raw: settings.raw, proBayer: settings.proBayer, burst: settings.burst, bracket: settings.bracket,
@@ -956,85 +969,101 @@ final class CameraModel {
         dual.set(swap: dualSwapped, corner: corner)
     }
 
-    /// 同時撮影をやめて、そのセッションが止まるのを待っているところ。止まったら、そのときの設定でふつうのカメラを動かすので、
-    /// それまではふつうのカメラを組み直さない（同じカメラを 2 つのセッションで同時に触らない）
-    @ObservationIgnored private var engineWaiting = false
-    @ObservationIgnored private var leaveCount = 0
+    /// セッションの入れ替えで、動いていたほうが止まるのを待っているところ。止まったら、そのときの設定で次を動かす（startWanted）ので、
+    /// 待つあいだは、どのカメラも動かさない・組み直さない（同じカメラを 2 つのセッションで同時に触らない）
+    @ObservationIgnored private var swapWaiting = false
+
+    /// 動いているセッションを stop で止め、止まったら次を動かす。もう待っているところなら、その「止まったあと」に任せる
+    private func swapSessions(stopping stop: (@escaping @MainActor () -> Void) -> Void) {
+        guard !swapWaiting else { return }
+        swapWaiting = true
+        stop { [weak self] in self?.startWanted() }
+    }
+
+    /// 前のセッションが止まった：いまの設定で次を動かす
+    private func startWanted() {
+        swapWaiting = false
+        // 待つあいだにアプリを離れた・設定などを開いたときは動かさない（戻ったときに start() が動かす）
+        guard !stopRequested else { return }
+        if dualRunning {
+            startDual()
+        } else {
+            pushLUT()
+            pushLook()
+            startEngine()
+        }
+    }
+
+    /// ふつうのカメラを、いまの設定で動かす。書類は 1 倍で始める（超広角の歪みで四隅がずれないように。setMode と同じ。B13）
+    private func startEngine() {
+        let c = config
+        engine.start(config: c, zoom: settings.mode == .document ? 1 : settings.zoom, torch: settings.torch, number: ask(c))
+    }
+
+    /// 指の操作の途中と、ピントの枠を捨てる（画の並びが変わるとき）
+    private func resetTouch() {
+        focusPoint = nil
+        lensPinch = nil
+        pinchBase = nil
+        dragging = false
+    }
 
     /// 設定に合わせて、通常のカメラと同時撮影を入れ替える。同時撮影のまま写真とビデオを行き来したら、後ろのカメラの形式を当て直す
     private func syncBackend() {
         guard permission == .allowed, !cam.recording else { return }
         if wantsDual && dualRunning && quadRunning != quadOn {
-            // 小窓（F48）とカメラごと（F68）を入れ替える。同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
-            let toQuad = quadOn
+            // 小窓（F48）とカメラごと（F68）を入れ替える
+            let wasQuad = quadRunning
             beginSwitch(flip: false, swap: true)
-            quadRunning = toQuad
-            dualShown = toQuad ? [.window, .each] : [.each, .window]
-            let next: @MainActor () -> Void = { [weak self] in
-                guard let self, self.dualRunning, self.quadRunning == toQuad else { return }
-                self.startDual()
-            }
-            if toQuad { dual.stop(then: next) } else { quad.stop(then: next) }
+            quadRunning = !wasQuad
+            dualShown = quadRunning ? [.window, .each] : [.each, .window]
+            resetTouch()
+            swapSessions { if wasQuad { quad.stop(then: $0) } else { dual.stop(then: $0) } }
         } else if wantsDual && dualRunning && !quadRunning && dualPhotoRunning != (settings.mode == .photo) {
             beginSwitch(flip: false, swap: true)
-            startDual()
+            if !swapWaiting { startDual() }
         } else if wantsDual && !dualRunning {
             beginSwitch(flip: false, swap: true)
             dualRunning = true
             quadRunning = quadOn
             dualShown = [quadRunning ? .each : .window]
-            focusPoint = nil
+            resetTouch()
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
             pushLUT()
             pushLook()
-            // 同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
-            engine.stop { [weak self] in
-                guard let self, self.dualRunning else { return }
-                self.startDual()
-            }
+            swapSessions { engine.stop(then: $0) }
         } else if !wantsDual && dualRunning {
             // 同時撮影の最後の画は、ふつうのカメラの画が出るまで残す（apply(_:) で外す）。止まっていたときは残さない
             beginSwitch(flip: false, swap: true)
             if !switching { dualShown = [] }
-            dualRunning = false
-            let wasQuad = quadRunning
-            quadRunning = false
-            engineWaiting = true
-            leaveCount += 1
-            let leave = leaveCount
-            let next: @MainActor () -> Void = { [weak self] in
-                // 待つあいだに入り直して、またやめたときは、あとの分に任せる
-                guard let self, self.leaveCount == leave else { return }
-                self.engineWaiting = false
-                // 待つあいだに入り直した・アプリを離れた・設定などを開いたときは動かさない（戻ったときに start() が動かす）
-                guard !self.dualRunning, !self.stopRequested else { return }
-                self.pushLook()
-                // 同時撮影が同じカメラの形式・フレームレートを変えたので、エンジンの形式を当て直させる（C3）
-                self.engine.deviceTouchedElsewhere()
-                // 書類は 1 倍で始める（同時撮影から書類へ移ったときも。setMode と同じ。B13）
-                let c = self.config
-                self.engine.start(config: c, zoom: self.settings.mode == .document ? 1 : self.settings.zoom, torch: self.settings.torch,
-                                  number: self.ask(c))
-            }
-            if wasQuad { quad.stop(then: next) } else { dual.stop(then: next) }
+            stopDual()
         }
+    }
+
+    /// 同時撮影を止める。止まったら、いまの設定で次を動かす
+    private func stopDual() {
+        let wasQuad = quadRunning
+        dualRunning = false
+        quadRunning = false
+        resetTouch()
+        swapSessions { if wasQuad { quad.stop(then: $0) } else { dual.stop(then: $0) } }
     }
 
     /// 同時撮影を動かす（動いていれば、写真とビデオの切り替えだけ当てる）。写真では音を録らないので、マイクをつながない
     private func startDual() {
         let photo = settings.mode == .photo
         dualPhotoRunning = photo
+        // 同時撮影が同じカメラの形式・フレームレート・拡大を変えるので、ふつうのカメラに戻るときに当て直させる（C3）
+        engine.deviceTouchedElsewhere()
         if quadRunning {
             // カメラごとの同時撮影（F68）：写真だけ。音は録らない。
             // 選び直した組が負荷で動かなければ、前に動いた組へ戻す。それ以外で断られたら小窓の同時に戻す
-            quadTouchedFormats = true
             let tried = quadLenses
             quad.start(lenses: tried, mirrorFront: settings.mirrorFront) { [weak self] why in
-                guard let self else { return }
+                // 待つあいだに組を選び直した・同時をやめた・入り直したときは、新しいほうの結果に任せる
+                guard let self, self.quadRunning, !self.swapWaiting, self.quadLenses == tried else { return }
                 self.show(notice: why)
-                // 待つあいだに組を選び直した・同時をやめたときは、新しいほうの結果に任せる
-                guard self.quadRunning, self.quadLenses == tried else { return }
                 if QuadCamera.usable(tried) == .overload, let good = self.quadLastGood, good != tried, QuadCamera.usable(good) == .ok {
                     self.settings.dualLenses = good.map(\.rawValue).sorted()
                     self.startDual()
@@ -1045,16 +1074,12 @@ final class CameraModel {
             }
             return
         }
-        if quadTouchedFormats {
-            // カメラごとの同時撮影が同じカメラの形式を変えたので、小窓の同時の形式を当て直させる
-            quadTouchedFormats = false
-            dual.formatsChanged()
-        }
         pushLook()
         let mic = currentMic
         dual.start(photo: photo, withAudio: !photo && mic != .silent, manualAudio: !photo && MicRouter.needsManualSession(mic),
                    mixAudio: settings.mixAudio, windNoise: settings.windNoise && MicRouter.isBuiltIn(mic)) { [weak self] why in
-            guard let self else { return }
+            // 待つあいだに写真とビデオを替えた・同時をやめた・入り直したときは、新しいほうの結果に任せる
+            guard let self, self.dualRunning, !self.quadRunning, !self.swapWaiting, self.dualPhotoRunning == photo else { return }
             self.show(notice: why)
             if photo {
                 self.settings.dualPhoto = false
@@ -1232,6 +1257,8 @@ final class CameraModel {
         self.settings = settings
         self.host = host
         library.lockedStore = lockedStore
+        // 同時をやめる途中でアプリが終わっていたら、入れる前の撮り方に戻す
+        if !settings.dualPhoto { restoreBeforeDual() }
         // 前に落ちたときなどに一時フォルダに残った録画を、ファイルアプリへ移す（L12）。起動したばかりで録画はしていない
         if !host.locked {
             Task.detached(priority: .utility) { [weak self] in
@@ -1330,16 +1357,26 @@ final class CameraModel {
             guard let self, self.dualRunning, self.quadRunning else { return }
             if s.running {
                 self.quadLastGood = Set(s.quadLenses)
-                // 画ごとに操作できることは、見ただけでは分からないので 1 回だけ知らせる
-                if !UserDefaults.standard.bool(forKey: "hint.lensTouch") {
-                    UserDefaults.standard.set(true, forKey: "hint.lensTouch")
-                    self.show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
-                }
             }
             self.replaceCam(s)
             if s.running { self.endSwitch(whenDrawnBy: self.quad.presenter) }
+            self.offerLensHint()
         }
         return q
+    }
+
+    /// 記録形式のシートを出しているあいだ true（カメラの画面が書く）。閉じたら、待たせていた案内を出す
+    @ObservationIgnored var formatSheetOpen = false {
+        didSet { if !formatSheetOpen { offerLensHint() } }
+    }
+
+    /// 画ごとに操作できることは、見ただけでは分からないので 1 回だけ知らせる。
+    /// シートの裏で消えたり、ほかの知らせを消したりしないように、どちらも無くなってから出す
+    private func offerLensHint() {
+        let key = "hint.lensTouch"
+        guard quadRunning, cam.running, !formatSheetOpen, notice == nil, !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
     }
 
     private func apply(_ s: CameraState) {
@@ -1463,13 +1500,17 @@ final class CameraModel {
         // 画面が出たときと active の合図の両方から呼ばれるので、動いている・動かし始めたところなら何もしない
         // プロの試験のあいだは試験のセッションがカメラを使うので動かさない
         // ビューア・書類のまとめ・設定を出しているあいだは止めておく（閉じたら resumeFromOverlay で動かす。C1）
-        guard !proTesting, !overlayPaused, !starting, !(permission == .allowed && cam.running && !stopRequested) else { return }
+        // 動かし始めたあとで止めた（すぐ離れてすぐ戻った）ときは、もう一度動かす
+        guard !proTesting, !overlayPaused, !starting || stopRequested,
+              !(permission == .allowed && cam.running && !stopRequested) else { return }
         // App Store のスクリーンショット用の場面（シミュレータだけ。実機では scene は nil）
         if let scene = StoreDemo.scene { applyStoreDemo(scene); return }
         starting = true
+        startCount += 1
+        let mine = startCount
         // エンジン・同時撮影のキューは順に処理するので、止める途中でも、このあとの start は止めたあとで動く
         stopRequested = false
-        defer { starting = false }
+        defer { if startCount == mine { starting = false } }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             permission = .allowed
@@ -1478,7 +1519,8 @@ final class CameraModel {
         default:
             permission = .denied
         }
-        guard permission == .allowed else { return }
+        // 許可を待つあいだにアプリを離れた・入り直したときは、あとの start に任せる
+        guard permission == .allowed, startCount == mine, !stopRequested else { return }
         refreshMicStatus()
         refreshSaveStatus()
         // 音声の設定（録音の設定にして有効にする）はビデオのときだけ。写真で開いただけでほかのアプリの音を止めない
@@ -1492,9 +1534,8 @@ final class CameraModel {
         if wantsDual {
             dualRunning = false
             syncBackend()
-        } else if !engineWaiting {
-            let c = config
-            engine.start(config: c, zoom: settings.zoom, torch: settings.torch, number: ask(c))
+        } else if !swapWaiting {
+            startEngine()
         }
         await loadLatestThumbnail()
     }
@@ -1530,12 +1571,8 @@ final class CameraModel {
         if burstTask != nil { burstEnd() }
         location.setActive(false)
         engine.stop()
-        if dualRunning {
-            if quadRunning { quad.stop() } else { dual.stop() }
-            // 次に start() したときに同時撮影から動かし直す
-            dualRunning = false
-            quadRunning = false
-        }
+        // 次に start() したときに同時撮影から動かし直す
+        if dualRunning { stopDual() }
     }
 
     // MARK: - プロの試験（docs/06 §13 の 1。提出の前に消す）
@@ -1610,7 +1647,7 @@ final class CameraModel {
         } else if m == .document {
             pushLUT()
             pushLook()
-            guard !engineWaiting else { return }
+            guard !swapWaiting else { return }
             beginSwitch(flip: false)
             let c = config
             engine.apply(config: c, zoom: 1, number: ask(c))
@@ -1658,7 +1695,7 @@ final class CameraModel {
             // 同時撮影をやめるところ：同じカメラを 2 つのセッションで同時に使えないので、止まったあとで syncBackend がいまの構成で動かす
             if leaving { return }
         }
-        if engineWaiting { return }
+        if swapWaiting { return }
         let c = config
         if !always, zoom == nil, alreadyBuilt(c) { return }
         beginSwitch(flip: false)
@@ -2979,6 +3016,7 @@ final class CameraModel {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
+            self?.offerLensHint()
         }
     }
 
@@ -3185,7 +3223,10 @@ final class CameraModel {
     /// そのカメラだけ拡大する（1 でそのカメラの元の画角）
     func zoomLens(_ lens: QuadCamera.Lens, to z: Double) {
         let refused: @MainActor () -> Void = { [weak self] in
-            self?.show(notice: "この機種の同時撮影では、\(lens.longName)をズームできません")
+            // つまんでいるあいだは何度も届くので、出ているあいだは出し直さない
+            let text = "この機種の同時撮影では、\(lens.longName)をズームできません"
+            guard let self, self.notice != text else { return }
+            self.show(notice: text)
         }
         if quadRunning { quad.setZoom(lens, to: z, refused: refused) } else { dual.setZoom(lens, to: z, refused: refused) }
     }
@@ -3235,6 +3276,8 @@ final class CameraModel {
         // マイクを選んでいたときは、内蔵（自動）に戻す
         if oldMic != settings.mic, let msg = MicRouter.apply(.auto, mix: settings.mixAudio) { show(notice: msg) }
         dualSwapped = false
+        // 同時を入れる前の撮り方も、いっしょに忘れる（あとで同時をやめたときに、戻す前の設定が出てこないように）
+        beforeDual = nil
         applyConfig(zoom: settings.zoom)
     }
 
