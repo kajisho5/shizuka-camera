@@ -170,7 +170,7 @@ struct CameraTopBar: View {
             return short ? size : "\(name) \(size)"
         }
         // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
-        let plain = model.cam.formatLabel(short: short)
+        let plain = short ? model.cam.shortFormatLabel : model.cam.formatLabel
         let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? plain + " SDR" : plain
         // 外部ストレージに録るとき（F29）
         return isVideo && model.recordsExternal ? label + "・外部" : label

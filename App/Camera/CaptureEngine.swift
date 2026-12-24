@@ -253,10 +253,11 @@ struct CameraState: Equatable {
     }
 
     /// 記録形式のボタンの文字
-    var formatLabel: String { formatLabel(short: false) }
+    var formatLabel: String { formatText(short: false) }
+    /// 上の行に入りきらないときの、短い文字。いつも同じ「HEIF」と、ほかのボタンで分かること（同時・ビデオの種類）を省いて、大きさを残す
+    var shortFormatLabel: String { formatText(short: true) }
 
-    /// short は、上の行に入りきらないときの文字。いつも同じ「HEIF」と、ほかのボタンで分かること（同時・ビデオの種類）を省いて、大きさを残す
-    func formatLabel(short: Bool) -> String {
+    private func formatText(short: Bool) -> String {
         switch mode {
         case .video:
             return (dual && !short ? "同時 " : "") + (video?.label(short: short) ?? "")

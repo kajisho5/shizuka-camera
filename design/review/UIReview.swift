@@ -211,11 +211,14 @@ final class UIReview: XCTestCase {
 
     private func checkTopRow(_ app: XCUIApplication, _ name: String) {
         let screen = app.windows.firstMatch.frame
-        var parts = ["記録形式", "縦横比", "タイムラプスの間隔", "タイマー", "同時", "ライト", "タイマー・同時・ライト", "設定"]
-            .map { (name: $0, element: app.buttons[$0]) }
-        parts.append((name: "マイクなし", element: app.staticTexts["マイクなし。音を入れずに録画します"]))
-        let row = parts.filter { $0.element.exists }.map { (name: $0.name, frame: $0.element.frame) }
-            .sorted { $0.frame.minX < $1.frame.minX }
+        var row: [(name: String, frame: CGRect)] = []
+        for part in ["記録形式", "縦横比", "タイムラプスの間隔", "タイマー", "同時", "ライト", "タイマー・同時・ライト", "設定"]
+        where app.buttons[part].exists {
+            row.append((name: part, frame: app.buttons[part].frame))
+        }
+        let noMic = app.staticTexts["マイクなし。音を入れずに録画します"]
+        if noMic.exists { row.append((name: "マイクなし", frame: noMic.frame)) }
+        row.sort { $0.frame.minX < $1.frame.minX }
         guard let first = row.first, let last = row.last else { return XCTFail("\(name)：上の行が無い") }
         XCTAssertGreaterThanOrEqual(first.frame.minX, screen.minX, "\(name)：\(first.name) が画面の左に出ている")
         XCTAssertLessThanOrEqual(last.frame.maxX, screen.maxX, "\(name)：\(last.name) が画面の右に出ている")
