@@ -118,10 +118,11 @@ struct CameraTopBar: View {
 
     /// 記録形式のボタン（S-03 を開く）。録画中は出さない（変えられないため）
     private var formatChip: some View {
-        Button {
+        let text = formatText
+        return Button {
             showFormat = true
         } label: {
-            Text(formatText)
+            Text(text)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -136,8 +137,8 @@ struct CameraTopBar: View {
         .buttonStyle(.plain)
         .layoutPriority(1)
         .accessibilityLabel("記録形式")
-        .accessibilityValue(formatText)
-        .accessibilityShowsLargeContentViewer { Text(formatText) }
+        .accessibilityValue(text)
+        .accessibilityShowsLargeContentViewer { Text(text) }
     }
 
     /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）。

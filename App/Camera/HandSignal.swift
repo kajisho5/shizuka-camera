@@ -14,7 +14,7 @@ final class HandSignal: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     private static let minConfidence: Float = 0.5
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.hand", qos: .utility)
+    let queue = DispatchQueue(label: "shizuka.hand", qos: .utility, autoreleaseFrequency: .workItem)
 
     /// 開いた手のひらを続けて見せたとき（queue の上で呼ぶ）
     var onOpenPalm: (() -> Void)?

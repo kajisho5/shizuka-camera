@@ -194,7 +194,8 @@ struct CameraBottomRow: View {
             }
             Spacer()
             if isDocument {
-                ShutterButton(enabled: model.shutterEnabled, counting: false, auto: settings.docAuto) {
+                ShutterButton(enabled: model.shutterEnabled, counting: false, auto: settings.docAuto,
+                              touched: { model.shutterTouched() }) {
                     model.shutterPressed()
                 }
             } else if isVideo {
@@ -211,7 +212,8 @@ struct CameraBottomRow: View {
             } else {
                 ShutterButton(enabled: model.shutterEnabled || model.burstCount != nil, counting: model.countdown != nil,
                               burst: settings.burst && settings.timer == 0 && !model.portraitOn && !model.framePhotoOn,
-                              burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() }) {
+                              burstBegin: { model.burstBegin() }, burstEnd: { model.burstEnd() },
+                              touched: { model.shutterTouched() }) {
                     model.shutterPressed()
                 }
             }
@@ -436,6 +438,19 @@ private struct ThumbnailButton: View {
     }
 }
 
+/// 押しているかどうかで絵を変えるシャッター
+private struct ShutterPress<Face: View>: ButtonStyle {
+    let touched: () -> Void
+    @ViewBuilder let face: (Bool) -> Face
+
+    func makeBody(configuration: Configuration) -> some View {
+        face(configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, down in
+                if down { touched() }
+            }
+    }
+}
+
 private struct ShutterButton: View {
     let enabled: Bool
     let counting: Bool
@@ -445,8 +460,11 @@ private struct ShutterButton: View {
     var burst = false
     var burstBegin: () -> Void = {}
     var burstEnd: () -> Void = {}
+    /// 指が触れたとき
+    var touched: () -> Void = {}
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressTask: Task<Void, Never>?
     @State private var bursting = false
     @State private var pressed = false
@@ -466,10 +484,14 @@ private struct ShutterButton: View {
         pressed = false
     }
 
-    var body: some View {
-        let face = ZStack {
+    /// down：押しているあいだ、内側の円を縮める（design-spec の部品の表）
+    private func face(down: Bool) -> some View {
+        ZStack {
             Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 78, height: 78)
-            Circle().fill(Theme.ink).frame(width: bursting ? 56 : 64, height: bursting ? 56 : 64)
+            Circle().fill(Theme.ink).frame(width: 64, height: 64)
+                .scaleEffect(bursting || down ? 56.0 / 64 : 1)
+                // 縮むのは指に遅れないように速く、戻るのはゆっくり
+                .animation(reduceMotion ? nil : .easeOut(duration: down ? 0.06 : 0.2), value: down)
             if auto {
                 Circle().strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [4, 4])).frame(width: 92, height: 92)
             }
@@ -480,16 +502,19 @@ private struct ShutterButton: View {
         .opacity(enabled || counting ? 1 : 0.4)
         .frame(width: 84, height: 84)
         .contentShape(Circle())
+    }
 
+    var body: some View {
         if burst {
             // 連写：押した瞬間ではなく、離したとき（短く押した）か、押し続けたときに撮る
-            face
+            face(down: pressed)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .updating($touching) { _, state, _ in state = true }
                         .onChanged { _ in
                             guard !pressed, enabled else { return }
                             pressed = true
+                            touched()
                             pressTask = Task { @MainActor in
                                 try? await Task.sleep(for: .seconds(Self.holdDelay))
                                 guard !Task.isCancelled, pressed else { return }
@@ -532,8 +557,8 @@ private struct ShutterButton: View {
                     }
                 }
         } else {
-            Button(action: action) { face }
-                .buttonStyle(.plain)
+            Button(action: action) { EmptyView() }
+                .buttonStyle(ShutterPress(touched: touched) { face(down: $0) })
                 .disabled(!enabled && !counting)
                 .accessibilityLabel(counting ? "タイマーを止める" : "シャッター")
                 .accessibilityHint(auto ? "自動でも撮りますが、押してもすぐに撮れます" : "")

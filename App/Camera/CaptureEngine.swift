@@ -571,6 +571,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 前回の状態（モード、前面／背面、解像度、倍率、ライト）でセッションを組み立てて動かす
     func start(config c: CaptureConfig, zoom: Double, torch: Bool, number: Int) {
+        ask(number, zoom: zoom)
         queue.async {
             if !self.observingErrors {
                 self.observeRuntimeErrors()
@@ -579,6 +580,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.wantTorch = torch
             self.config = c
             self.wantsRunning = true
+            _ = self.claim(number)
             self.reconfigure(c, zoom: zoom)
             self.state.built = .init(number: number, config: self.device == nil ? nil : c)
             if !self.session.isRunning { self.session.startRunning() }
@@ -637,15 +639,41 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    /// モード・前面／背面・解像度・ビデオの記録形式を変える
-    func apply(config c: CaptureConfig, zoom: Double, number: Int) {
+    /// 組み直しの頼みのうち、いちばん新しい番号と、まだ当てていない倍率（lock で守る）
+    private let askLock = NSLock()
+    private var askedNumber = 0
+    private var askedZoom: Double?
+
+    /// 組み直しを頼む（呼んだスレッドで、キューに積む前に）。倍率を言わない頼みは、まだ組んでいない前の頼みの倍率を引き継ぐ
+    private func ask(_ number: Int, zoom: Double?) {
+        askLock.withLock {
+            askedNumber = max(askedNumber, number)
+            if let zoom { askedZoom = zoom }
+        }
+    }
+
+    /// その頼みを組むか。もっと新しい頼みが来ていれば nil（モードをすばやく続けて替えたとき、途中の組み直しを待たせない）。
+    /// 組むなら倍率を返す（だれも言っていなければ、いまのまま）
+    private func claim(_ number: Int) -> Double? {
+        askLock.withLock {
+            guard number >= askedNumber else { return nil }
+            defer { askedZoom = nil }
+            return askedZoom ?? state.displayZoom
+        }
+    }
+
+    /// モード・前面／背面・解像度・ビデオの記録形式を変える。zoom が nil なら、いまの倍率のまま
+    func apply(config c: CaptureConfig, zoom: Double?, number: Int) {
+        ask(number, zoom: zoom)
         queue.async {
             guard !self.isRecording else {
                 // 断ったことも返す（返さないと、画面は「いま組んでいるところ」と思って、同じ構成の頼みを省き続ける）
+                _ = self.claim(number)
                 self.state.built = .init(number: number, config: nil)
                 self.publish()
                 return
             }
+            guard let zoom = self.claim(number) else { return }
             self.config = c
             self.reconfigure(c, zoom: zoom)
             self.state.built = .init(number: number, config: self.device == nil ? nil : c)
@@ -802,11 +830,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return all
     }
 
-    /// 48MP のあいだ 0.5 倍（超広角の 48MP）を使えるか
+    /// 48MP のあいだ 0.5 倍（超広角の 48MP）を使えるか。機種で決まるので 1 回だけ調べる（倍率を動かすたびに読まれる。キューの上で）
     private func ultraWide48Available() -> Bool {
-        guard ultraToMainRatio() != nil, let u = ultraBack() else { return false }
-        return Self.format(of: u, photo: PhotoResolution.mp48.dimensions) != nil
+        if let known = ultraWide48Known { return known }
+        // カメラがまだ見つからないときは、決めつけずに次も調べる
+        guard let u = ultraBack() else { return false }
+        let found = ultraToMainRatio() != nil && Self.format(of: u, photo: PhotoResolution.mp48.dimensions) != nil
+        ultraWide48Known = found
+        return found
     }
+    private var ultraWide48Known: Bool?
 
     /// 記録に使う出力のつながりの左右を決める（F37。キューの上で、組み直しの中で呼ぶ）
     private func applyMirroring(front mirrored: Bool) {
@@ -1037,9 +1070,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    /// 歪み補正に対応するカメラがあるか（設定に行を出すか。F37）
+    /// 歪み補正に対応するカメラがあるか（設定に行を出すか。F37）。機種で決まるので、見つかったら次からは調べない
     private func distortionCorrectionAvailable() -> Bool {
-        [virtualBack(), mainBack(), ultraBack(), frontCamera()].contains { $0?.isGeometricDistortionCorrectionSupported == true }
+        state.distortionCorrectionAvailable
+            || [virtualBack(), mainBack(), ultraBack(), frontCamera()].contains { $0?.isGeometricDistortionCorrectionSupported == true }
     }
 
     /// 構成をまとめて組み直す。キューの上で呼ぶ。
@@ -1351,6 +1385,16 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if let conn = lut.videoOutput.connection(with: .video), conn.isVideoRotationAngleSupported(uprightAngle) {
                 // 縦持ちの向きでフレームを受け取る（プレビューにそのまま重ねられる）
                 conn.videoRotationAngle = uprightAngle
+            }
+            // 写真（と、Log を LUT の色で見るだけのビデオ）では、このコマはプレビューにしか使わないので、画面の大きさで受け取る。
+            // 自動のままだと、48MP・24MP の形式では大きなコマが毎回届いて重い。録るコマになるビデオでは、元の大きさのまま
+            // https://developer.apple.com/documentation/avfoundation/avcapturevideodataoutput/deliverspreviewsizedoutputbuffers
+            let previewOnly = c.mode == .photo || monitorOnly
+            if lut.videoOutput.automaticallyConfiguresOutputBufferDimensions {
+                lut.videoOutput.automaticallyConfiguresOutputBufferDimensions = false
+            }
+            if lut.videoOutput.deliversPreviewSizedOutputBuffers != previewOnly {
+                lut.videoOutput.deliversPreviewSizedOutputBuffers = previewOnly
             }
         } else if session.outputs.contains(lut.videoOutput) {
             session.removeOutput(lut.videoOutput)
@@ -1694,9 +1738,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         // カメラのプレビューは前面で鏡のように映る。受け取るコマが反転していなければ、重ねる画面のほうを反転して合わせる
         let dataMirrored = lut.videoOutput.connection(with: .video)?.isVideoMirrored ?? false
         lut.presenter.set(mirrored: (device.position == .front) != dataMirrored)
-        photoOutput.maxPhotoQualityPrioritization = .quality
+        // 動いているあいだに変えると、もう一度組み直しが起きてプレビューが止まる（Apple の説明）ので、違うときだけ変える
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/maxphotoqualityprioritization
+        // https://developer.apple.com/documentation/avfoundation/avcapturephotooutput/maxphotodimensions
+        if photoOutput.maxPhotoQualityPrioritization != .quality { photoOutput.maxPhotoQualityPrioritization = .quality }
         if let photoDims, session.outputs.contains(photoOutput), device.activeFormat.supportedMaxPhotoDimensions.contains(where: { $0.width == photoDims.width && $0.height == photoDims.height }) {
-            photoOutput.maxPhotoDimensions = photoDims
+            let now = photoOutput.maxPhotoDimensions
+            if now.width != photoDims.width || now.height != photoDims.height { photoOutput.maxPhotoDimensions = photoDims }
         }
         // Apple ProRAW（F13）。対応はフォーマットで変わるので、フォーマットを決めたあとで確かめる
         let rawSupported = c.mode == .photo && !portrait && photoOutput.isAppleProRAWSupported
@@ -2363,15 +2411,18 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// 前面と背面を切り替える。c は切り替えたあとの構成（前にここへ届いた構成の前後だけを変えると、
     /// そのあとに変えた撮り方が抜けることがある）
     func switchCamera(to c: CaptureConfig, number: Int) {
+        ask(number, zoom: 1)
         queue.async {
             guard !self.isRecording else {
+                _ = self.claim(number)
                 self.state.built = .init(number: number, config: nil)
                 self.publish()
                 return
             }
-            self.config = c
             self.wantTorch = false
-            self.reconfigure(c, zoom: 1)
+            guard let zoom = self.claim(number) else { return }
+            self.config = c
+            self.reconfigure(c, zoom: zoom)
             self.state.built = .init(number: number, config: self.device == nil ? nil : c)
             self.publish()
         }
@@ -4508,7 +4559,7 @@ private final class BracketProcessor: NSObject, AVCapturePhotoCaptureDelegate {
 
 /// プレビューのフレームから紙の四隅を探す（F7）。毎フレームは処理せず、間引いて Vision に渡す（docs/03 §3）
 private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    let queue = DispatchQueue(label: "shizuka.document.detect")
+    let queue = DispatchQueue(label: "shizuka.document.detect", autoreleaseFrequency: .workItem)
     var onQuad: (@MainActor (DocQuad?) -> Void)?
     // 下の値はどれもこのキューだけで使う
     /// フレームが縦持ちの向きに回してあるか（回せないときは Vision に向きを伝える）
@@ -4560,7 +4611,7 @@ private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBu
 
 /// QR の読み取り（F8）。同じ内容は続けて送らない（画面のバナーが点滅しないように、消すのは画面側の時間で決める）
 private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
-    let queue = DispatchQueue(label: "shizuka.qr")
+    let queue = DispatchQueue(label: "shizuka.qr", autoreleaseFrequency: .workItem)
     var onRead: (@MainActor (ReadCode) -> Void)?
     /// 追従（F40）で追っている物の範囲（このキューから呼ぶ）
     var onTrackedBounds: ((CGRect?) -> Void)?

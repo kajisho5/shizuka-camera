@@ -708,16 +708,13 @@ final class CameraModel {
         pushLook()
         // 写りを当て始める・やめるときと、ポートレートで粗い奥行き（プレビューのボケ）をつなぐ・外すときに組み直す
         let reconfigured = before != config
-        if reconfigured { applyConfig() }
-        if changed, let l, let z = l.spec.zoom, !cam.front {
+        let z = changed && !cam.front ? l?.spec.zoom : nil
+        // 組み直すときは、その倍率で組む（組んでから動かすと、画角が 2 回変わる）
+        if reconfigured { applyConfig(zoom: z) }
+        if let l, let z {
             // 倍率を黙って変えない（A5）。いまと同じ倍率なら出さない
             if abs(cam.displayZoom - z) >= 0.05 { show(notice: "\(l.name)に合わせて、倍率を \(z.zoomLabel)× にしました", seconds: 3) }
-            if reconfigured {
-                // 組み直しのあとで倍率を当てる（組み直しは今の倍率で行われるため）
-                engine.setZoom(display: z, ramp: false)
-            } else {
-                selectZoom(z)
-            }
+            if !reconfigured { selectZoom(z) }
         }
     }
 
@@ -725,13 +722,9 @@ final class CameraModel {
     func setLookStrength(_ v: Double, lens: Bool) {
         guard !cam.recording else { return }
         let value = min(max(v, 0), 1)
-        if lens {
-            guard let l = settings.lookLens else { return }
-            settings.lookStrengths[LookSelection.key(l)] = value
-        } else {
-            guard let b = settings.lookBody else { return }
-            settings.lookStrengths[LookSelection.key(b)] = value
-        }
+        guard let key = lens ? settings.lookLens.map(LookSelection.key) : settings.lookBody.map(LookSelection.key),
+              settings.lookStrengths[key] != value else { return }
+        settings.lookStrengths[key] = value
         pushLook()
     }
 
@@ -839,7 +832,7 @@ final class CameraModel {
     }
 
     /// 同時撮影にするか（設定と今のモードから）。写真とビデオで別に覚える
-    private var wantsDual: Bool { dualAvailable && (settings.mode == .photo ? settings.dualPhoto : settings.dual) }
+    private var wantsDual: Bool { (settings.mode == .photo ? settings.dualPhoto : settings.dual) && dualAvailable }
 
     /// 写真で同時撮影にしているか（F48）
     var dualPhotoOn: Bool { settings.mode == .photo && wantsDual }
@@ -1219,6 +1212,8 @@ final class CameraModel {
     /// 選んだマイク。保存した id のマイクがつながっていなければ内蔵（自動）
     var currentMic: MicChoice {
         if settings.mic == MicChoice.silent.id { return .silent }
+        // 自動（既定）なら、つながっているマイクを調べるまでもない
+        if settings.mic == MicChoice.auto.id { return .auto }
         return MicRouter.find(settings.mic) ?? .auto
     }
 
@@ -1429,8 +1424,10 @@ final class CameraModel {
             rawChecked = true
             if settings.raw && !s.rawAvailable { settings.raw = false }
         }
-        // 同時撮影をやめるところでは、まだ動き出していない知らせでぼかしを外さない
-        if let g = switchFrom, s.configGeneration != g, s.running || !swappingCameras { endSwitch() }
+        // 同時撮影をやめるところでは、まだ動き出していない知らせでぼかしを外さない。
+        // 続けて切り替えたときは、最後に頼んだ構成が組めるまで外さない（途中の画を一瞬見せない）
+        if let g = switchFrom, s.configGeneration != g, s.running || !swappingCameras,
+           (s.built?.number ?? 0) >= (asked?.number ?? 0) { endSwitch() }
         // ふつうのカメラが動いたので、残していた同時撮影の最後の画を外す
         if s.running, !dualShown.isEmpty { dualShown = [] }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
@@ -1712,7 +1709,7 @@ final class CameraModel {
         let c = config
         if !always, zoom == nil, alreadyBuilt(c) { return }
         beginSwitch(flip: false)
-        engine.apply(config: c, zoom: zoom ?? cam.displayZoom, number: ask(c))
+        engine.apply(config: c, zoom: zoom, number: ask(c))
     }
 
     /// 写真アプリへの保存を断られているか（A5。ロック中の拡張は撮った分を自分の置き場に残すので出さない）
@@ -2037,17 +2034,19 @@ final class CameraModel {
     var nightAllowed: Bool { nightChoice && !rawOn && !bayerWanted }
 
     /// 記録形式のシートに夜の切り替えを出すか（ProRAW・RAW（合成なし）を選んでいても出し、オンにしたらそれを外す）
-    var nightChoice: Bool { NightKernels.shared != nil && settings.mode == .photo && !portraitOn && !panoramaOn && !dualPhotoOn && !host.locked }
+    var nightChoice: Bool {
+        settings.mode == .photo && !host.locked && !portraitOn && !panoramaOn && !dualPhotoOn && NightKernels.shared != nil
+    }
 
     /// いま夜で撮るか
-    var nightOn: Bool { nightAllowed && settings.night }
+    var nightOn: Bool { settings.night && nightAllowed }
 
     /// いま長時間露光（F43）で撮るか。夜と同じ条件（写真・ポートレート以外・ProRAW と RAW（合成なし）以外・ロック中の拡張以外）。
     /// 夜と同時には選べない（選ぶときに片方を外す。両方が残っていたら夜を使う）
-    var longExposureOn: Bool { nightAllowed && settings.longExposure && !nightOn }
+    var longExposureOn: Bool { settings.longExposure && nightAllowed && !nightOn }
 
     /// いまベストショット（F44）で撮るか。夜と同じ条件で、夜・長時間露光を選んでいないとき
-    var bestShotOn: Bool { nightAllowed && settings.bestShot && !nightOn && !longExposureOn }
+    var bestShotOn: Bool { settings.bestShot && nightAllowed && !nightOn && !longExposureOn }
 
     /// プレビューと同じ流れのコマから写真を作る撮り方（夜・長時間露光・ベストショット）。写真の出力を使わず、写り・LUT・連写・48MP を使わない
     var framePhotoOn: Bool { nightOn || longExposureOn || bestShotOn || panoramaOn }
@@ -2460,12 +2459,19 @@ final class CameraModel {
         })
     }
 
+    /// 撮れたときの振動
+    @ObservationIgnored private lazy var shotHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    /// シャッターに指が触れたとき：撮れた瞬間に遅れずに震えるよう、先に用意しておく（用意は数秒で切れる。Apple の説明）
+    /// https://developer.apple.com/documentation/uikit/uifeedbackgenerator/prepare()
+    func shutterTouched() {
+        if settings.haptic && !cam.recording { shotHaptic.prepare() }
+    }
+
     /// 撮れたときの合図（音の代わり）：軽い振動と画面を一瞬暗くする。どちらも設定で切れる。
     private func signalCaptured() {
         // 録画中は震わせない（振動の音がマイクに入るため。録画中の静止画。S3）
-        if settings.haptic && !cam.recording {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
+        if settings.haptic && !cam.recording { shotHaptic.impactOccurred() }
         if settings.dim { flashCount += 1 }
     }
 

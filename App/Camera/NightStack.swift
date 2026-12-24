@@ -131,7 +131,7 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     static let smallLongSide = 640
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.night", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.night", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// 作るのが重いので、初めて使うときに作る（起動のときに、使わない機能の分まで作らない）
     private static let sharedContext: CIContext = {
@@ -678,14 +678,17 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             job.finished(.failure("重ねた写真を仕上げられませんでした"))
             return
         }
-        // 重ねたバッファはここで手放す（書き出しのあいだ持たない）
+        // 書き出しは次の順番で行う。ここで書くと、重ねたバッファ（約 200MB）をこの関数が持ったままになる
         let frames = job.frames, skipped = job.skipped
+        let finished = job.finished
         self.job = nil
-        guard let data = Self.heif(cg) else {
-            job.finished(.failure("重ねた写真を HEIF にできませんでした"))
-            return
+        queue.async {
+            guard let data = Self.heif(cg) else {
+                finished(.failure("重ねた写真を HEIF にできませんでした"))
+                return
+            }
+            finished(.done(CapturedPhoto(data: data, isProxy: false), frames: frames, skipped: skipped))
         }
-        job.finished(.done(CapturedPhoto(data: data, isProxy: false), frames: frames, skipped: skipped))
     }
 
     /// 仕上げの明るさの目安（線形の光の対数平均）。夜らしさを残すため、昼の標準（0.18）より暗め

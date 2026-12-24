@@ -120,7 +120,7 @@ enum FalseColorBand: CaseIterable {
 /// 重さを抑えるため、コマは画面ほどの大きさで受け取り（deliversPreviewSizedOutputBuffers）、0.12 秒ごと（LUT・写りの録画中は 0.25 秒ごと）に間引く
 final class AssistAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.assist", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.assist", qos: .userInitiated, autoreleaseFrequency: .workItem)
     /// 色の管理はしない（記録の値そのもの＝白とびを、そのまま測るため）。
     /// GPU の順番は低くする（録画のコマを当てる処理より後に回す。P241〜）
     /// https://developer.apple.com/documentation/coreimage/cicontextoption/priorityrequestlow

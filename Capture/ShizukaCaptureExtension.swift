@@ -21,6 +21,7 @@ struct LockedCameraView: View {
     @State private var ready = false
 
     init(session: LockedCameraCaptureSession) {
+        Warmup.start(locked: true)
         // 拡張の入れ物の設定は使い捨て。毎回アプリから渡された設定で始める
         let s = AppSettings(defaults: UserDefaults(suiteName: "locked-capture") ?? .standard)
         s.apply(AppSettings.lockedDefault)

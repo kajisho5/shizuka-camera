@@ -5,7 +5,7 @@ import AVFoundation
 /// AVAssetWriter の録画が無音なのは Phase 0 の T4b。タイムラプスそのものの無音は実機で未確認（docs/03 の P23）
 final class TimelapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.timelapse", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.timelapse", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// 撮ったコマの数（メインスレッドで呼ぶ）
     var onFrame: (@MainActor (Int) -> Void)?

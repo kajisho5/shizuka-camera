@@ -22,7 +22,7 @@ final class CompositionCoach: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     static let interval = 0.5
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.coach", qos: .utility)
+    let queue = DispatchQueue(label: "shizuka.coach", qos: .utility, autoreleaseFrequency: .workItem)
 
     /// 見た場面を渡す（queue の上で呼ぶ）
     var onObservation: ((CoachObservation) -> Void)?

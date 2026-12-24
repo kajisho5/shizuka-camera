@@ -199,9 +199,9 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     var onState: (@MainActor (CameraState) -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "shizuka.quad.session")
-    private let queue = DispatchQueue(label: "shizuka.quad.frames", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "shizuka.quad.frames", qos: .userInitiated, autoreleaseFrequency: .workItem)
     /// 写真の HEIF を書くキュー（C1）
-    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .userInitiated)
+    private let encodeQueue = DispatchQueue(label: "shizuka.quad.encode", qos: .userInitiated, autoreleaseFrequency: .workItem)
     /// Lens の順の出力
     private let outputs: [AVCaptureVideoDataOutput] = Lens.allCases.map { _ in AVCaptureVideoDataOutput() }
     /// いまつないでいる組（sessionQueue の上で触る）。つないでいなければ nil

@@ -39,7 +39,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     static let timeout = after + 1
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.bestshot", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.bestshot", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// 作るのが重いので、初めて使うときに作る（起動のときに、使わない機能の分まで作らない）
     private static let sharedContext: CIContext = {

@@ -13,7 +13,7 @@ import UIKit
 /// フレームは縦持ちの向き（回転 90 度）で受け取る。
 final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
                          AVCaptureDepthDataOutputDelegate, @unchecked Sendable {
-    let queue = DispatchQueue(label: "shizuka.lut", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.lut", qos: .userInitiated, autoreleaseFrequency: .workItem)
     let videoOutput = AVCaptureVideoDataOutput()
     let audioOutput = AVCaptureAudioDataOutput()
 
@@ -86,6 +86,11 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var liveWaiting: CMTime?
     private var faceFocus: CGPoint?
     private var faceChecked = CMTime.invalid
+    /// 顔を探すキュー。コマを描くキューで探すと、そのあいだプレビューが 1〜2 コマ止まる
+    private let faceQueue = DispatchQueue(label: "shizuka.lut.face", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private var faceSearching = false
+    /// 奥行きをつなぎ直した回数（前のカメラの顔の位置を使わないため）
+    private var liveRound = 0
 
     /// コマを受け取ってから画面に出るまでの平均がこれを超えたら、プレビューのボケをやめる（秒。仮の値：1 秒に 10 コマを下回る）
     static let liveSlowLimit = 0.1
@@ -166,6 +171,7 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             self.liveWaiting = nil
             self.faceFocus = nil
             self.faceChecked = .invalid
+            self.liveRound &+= 1
             if !on { self.liveStage = nil }
         }
     }
@@ -226,9 +232,18 @@ final class LUTPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         // ピントの位置：タップした点 → いちばん大きい顔（ときどき探し直す）→ 中央。写真と同じ順
         var point = s.focus
         if point == nil {
-            if !faceChecked.isValid || abs((pts - faceChecked).seconds) > Self.faceInterval {
+            if !faceSearching, !faceChecked.isValid || abs((pts - faceChecked).seconds) > Self.faceInterval {
                 faceChecked = pts
-                faceFocus = LookBokeh.faceCenter(in: pb, upright: upright)
+                faceSearching = true
+                let round = liveRound
+                faceQueue.async { [weak self] in
+                    let found = LookBokeh.faceCenter(in: pb, upright: upright)
+                    self?.queue.async {
+                        guard let self else { return }
+                        self.faceSearching = false
+                        if self.liveRound == round { self.faceFocus = found }
+                    }
+                }
             }
             point = faceFocus
         }
@@ -504,7 +519,7 @@ final class LUTMovieWriter: @unchecked Sendable {
     private let onAudioChanged: (() -> Void)?
 
     /// GPU で当て終わるのを待って、書く列に並べるキュー（順番どおり）
-    private let writeQueue = DispatchQueue(label: "shizuka.lut.write", qos: .userInitiated)
+    private let writeQueue = DispatchQueue(label: "shizuka.lut.write", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// 当て終わったコマ（書くタスクの上でだけ中身を触る）
     private struct VideoItem: @unchecked Sendable {
@@ -1176,7 +1191,7 @@ final class FramePresenter: @unchecked Sendable {
     /// GPU に渡したまま終わっていないコマの数の上限（超えたらそのコマは描かない）
     private let inFlight = DispatchSemaphore(value: 3)
     /// 描く処理のキュー。nextDrawable() は画面の切り替わりまで待つことがあるので、録画（コマを書く）キューでは呼ばない（C9）
-    private let drawQueue = DispatchQueue(label: "shizuka.frame.draw", qos: .userInitiated)
+    private let drawQueue = DispatchQueue(label: "shizuka.frame.draw", qos: .userInitiated, autoreleaseFrequency: .workItem)
     /// 描く処理を積んだまま、まだ始まっていない（lock で守る）。積んであれば次のコマは描かずに捨てる
     private var drawPending = false
     /// 画面に出す色（Display P3。sRGB の外の色を切らない。A7）

@@ -18,9 +18,9 @@ final class FrameStill: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     static let timeout = 2.0
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.framestill", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.framestill", qos: .userInitiated, autoreleaseFrequency: .workItem)
     /// HEIF に書くキュー（コマを受け取るキューで書くと、そのあいだのコマが落ちる。C13）
-    private let encodeQueue = DispatchQueue(label: "shizuka.framestill.encode", qos: .userInitiated)
+    private let encodeQueue = DispatchQueue(label: "shizuka.framestill.encode", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     private let context: CIContext = {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: [.cacheIntermediates: false]) }

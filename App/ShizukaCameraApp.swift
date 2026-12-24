@@ -8,6 +8,7 @@ struct ShizukaCameraApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        Warmup.start(locked: false)
         let s = AppSettings()
         // App Store のスクリーンショット用の場面（シミュレータだけ）：初回案内を出さず、画面を出す前にモードを決めておく
         //（出したあとでモードを変えると、開いておいた「写り」の帯が閉じる）

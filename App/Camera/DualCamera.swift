@@ -107,11 +107,10 @@ struct PiPSpot: RawRepresentable, Equatable, Sendable {
 /// （写真の出力は使わないので、シャッターの音の決まりに関わらない）。
 /// 無音かどうかは実機で未確認（F16 の確かめること）。
 final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    static var isSupported: Bool {
-        AVCaptureMultiCamSession.isMultiCamSupported
-            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
-            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
-    }
+    /// 機種で決まるので、1 回だけ調べる（画面を描き直すたびに読まれる）
+    static let isSupported = AVCaptureMultiCamSession.isMultiCamSupported
+        && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+        && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
 
     static let spec = VideoSpec(resolution: .hd, fps: 30, hdr: false)
     /// 録るフレームレート（形式に当てる値）
@@ -125,7 +124,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     var onNotice: (@MainActor (String) -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "shizuka.dual.session")
-    private let queue = DispatchQueue(label: "shizuka.dual.frames", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "shizuka.dual.frames", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let backOut = AVCaptureVideoDataOutput()
     private let frontOut = AVCaptureVideoDataOutput()
     private let audioOut = AVCaptureAudioDataOutput()
@@ -212,7 +211,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
     /// 前に動いたもの（写真とビデオで別に覚える）。次からは探さずにこれを当てるので、すぐ始まる
     private var knownFits: [Bool: Fit] = [:]
     /// 写真の HEIF を書くキュー（コマのキューで書くと、そのあいだのコマが落ちる。C1）。撮った人が仕上がりを待っているので優先を高くする
-    private let encodeQueue = DispatchQueue(label: "shizuka.dual.encode", qos: .userInitiated)
+    private let encodeQueue = DispatchQueue(label: "shizuka.dual.encode", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     override init() {
         super.init()

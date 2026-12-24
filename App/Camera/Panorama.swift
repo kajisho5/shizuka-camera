@@ -62,7 +62,7 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     static let growStep = 2000
 
     let output = AVCaptureVideoDataOutput()
-    let queue = DispatchQueue(label: "shizuka.panorama", qos: .userInitiated)
+    let queue = DispatchQueue(label: "shizuka.panorama", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// 作るのが重いので、初めて使うときに作る（起動のときに、使わない機能の分まで作らない）
     private static let sharedContext: CIContext = {
