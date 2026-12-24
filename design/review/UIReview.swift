@@ -50,6 +50,12 @@ final class UIReview: XCTestCase {
         r.tap()
     }
 
+    /// 狭い画面では「…」のメニューを開く。広い画面（Pro Max）ではボタンが並んでいるので、その名前のボタンを押す（薄いときは理由が出る）
+    private func more(_ app: XCUIApplication, wide name: String) {
+        let menu = app.buttons["タイマー・同時・ライト"]
+        (menu.exists ? menu : app.buttons[name]).tap()
+    }
+
     private func closeMenu(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)).tap()
         Thread.sleep(forTimeInterval: 0.6)
@@ -86,13 +92,13 @@ final class UIReview: XCTestCase {
         app.buttons["撮影方法"].tap()
         shot("2a-front-menu")
         closeMenu(app)
-        app.buttons["タイマー・同時・ライト"].tap()
+        more(app, wide: "ライト")
         shot("2b-front-more")
         app = open(["camera.panorama": "YES"])
         shot("2c-panorama")
         app.buttons["縦横比"].tap()
         shot("2d-panorama-aspect")
-        app.buttons["タイマー・同時・ライト"].tap()
+        more(app, wide: "タイマー")
         shot("2e-panorama-more")
     }
 
@@ -102,7 +108,7 @@ final class UIReview: XCTestCase {
         app.buttons["ビデオの種類"].tap()
         shot("3b-video-menu")
         app = open(["camera.mode": "video", "camera.front": "YES"])
-        app.buttons["タイマー・同時・ライト"].tap()
+        more(app, wide: "ライト")
         shot("3c-video-front-more")
         app = open(["camera.mode": "video", "camera.videoKind": "slow"])
         shot("3d-slow")

@@ -1,4 +1,4 @@
-// 画面の改善案の見本（2026-12-24。実装前の相談用で、承認はまだ）。寸法と並びは近似。
+// 画面の改善案の見本（2026-12-24。実装前の相談用。同じ日に利用者が 3 つとも承認し、実装した。決まりは design-spec §13）。寸法と並びは近似。
 // リポジトリの一番上で：node design/options/2026-12-24-camera/build.js design/store/demo design/options/2026-12-24-camera
 const { chromium } = require('playwright');
 const path = require('path'), fs = require('fs');
