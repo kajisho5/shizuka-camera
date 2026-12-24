@@ -438,8 +438,11 @@ enum AspectRatio: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// 画面に出す名前。4:3 はセンサーの形そのままで切り抜かないので「元のまま」と分かるようにする
-    var label: String { self == .r4x3 ? "標準" : rawValue }
+    /// 画面に出す名前
+    var label: String { rawValue }
+
+    /// VoiceOver で読む名前（「4:3」のままだと「4 時 3 分」と読まれることがある）
+    var spoken: String { rawValue.replacingOccurrences(of: ":", with: "対") }
 
     /// 短い辺 ÷ 長い辺
     var shortOverLong: Double {

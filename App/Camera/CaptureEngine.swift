@@ -3285,7 +3285,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             try d.lockForConfiguration()
         } catch {
             AppLog.error("色を固定できませんでした", error)
-            announce("色を固定できませんでした。")
+            announce("ホワイトバランスを固定できませんでした。")
             publish()
             return false
         }
@@ -3314,7 +3314,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 try d.lockForConfiguration()
             } catch {
                 AppLog.error("色を自動に戻せませんでした", error)
-                announce("色を自動に戻せませんでした。")
+                announce("ホワイトバランスを自動に戻せませんでした。")
                 publish()
                 return
             }
@@ -4412,7 +4412,7 @@ extension CaptureEngine {
         queue.async {
             guard let d = self.device, self.state.pro.on, self.state.pro.ranges.whiteBalance else { return }
             guard let tt = Self.temperatureAndTint(d), tt.temperature.isFinite, tt.tint.isFinite else {
-                self.announce("いまの色を読めませんでした")
+                self.announce("いまのホワイトバランスを読み取れませんでした")
                 self.publish()
                 return
             }

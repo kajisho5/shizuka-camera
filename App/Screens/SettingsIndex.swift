@@ -21,7 +21,7 @@ enum SettingsPage: String, CaseIterable {
         case .controls: return "ボタンと操作"
         case .storage: return "保存先"
         case .guide: return "グリッドと枠"
-        case .guideLines: return "線"
+        case .guideLines: return "グリッドの種類"
         case .guideFrames: return "枠と SNS の目安"
         case .lut: return "LUT"
         case .looks: return "写りの一覧"

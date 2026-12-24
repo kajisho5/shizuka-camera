@@ -159,8 +159,8 @@ final class QuadCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         var text: String {
             switch self {
             case .ok: return ""
-            case .tooFew: return "2 つ以上選びます"
-            case .notTogether: return "この機種では同時に使えません"
+            case .tooFew: return "カメラを 2 つ以上選んでください"
+            case .notTogether: return "この組み合わせは、この機種では同時に使えません"
             case .overload: return "この組み合わせは、この機種では使えません"
             }
         }

@@ -104,7 +104,7 @@ struct CameraTopBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("縦横比")
-        .accessibilityValue(settings.aspect == .r4x3 ? "標準、4:3" : settings.aspect.rawValue)
+        .accessibilityValue(settings.aspect.spoken)
         .accessibilityAdjustableAction { dir in
             let all = AspectRatio.allCases
             guard let i = all.firstIndex(of: settings.aspect) else { return }

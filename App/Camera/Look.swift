@@ -55,24 +55,24 @@ enum BodyLook: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .skin: return "肌を明るく、影をやわらかく"
-        case .press: return "明暗をはっきり、輪郭をくっきり"
-        case .sky: return "青と緑をあざやかに、少し涼しく"
-        case .deep: return "暗い所を締めて、色を濃く"
+        case .press: return "コントラストとシャープネスを強める"
+        case .sky: return "青と緑をあざやかに、少し寒色寄り"
+        case .deep: return "シャドウを締めて、色を濃く"
         case .grain: return "細かい粒子と、少しあせた色"
         case .era60: return "あせた暖色、粗い粒子、四隅を暗く"
         case .era70: return "黄から橙のかぶり、黒が浮く、中くらいの粒子"
         case .era80: return "こってりした色、強い赤"
-        case .era90: return "使い捨てカメラ風。緑のかぶり、硬い明暗"
-        case .heisei: return "約 3MP で保存。輪郭が強く、青寄り"
-        case .keitai: return "0.3MP で保存。ノイズ、浅い色"
-        case .filmNatural: return "カラーネガ。やわらかい階調、明るい所が粘る"
+        case .era90: return "使い捨てカメラ風。緑のかぶり、硬いコントラスト"
+        case .heisei: return "約 3MP で保存。強いシャープネス、青寄り"
+        case .keitai: return "0.3MP で保存。ノイズ、淡い色"
+        case .filmNatural: return "カラーネガ。やわらかい階調、粘るハイライト"
         case .filmWarm: return "カラーネガ。暖かい色、少し濃い色"
-        case .filmFast: return "カラーネガ。大きい粒、浮いた黒、浅い色"
+        case .filmFast: return "カラーネガ。大きい粒子、浮いた黒、淡い色"
         case .filmCinema: return "映画用ネガ。強い光のまわりに赤いにじみ"
         case .slideVivid: return "リバーサル。鮮やかな色と深い影"
-        case .slideNatural: return "リバーサル。見たままに近い色、硬めの明暗"
-        case .monoClassic: return "白黒ネガ。なめらかな灰色と、目立つ粒"
-        case .monoHard: return "白黒ネガ。強い明暗と、粗い粒"
+        case .slideNatural: return "リバーサル。見たままに近い色、硬めのコントラスト"
+        case .monoClassic: return "白黒ネガ。なめらかな階調と、目立つ粒子"
+        case .monoHard: return "白黒ネガ。強いコントラストと、粗い粒子"
         }
     }
 
@@ -306,7 +306,7 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .calcTriplet50: return "三枚玉 50mm F2.8。中央は硬く、四隅が流れる"
         case .calcPetzval85: return "ペッツバール型 85mm F2。開放はやわらかく、まわりのボケが回る"
         case .calcTele85: return "中望遠型 85mm F1.8。大きく素直なボケ"
-        case .calcRetro28: return "レトロフォーカス型 28mm F2.8。たる形のゆがみと周辺の落ち"
+        case .calcRetro28: return "レトロフォーカス型 28mm F2.8。たる形のゆがみと周辺減光"
         }
     }
 
@@ -318,11 +318,11 @@ enum LensLook: String, CaseIterable, Identifiable, Sendable {
         case .softPortrait: return "光をふわっとにじませる"
         case .vintage: return "四隅を暗く、光のにじみと色のずれ"
         case .cinema: return "強い光が横に伸びる"
-        case .calcGauss50: return "ガウス型 50mm。収差・ゆがみ・周辺の落ち"
-        case .calcTriplet50: return "三枚玉 50mm。四隅の流れ・ゆがみ・周辺の落ち"
-        case .calcPetzval85: return "ペッツバール型 85mm。周辺の流れ・周辺の落ち"
-        case .calcTele85: return "中望遠型 85mm。収差・周辺の落ち"
-        case .calcRetro28: return "広角 28mm。たる形のゆがみ・周辺の落ち"
+        case .calcGauss50: return "ガウス型 50mm。収差・ゆがみ・周辺減光"
+        case .calcTriplet50: return "三枚玉 50mm。四隅の流れ・ゆがみ・周辺減光"
+        case .calcPetzval85: return "ペッツバール型 85mm。周辺の流れ・周辺減光"
+        case .calcTele85: return "中望遠型 85mm。収差・周辺減光"
+        case .calcRetro28: return "広角 28mm。たる形のゆがみ・周辺減光"
         }
     }
 

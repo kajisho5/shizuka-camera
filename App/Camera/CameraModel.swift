@@ -1388,10 +1388,8 @@ final class CameraModel {
     private func apply(_ s: CameraState) {
         // プレビューのボケをやめたときは、理由を知らせる（黙ってやめない）。撮った写真には今までどおり付く
         if s.bokehPreview != cam.bokehPreview {
-            if s.bokehPreview == .slow {
-                show(notice: "背景のボケは画面に出しません。写真には付きます")
-            } else if s.bokehPreview == .failed {
-                show(notice: "背景のボケを画面に出せません。写真には付きます")
+            if s.bokehPreview == .slow || s.bokehPreview == .failed {
+                show(notice: "プレビューではぼけませんが、写真ではぼけます")
             }
         }
         // 録画の一時停止（F58）：本当に止まった・戻ったとき（録画の delegate）に時刻を合わせる
@@ -2303,11 +2301,11 @@ final class CameraModel {
             switch result {
             case .done(let photo, let frames, let skipped):
                 self.signalCaptured()
-                let extra = skipped > 0 ? "（揺れで \(skipped) 枚は使いませんでした）" : ""
+                let extra = skipped > 0 ? "（ぶれのため \(skipped) 枚は除きました）" : ""
                 if case .astro(let seconds) = plan {
-                    self.show(notice: "三脚で \(Int(seconds)) 秒、\(frames) 枚を重ねました\(extra)")
+                    self.show(notice: "三脚で \(Int(seconds)) 秒、\(frames) 枚を合成しました\(extra)")
                 } else {
-                    self.show(notice: "\(frames) 枚を重ねました\(extra)")
+                    self.show(notice: "\(frames) 枚を合成しました\(extra)")
                 }
                 Task { await self.finish(photo, style) }
             case .failure(let text):
@@ -3332,7 +3330,7 @@ final class CameraModel {
         // （エンジンも、いま動いている側の反対を選ぶ）
         settings.front = !cam.front
         if settings.mode == .photo, settings.panorama {
-            show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前では通常の写真になります" : "パノラマに戻りました")
+            show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前面カメラでは通常の写真になります" : "パノラマに戻りました")
         }
         beginSwitch(flip: true)
         let c = config

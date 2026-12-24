@@ -361,7 +361,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 wbLockedByRecording.append(d)
             } catch {
                 AppLog.error("色を固定できませんでした", error)
-                notice("色を固定できませんでした。")
+                notice("ホワイトバランスを固定できませんでした。")
             }
         }
     }
@@ -375,7 +375,7 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
                 d.unlockForConfiguration()
             } catch {
                 AppLog.error("色を自動に戻せませんでした", error)
-                notice("色を自動に戻せませんでした。")
+                notice("ホワイトバランスを自動に戻せませんでした。")
             }
         }
         wbLockedByRecording = []

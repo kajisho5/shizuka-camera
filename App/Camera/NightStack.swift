@@ -307,7 +307,7 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if let p = job.portrait, (h > w) != p { return }
         if job.frames > 0, w != job.copyWidth || h != job.copyHeight { return }
         guard let copy = copyFrame(pb, job: job) else {
-            fail(job, "コマを写せませんでした（メモリが足りない可能性があります）")
+            fail(job, "撮影できませんでした。メモリ不足の可能性があります")
             return
         }
         // カメラのバッファはここで返す（このメソッドを抜けると戻る）。重ねる計算は写したほうで、次の順番で行う
@@ -394,7 +394,7 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 job.visionPool = Self.makePool(job.smallSize, format: kCVPixelFormatType_32BGRA, count: 3)
             }
             guard job.accPool != nil, !usesSmall || (job.smallPool != nil && job.visionPool != nil) else {
-                return fail(job, "重ねる場所を用意できませんでした（メモリが足りない可能性があります）")
+                return fail(job, "撮影できませんでした。メモリ不足の可能性があります")
             }
         }
         let full = CGRect(origin: .zero, size: job.fullSize)
@@ -661,7 +661,7 @@ final class NightStacker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             self.job = nil
             let message = job.frames == 0 && job.skipped == 0
                 ? "撮影できませんでした。もう一度お試しください"
-                : "揺れが大きく、合成できませんでした。iPhone を固定してお試しください"
+                : "ぶれが大きく、合成できませんでした。iPhone を固定してお試しください"
             job.finished(.failure(message))
             return
         }

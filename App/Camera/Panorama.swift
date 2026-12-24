@@ -224,7 +224,7 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
               let work = render(scaled, pool: job.workPool, colorSpace: Self.displayP3),
               let small = render(scaled.transformed(by: CGAffineTransform(scaleX: job.small.width / job.work.width, y: job.small.height / job.work.height))
                                     .cropped(to: CGRect(origin: .zero, size: job.small)), pool: job.smallPool, colorSpace: Self.sRGB) else {
-            fail(job, "メモリが足りず、撮影できませんでした")
+            fail(job, "撮影できませんでした。メモリ不足の可能性があります")
             return
         }
         queue.async { [weak self] in
@@ -251,7 +251,7 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         job.canvasWidth = Self.maxWidth
         job.canvasHeight = height + job.margin * 2
         guard job.workPool != nil, job.smallPool != nil else {
-            fail(job, "つなぐ場所を用意できませんでした（メモリが足りない可能性があります）")
+            fail(job, "撮影できませんでした。メモリ不足の可能性があります")
             return false
         }
         // 置き場は最初のコマ 1 枚分から（足りなくなったら広げる）

@@ -132,8 +132,8 @@ struct LookStrip: View {
     private var line: String {
         if let note { return note }
         // 選んであるが休んでいる写り（A5）。あとで勝手に戻るように見えないよう、理由を出す
-        if lensSide, let r = restingLens { return "「\(r.look.name)」は、この撮影では使えません（選択は残っています）。\(r.why)" }
-        if !lensSide, let r = restingBody { return "「\(r.look.name)」は、この撮影では使えません（選択は残っています）。\(r.why)" }
+        if lensSide, let r = restingLens { return "「\(r.look.name)」の選択は残っています。\(r.why)" }
+        if !lensSide, let r = restingBody { return "「\(r.look.name)」の選択は残っています。\(r.why)" }
         if let sideBlocked { return sideBlocked }
         if lensSide {
             // レンズ（計算）F71 のプレビューは近似（撮ったあとに光線を追った表で計算する）
@@ -334,7 +334,7 @@ struct LookStrip: View {
                     Slider(value: Binding(get: { strength }, set: { setStrength(($0 * 20).rounded() / 20) }), in: 0...1)
                         .tint(Theme.ink)
                         .frame(width: 104)
-                        .accessibilityLabel(lensSide ? "レンズの強さ" : "カメラの強さ")
+                        .accessibilityLabel(lensSide ? "レンズの写りの強さ" : "カメラの写りの強さ")
                         .accessibilityValue("\(Int((strength * 100).rounded()))%")
                     Text("\(Int((strength * 100).rounded()))%")
                         .font(.footnote.monospacedDigit())
@@ -459,7 +459,7 @@ struct LookStrip: View {
         .buttonStyle(.plain)
         .disabled(off != nil && !explain)
         .accessibilityLabel(name + "。" + detail)
-        .accessibilityValue((resting ? "この撮影では使えません。選択は残っています。" : "") + (off.map { "使用できません。" + $0 } ?? ""))
+        .accessibilityValue((resting ? "選択は残っています。" : "") + (off ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text(name + "\n" + detail)
@@ -1058,7 +1058,7 @@ struct LookListScreen: View {
             } header: {
                 Text("レンズ（ボケ・周辺減光・ゆがみ・にじみ）")
             } footer: {
-                Text("カメラやレンズの特徴に似せた効果です。実物と同じにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・ProRes Log・書類では使えません。\nビデオは SDR・30fps までです。\n同時撮影ではカメラの写りだけ使えます。\n背景のボケは「ポートレート」で撮った写真に付きます。")
+                Text("カメラやレンズの特徴に似せた効果です。実物と同じにはなりません。選ぶのはカメラ画面の「写り」です。\nProRAW・スロー・空間ビデオ・ProRes Log・書類では使えません。\nビデオは SDR・30fps までです。\n同時撮影では「カメラ」の写りだけ使えます。\n背景のボケは「ポートレート」で撮った写真に付きます。")
                     .foregroundStyle(Theme.secondaryText)
             }
             // 年代（F20）。見るだけ
@@ -1069,7 +1069,7 @@ struct LookListScreen: View {
             } header: {
                 Text("年代（色・粒子・画質・日付）")
             } footer: {
-                Text("年代の写りは「カメラ」の 1 つです。ほかのカメラとは同時に選べません。\(Experimental.naming("レンズと LUT とは", "レンズとは"))重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
+                Text("年代の写りは「カメラ」に入っています。「カメラ」の写りは 1 つだけ選べます。\(Experimental.naming("レンズと LUT とは", "レンズとは"))重ねられます。\n平成デジカメ風は約 3MP、ガラケー風は 0.3MP の写真で保存します。ビデオは 1080p で記録し、見た目だけを当時の画質にします。\n80年代風・90年代風・平成デジカメ風では、撮った日付を右下に写し込めます（カメラ画面の「写り」で選びます）。\n平成デジカメ風とガラケー風は、ポートレートとシネマティックでは使えません。")
                     .foregroundStyle(Theme.secondaryText)
             }
             // レンズ（計算）F71。見るだけ。実機で確かめるまで Experimental.enabled のときだけ出す
@@ -1081,7 +1081,7 @@ struct LookListScreen: View {
                 } header: {
                     Text("レンズ（計算）")
                 } footer: {
-                    Text("昔からあるレンズの型を、自前で近似した設計（面の形・ガラス・絞り）から光線を追って計算します。実在の製品の写りではありません。\n写真だけで使えます。背景のボケは「ポートレート」で撮った写真に付き、ふつうの写真とフィルムでは、ゆがみ・収差・周辺の落ちだけです。絞りは「写り」で選びます。プレビューは目安です。")
+                    Text("昔からあるレンズの型を、自前で近似した設計（面の形・ガラス・絞り）から光線を追って計算します。実在の製品の写りではありません。\n写真だけで使えます。背景のボケは「ポートレート」で撮った写真に付き、通常の写真とフィルムでは、ゆがみ・収差・周辺減光だけです。絞りは「写り」で選びます。プレビューは目安です。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }

@@ -82,7 +82,7 @@ struct SettingsScreen: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "設定を検索")
-            .confirmationDialog("設定を最初に戻しますか？", isPresented: $confirmReset, titleVisibility: .visible) {
+            .confirmationDialog("設定をリセットしますか？", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("リセット", role: .destructive) { resetSettings?() }
                 Button("キャンセル", role: .cancel) {}
             } message: {

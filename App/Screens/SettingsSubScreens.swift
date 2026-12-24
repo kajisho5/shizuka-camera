@@ -203,7 +203,7 @@ struct DisplaySettingsScreen: View {
                     ForEach(SubjectBoxesMode.offered) { Text($0.name).tag($0) }
                 }
                 SettingToggle(row: .compositionCoach, ctx: ctx,
-                              detail: "写真のとき、傾き・余白・被写体の位置を見て、短い助言を 1 つ出します。計算は iPhone の中だけで行います。",
+                              detail: "写真のとき、傾き・余白・被写体の位置を見て、短いアドバイスを 1 つ出します。計算は iPhone の中だけで行います。",
                               isOn: $settings.compositionCoach)
                 if ctx.shows(.smudge) {
                     SettingToggle(row: .smudge, ctx: ctx, detail: "1 分ごとに調べ、汚れていそうなときに 1 回知らせます。", isOn: $settings.smudgeNotice)

@@ -68,12 +68,12 @@ struct GuideLineListScreen: View {
                 Text("1 つ選ぶ")
             } footer: {
                 if !settings.grid {
-                    Text("「グリッドを表示」がオフなので、選んだ線は出ません。")
+                    Text("「グリッドを表示」がオフなので、選んだグリッドは出ません。")
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
         }
-        .navigationTitle("グリッド")
+        .navigationTitle(SettingsPage.guideLines.title)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(GuideChangeSync(settings: settings))
     }

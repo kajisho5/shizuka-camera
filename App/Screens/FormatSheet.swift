@@ -94,7 +94,7 @@ struct FormatSheet: View {
                     model.setQuad(false)
                 }
                 row(title: "別々に保存",
-                    detail: usable == .ok ? "\(QuadCamera.label(lenses))で 1 枚ずつ（\(lenses.count) 枚）" : "選んだ組は使えません：\(usable.text)",
+                    detail: usable == .ok ? "\(QuadCamera.label(lenses))で 1 枚ずつ（\(lenses.count) 枚）" : usable.text,
                     selected: model.quadOn) {
                     model.setQuad(true)
                 }
@@ -438,7 +438,7 @@ struct FormatSheet: View {
     private var shootNote: String {
         if model.allLensesWanted {
             return """
-            1 回押すと、後ろのレンズ（超広角・広角・望遠など）で同時に撮り、レンズごとに 1 枚ずつ保存します。
+            1 回押すと、背面のレンズ（超広角・広角・望遠など）で同時に撮り、レンズごとに 1 枚ずつ保存します。
             大きさは機種の標準（24MP・48MP は使いません）。ProRAW・連写・ナイトモードは使えません。保存に少し時間がかかります。
             """
         }
