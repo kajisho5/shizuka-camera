@@ -3477,6 +3477,7 @@ extension CameraModel {
             readCode = ReadCode(kind: .qr, text: "https://example.com/menu")
         case 9:
             // 画面の見た目を確かめる場面（CI の ui-review）。選んである設定に合わせた、Pro の機種の状態
+            proRAWDevice = true
             s.mode = settings.mode
             s.front = settings.front
             if settings.front { s.zoomPresets = [1] }
@@ -3525,6 +3526,12 @@ extension CameraModel {
             break
         }
         thumbnail = StoreDemo.image
+        if s.dual {
+            // 実機と同じように、同時撮影の前の状態から機種の値（ポートレートを使えるかなど）を引き継がせる
+            var before = s
+            before.dual = false
+            replaceCam(before)
+        }
         replaceCam(s)
     }
 }
