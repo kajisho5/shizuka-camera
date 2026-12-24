@@ -44,11 +44,30 @@ enum VideoFiles {
     static func write(photo data: Data, folder sub: String?) throws {
         // 中身の形式（HEIF・JPEG・DNG）に合わせた拡張子を付ける
         let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
+        let file = name(at: Date(), ext: type?.preferredFilenameExtension ?? "heic")
+        try data.write(to: freeURL(in: try folder(sub), name: file), options: .atomic)
+    }
+
+    /// 録ったファイルに付ける名前（録り始めた時刻）。写真アプリの情報・共有・ファイルアプリで見える
+    static func defaultName(for url: URL) -> String {
+        let made = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
+        return name(at: made, ext: url.pathExtension.isEmpty ? "mov" : url.pathExtension)
+    }
+
+    /// 「Sotto-20270105-093000.heic」
+    private static func name(at date: Date, ext: String) -> String {
         let time = DateFormatter()
         time.locale = Locale(identifier: "en_US_POSIX")
         time.dateFormat = "yyyyMMdd-HHmmss"
-        let name = "Sotto-\(time.string(from: Date())).\(type?.preferredFilenameExtension ?? "heic")"
-        try data.write(to: freeURL(in: try folder(sub), name: name), options: .atomic)
+        return "Sotto-\(time.string(from: date)).\(ext)"
+    }
+
+    /// 共有のために書き出すファイルの置き場（一時フォルダの中）。前の分が残っていれば消してから作る
+    static func shareFolder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     /// 録ったファイルを書類のフォルダへ移す

@@ -91,6 +91,7 @@ struct DocumentEditScreen: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
+                            applyToOthers()
                             retake()
                         } label: {
                             Label("撮り直す", systemImage: "camera")
@@ -114,6 +115,7 @@ struct DocumentEditScreen: View {
             .confirmationDialog("このページをまとめから削除しますか", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("削除", role: .destructive) {
                     doc.remove(pageID)
+                    applyToOthers()
                     dismiss()
                 }
                 Button("キャンセル", role: .cancel) {}
@@ -408,11 +410,23 @@ struct DocumentEditScreen: View {
         let id = pageID
         let session = doc
         let all = appliedToAll
+        // これから撮るページの分は先に決める（ページを直しているあいだに撮った分にも当たるように）
+        if all { session.filterForNew = e.filter }
         Task {
             await session.apply(e, to: id)
             if all { await session.applyFilterToAll(e.filter) }
         }
         dismiss()
+    }
+
+    /// 「すべてのページに当てる」を押したあとで、このページを撮り直す・消すとき：ほかのページと、これから撮るページには当てる
+    private func applyToOthers() {
+        guard appliedToAll else { return }
+        let session = doc
+        let filter = edit.filter
+        let id = pageID
+        session.filterForNew = filter
+        Task { await session.applyFilterToAll(filter, except: id) }
     }
 
     private func fitSize(_ image: CGSize, in box: CGSize) -> CGSize {

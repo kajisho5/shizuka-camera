@@ -70,22 +70,32 @@ final class DocumentSession {
     /// 撮ったあと、紙がこれ以上動くか見えなくなるまで次を撮らない（同じ紙を何度も撮らない）
     static let rearmDistance = 0.08
 
+    /// 紙をこれより長く見失ったら、替えたとみなして次を撮れるようにする（秒）。手が一瞬よぎっただけでは同じ紙を撮り直さない
+    static let lostDuration = 0.4
+
     private var stillSince: Date?
     private var lastQuad: DocQuad?
+    /// 紙を見失った時刻（見えているあいだは nil）
+    private var lostSince: Date?
     /// 撮った時の四隅（ここから大きく動くまで次を撮らない）
     private var capturedQuad: DocQuad?
     /// 自動で撮るべき時に呼ぶ
     var onAutoCapture: (() -> Void)?
 
-    /// 検出の結果を受け取る。auto なら、止まったと判定した瞬間に撮る
+    /// 検出の結果を受け取る。auto なら、止まったと判定した瞬間に撮る。
+    /// 見つからない（nil）は、見失ったときに 1 回だけ届く
     func update(_ q: DocQuad?, auto: Bool, canCapture: Bool) {
-        quad = q
+        if quad != q { quad = q }
         guard let q else {
             stillSince = nil
             lastQuad = nil
             waiting = false
-            capturedQuad = nil
+            if lostSince == nil { lostSince = Date() }
             return
+        }
+        if let lost = lostSince {
+            if Date().timeIntervalSince(lost) >= Self.lostDuration { capturedQuad = nil }
+            lostSince = nil
         }
         if let c = capturedQuad {
             if q.distance(to: c) > Self.rearmDistance { capturedQuad = nil } else {
@@ -124,32 +134,49 @@ final class DocumentSession {
         stillSince = nil
         lastQuad = nil
         capturedQuad = nil
+        lostSince = nil
     }
 
-    /// シャッターを押したときに呼ぶ。返した番号を add か cancelShot に渡す
-    func beginShot() -> Int {
+    /// 撮り始めた 1 枚。押したときのまとめと、撮り直すページを覚えておく
+    /// （仕上げのあいだに閉じた・撮り直しを始めた・やめたときに、別のページと入れ替えないため）
+    struct Shot {
+        fileprivate let generation: Int
+        fileprivate let retake: UUID?
+    }
+
+    /// 撮り直しの 1 枚を撮っているところ。終わるまで次を撮らない（2 枚目が余分なページにならないように）
+    private(set) var retaking = false
+
+    /// シャッターを押したときに呼ぶ。返したものを add か cancelShot に渡す
+    func beginShot() -> Shot {
         processing += 1
-        return generation
+        if retakeID != nil { retaking = true }
+        return Shot(generation: generation, retake: retakeID)
     }
 
     /// 撮れなかったとき
-    func cancelShot() {
+    func cancelShot(_ shot: Shot) {
+        end(shot)
+    }
+
+    private func end(_ shot: Shot) {
         processing -= 1
+        if shot.retake != nil { retaking = false }
     }
 
     /// 撮った写真を補正してページに足す。保存用の JPEG も返す。
     /// 撮っているあいだにまとめを閉じていたら、ページには足さずに返す（写真アプリには保存する。S-05 の「破棄」の説明どおり）
-    /// 撮り直しのとき（retakeID）は、そのページと入れ替える（F67）
-    func add(photoData: Data, fallback: DocQuad?, shot: Int, location: CLLocation? = nil) async -> DocPage? {
-        defer { processing -= 1 }
+    /// 撮り直しのとき（shot.retake）は、そのページと入れ替える（F67）。途中で撮り直しをやめていたら、ふつうのページとして足す
+    func add(photoData: Data, fallback: DocQuad?, shot: Shot, location: CLLocation? = nil) async -> DocPage? {
+        defer { end(shot) }
         let filter = filterForNew
         let result = await Task.detached(priority: .userInitiated) { Self.correct(photoData, fallback: fallback, filter: filter) }.value
         guard let result else { return nil }
         var page = DocPage(image: result.image, jpeg: result.jpeg, original: photoData, detected: result.detected,
                            edit: result.edit)
         page.location = location
-        if shot == generation {
-            if let target = retakeID, let i = pages.firstIndex(where: { $0.id == target }) {
+        if shot.generation == generation {
+            if let target = shot.retake, target == retakeID, let i = pages.firstIndex(where: { $0.id == target }) {
                 pages[i] = page
                 retakeID = nil
                 retakeFinished += 1
@@ -196,10 +223,10 @@ final class DocumentSession {
         }
     }
 
-    /// 同じ仕上げをすべてのページと、これから撮るページに当てる（F67）
-    func applyFilterToAll(_ filter: DocFilter) async {
+    /// 同じ仕上げをすべてのページと、これから撮るページに当てる（F67）。except は当てないページ（撮り直すページ）
+    func applyFilterToAll(_ filter: DocFilter, except: UUID? = nil) async {
         filterForNew = filter
-        for id in pages.map(\.id) {
+        for id in pages.map(\.id) where id != except {
             guard let page = pages.first(where: { $0.id == id }), page.edit.filter != filter else { continue }
             var edit = page.edit
             edit.filter = filter

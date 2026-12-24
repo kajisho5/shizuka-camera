@@ -237,7 +237,7 @@ struct CameraScreen: View {
         .fullScreenCover(isPresented: $showViewer, onDismiss: {
             Task { await model.loadLatestThumbnail() }
         }) {
-            ViewerScreen(library: model.library, host: model.host)
+            ViewerScreen(library: model.library, host: model.host, finishing: model.finishing)
         }
         .onChange(of: model.wantsSettings, initial: true) { _, want in
             // ロック中の拡張から「設定」でアプリを開いたとき
@@ -273,7 +273,8 @@ struct CameraScreen: View {
         .onChange(of: model.location.status) { _, _ in model.syncLocation() }
         // 数値の帯（DESIGN.md の案 B）。帯を出すあいだだけ値を読む
         .onChange(of: settings.numbers || model.proActive, initial: true) { _, on in model.setNumbers(on) }
-        .onChange(of: settings.level, initial: true) { _, on in
+        // 水準器は、画面に出しているあいだだけ傾きを読む（出していないのに震えたり、電池を使ったりしない）
+        .onChange(of: levelShown && !(showSettings || showViewer || showDocs), initial: true) { _, on in
             level.setLevel(on)
         }
         // 長時間露光（F43）は、端末が止まっているかを見る（水準器を出していなくても）
@@ -538,7 +539,7 @@ struct CameraScreen: View {
                 if isDocument {
                     DocQuadLayer(doc: model.doc, size: size)
                 }
-                if settings.level && !isDocument && !magnify && !panoramaShown {
+                if levelShown {
                     // 傾きは毎秒 30 回変わるので、小さな部品の中で読む（カメラ画面の全体を作り直さない。C4）
                     LevelReader(level: level) { l in
                         if !l.flat {
@@ -794,6 +795,9 @@ struct CameraScreen: View {
     /// パノラマ（F45）の帯をプレビューの真ん中に出している
     private var panoramaShown: Bool { model.panoramaActive || (model.panoramaOn && model.cam.running) }
 
+    /// 水準器をプレビューに出しているか（書類・拡大表示・パノラマでは出さない）
+    private var levelShown: Bool { settings.level && !isDocument && !magnify && !panoramaShown }
+
     /// 数値の帯を出すか。書類と前後同時撮影では出さない（同時撮影は小窓と重なるため。値も 1 台分しか読めない）
     /// プロのあいだは常に出す（設定の「数値を表示」はおまかせのときだけ効く。docs/06 §7.3）
     private var showsNumbers: Bool { (settings.numbers || model.proActive) && !isDocument && !model.dualRunning && model.cam.running }
@@ -811,7 +815,7 @@ struct CameraScreen: View {
         LevelReader(level: level) { l in
             NumbersBottomBand(remaining: model.remainingText, battery: model.batteryText,
                               // 角度の数字は、傾いているあいだだけ（水平のときは出さない。B4）
-                              angle: settings.level && !l.flat && !l.isLevel ? l.angle : nil,
+                              angle: levelShown && !l.flat && !l.isLevel ? l.angle : nil,
                               audio: isVideo && model.proActive ? model.audioLevels : nil,
                               ppm: settings.audioMeter == .ppm, reference: Float(settings.audioReference))
         }

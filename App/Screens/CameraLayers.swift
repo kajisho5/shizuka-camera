@@ -152,8 +152,10 @@ struct LevelHaptics: View {
     var body: some View {
         Color.clear
             .onChange(of: model.level.isLevel) { _, now in
-                // 録画中は震わせない（マイクに振動の音が入らないように。S3）
-                if now && settings.haptic && !model.cam.recording { UISelectionFeedbackGenerator().selectionChanged() }
+                // 録画中は震わせない（マイクに振動の音が入らないように。S3）。
+                // 夜・長時間露光・パノラマでコマを集めているあいだも震わせない（ぶれないように）
+                guard now, settings.haptic, !model.cam.recording, model.nightProgress == nil, model.panoramaStatus == nil else { return }
+                UISelectionFeedbackGenerator().selectionChanged()
             }
     }
 }

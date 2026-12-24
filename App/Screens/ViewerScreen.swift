@@ -1,7 +1,6 @@
 import AVKit
 import Photos
 import SwiftUI
-import UniformTypeIdentifiers
 import VisionKit
 
 /// S-06 ビューア。アルバム「Sotto」の写真とビデオを見返す・共有する・消す（F11）。
@@ -9,6 +8,8 @@ import VisionKit
 struct ViewerScreen: View {
     let library: PhotoLibrary
     let host: HostActions
+    /// 仕上げ・保存の途中の写真とビデオの数。撮ってすぐ開いたときは、終わるたびに一覧へ足す
+    let finishing: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var status: PHAuthorizationStatus = .notDetermined
@@ -17,6 +18,8 @@ struct ViewerScreen: View {
     @State private var deleted: Set<String> = []
     @State private var selection: String?
     @State private var loaded = false
+    /// 一覧を読み始めた回数（先に読み始めた古い一覧が、あとから届いて上書きしないように）
+    @State private var reads = 0
     @State private var shareItem: ShareFile?
     /// 共有のために一時フォルダに書き出したファイル（共有のシートを閉じたら消す）
     @State private var sharedFile: URL?
@@ -64,6 +67,10 @@ struct ViewerScreen: View {
             status = library.readWriteStatus
             Task { await reload() }
         }
+        .onChange(of: finishing) { old, now in
+            guard now < old, status == .authorized || status == .limited else { return }
+            Task { await reload(follow: true) }
+        }
         .sheet(item: $shareItem, onDismiss: removeSharedFile) { item in
             ShareSheet(items: [item.url])
         }
@@ -94,6 +101,14 @@ struct ViewerScreen: View {
                        button: "設定アプリを開く") {
                 host.openSystemSettings()
             }
+        } else if assets.isEmpty, finishing > 0 {
+            VStack(spacing: 14) {
+                ProgressView()
+                Text("撮ったものを保存しています")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if assets.isEmpty {
             emptyState(title: host.locked ? "今回撮った写真はまだありません" : "まだ写真はありません",
                        body: host.locked ? "ロック中は、今回撮った写真とビデオだけがここに出ます。"
@@ -128,6 +143,15 @@ struct ViewerScreen: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 // 押せる幅はどれも 44pt（見た目の幅は選んでいないものが 34pt）。すき間は 44pt の枠の余りで取る
                 LazyHStack(spacing: 2) {
+                    if finishing > 0 {
+                        // まだ一覧に無い写真・ビデオの場所（新しいものは左に入る）
+                        ProgressView()
+                            .frame(width: 34, height: 44)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color(.secondarySystemBackground)))
+                            .frame(width: 44, height: 44)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("保存中、\(finishing) 件")
+                    }
                     ForEach(assets, id: \.localIdentifier) { a in
                         let on = a.localIdentifier == shown
                         Button {
@@ -241,19 +265,26 @@ struct ViewerScreen: View {
         // ロック中は許可を尋ねず、今の許可のまま今回撮った分を見せる（F10）
         status = host.locked ? library.readWriteStatus : await library.requestReadWrite()
         await reload()
-        loaded = true
     }
 
-    private func reload() async {
+    /// follow：いちばん新しい 1 枚を見ているなら、新しく入った 1 枚へ移る（撮ってすぐ開いたとき）
+    private func reload(follow: Bool = false) async {
+        reads += 1
+        let mine = reads
         // 枚数が多いと並べるのに時間がかかるので、開く動きを止めないように別のスレッドで読む
         let library = library
         let list = await Task.detached(priority: .userInitiated) { library.albumAssets() }.value
+        guard mine == reads else { return }
+        let atNewest = selection == assets.first?.localIdentifier
         // 出していた写真が無くなったら、同じ位置の次の写真を出す
         let index = assets.firstIndex { $0.localIdentifier == selection } ?? 0
         assets = deleted.isEmpty ? list : list.filter { !deleted.contains($0.localIdentifier) }
-        if selection == nil || !assets.contains(where: { $0.localIdentifier == selection }) {
+        if follow && atNewest {
+            selection = assets.first?.localIdentifier
+        } else if selection == nil || !assets.contains(where: { $0.localIdentifier == selection }) {
             selection = assets.isEmpty ? nil : assets[min(index, assets.count - 1)].localIdentifier
         }
+        loaded = true
     }
 
     private func deleteCurrent() async {
@@ -271,33 +302,13 @@ struct ViewerScreen: View {
         guard let a = current, !sharing else { return }
         sharing = true
         defer { sharing = false }
-        if a.mediaType == .video {
-            if let url = await library.exportVideo(a) {
-                sharedFile = url
-                shareItem = ShareFile(url: url)
-            } else {
-                shareFailed = true
-            }
-            return
-        }
-        guard let original = await library.originalData(for: a) else {
+        // 書き出せないときは共有せずに知らせる（iPhone に読み込まれていない・容量不足など）
+        guard let url = await (a.mediaType == .video ? library.exportVideo(a) : library.exportPhoto(a)) else {
             shareFailed = true
             return
         }
-        // 拡張子は読めたデータの形式に合わせる（編集した写真は元のファイルが HEIF でも JPEG で届くことがある）
-        let file = PHAssetResource.assetResources(for: a).first?.filename ?? "photo.heic"
-        var url = FileManager.default.temporaryDirectory.appendingPathComponent(file)
-        if let ext = original.uti.flatMap({ UTType($0)?.preferredFilenameExtension }) {
-            url = url.deletingPathExtension().appendingPathExtension(ext)
-        }
-        do {
-            try original.data.write(to: url, options: .atomic)
-            sharedFile = url
-            shareItem = ShareFile(url: url)
-        } catch {
-            // 書き出せないときは共有せずに知らせる（一時ファイルの容量不足など）
-            shareFailed = true
-        }
+        sharedFile = url
+        shareItem = ShareFile(url: url)
     }
 
     /// 共有のシートを閉じたら、書き出した控えを消す（写真アプリに元があるので、残しておく理由がない）
@@ -355,7 +366,12 @@ private struct AssetImage: View {
     @State private var detail: UIImage?
     /// 拡大したので細かい画像を読んだか（2 回読まないため）
     @State private var detailed = false
+    /// 元の写真が iPhone に無い（iCloud にある）ので、残っている小さな画像を出している
+    @State private var rough = false
     @State private var zoomControl = ZoomControl()
+
+    /// 画面いっぱいに出すのに足りる大きさ（3 倍の画面の 440×956pt）
+    private static let screenSize = CGSize(width: 1320, height: 2868)
 
     var body: some View {
         ZStack {
@@ -371,8 +387,21 @@ private struct AssetImage: View {
                 Rectangle().fill(Color(.secondarySystemBackground))
             }
         }
+        .overlay(alignment: .bottom) {
+            if rough {
+                Text("元の写真は、この iPhone に読み込まれていません。写真アプリで開くと読み込まれます")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.7)))
+                    .padding(16)
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityElement()
-        .accessibilityLabel("写真")
+        .accessibilityLabel(rough ? "写真。元の写真は、この iPhone に読み込まれていません" : "写真")
         .accessibilityHint("2 本指で広げると拡大します")
         // VoiceOver の拡大・縮小（2 倍ずつ）
         .accessibilityZoomAction { action in
@@ -381,15 +410,31 @@ private struct AssetImage: View {
         .task(id: asset.localIdentifier) {
             detailed = false
             detail = nil
-            // 画面いっぱいに出すのに足りる大きさ（3 倍の画面の 440×956pt）
-            image = await library.displayImage(for: asset, size: CGSize(width: 1320, height: 2868))
+            await load()
         }
         .onChange(of: active) { _, now in
-            // 離れたページは等倍に戻る（ZoomableImage）ので、細かい画像も手放す（48MP を何枚も持つとメモリを使いすぎる）
-            guard !now else { return }
-            detailed = false
-            detail = nil
+            guard now else {
+                // 離れたページは等倍に戻る（ZoomableImage）ので、細かい画像も手放す（48MP を何枚も持つとメモリを使いすぎる）
+                detailed = false
+                detail = nil
+                return
+            }
+            // めくっているあいだに読むのをやめていたら、見えたところで読む
+            if image == nil { Task { await load() } }
         }
+    }
+
+    private func load() async {
+        if let full = await library.displayImage(for: asset, size: Self.screenSize) {
+            image = full
+            rough = false
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let small = await library.roughImage(for: asset, size: Self.screenSize)
+        guard !Task.isCancelled else { return }
+        image = small
+        rough = true
     }
 
     /// 拡大したときだけ、細かい画像を読み直す。長い辺は 6000 まで（48MP をそのまま開くとメモリを使いすぎるため）
@@ -397,7 +442,11 @@ private struct AssetImage: View {
         let w = Double(asset.pixelWidth), h = Double(asset.pixelHeight)
         guard w > 0, h > 0 else { return }
         let scale = min(1, 6000 / max(w, h))
-        guard let big = await library.displayImage(for: asset, size: CGSize(width: w * scale, height: h * scale)) else { return }
+        guard let big = await library.displayImage(for: asset, size: CGSize(width: w * scale, height: h * scale)) else {
+            // 読めなかった：次に拡大したときに、もう一度試す
+            detailed = false
+            return
+        }
         // 読んでいるあいだにページを離れたら使わない
         guard detailed else { return }
         detail = big
@@ -425,6 +474,8 @@ private struct AssetVideo: View {
     @State private var poster: UIImage?
     @State private var player: AVPlayer?
     @State private var failed = false
+    /// 再生を押して、読み終わるのを待っている（待つあいだにほかのページへ移ったら再生しない）
+    @State private var wantsPlay = false
 
     var body: some View {
         ZStack {
@@ -460,16 +511,32 @@ private struct AssetVideo: View {
             }
         }
         .task(id: asset.localIdentifier) {
-            poster = await library.displayImage(for: asset, size: CGSize(width: 1320, height: 2868))
+            await loadPoster()
         }
         .onChange(of: active) { _, now in
-            if !now { player?.pause() }
+            if !now { pause() } else if poster == nil { Task { await loadPoster() } }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear { pause() }
+    }
+
+    private func loadPoster() async {
+        let size = CGSize(width: 1320, height: 2868)
+        var found = await library.displayImage(for: asset, size: size)
+        if found == nil, !Task.isCancelled { found = await library.roughImage(for: asset, size: size) }
+        if let found { poster = found }
+    }
+
+    private func pause() {
+        wantsPlay = false
+        player?.pause()
     }
 
     private func play() async {
-        guard let item = await library.playerItem(for: asset) else {
+        wantsPlay = true
+        let item = await library.playerItem(for: asset)
+        guard wantsPlay else { return }
+        wantsPlay = false
+        guard let item else {
             failed = true
             return
         }
@@ -641,7 +708,7 @@ private struct AssetThumb: View {
             if let image { Image(uiImage: image).resizable().scaledToFill() }
         }
         .task(id: asset.localIdentifier) {
-            image = await library.thumbnail(for: asset, size: CGSize(width: 120, height: 120))
+            if let found = await library.thumbnail(for: asset, size: CGSize(width: 120, height: 120)) { image = found }
         }
     }
 }
@@ -654,7 +721,7 @@ private struct InfoSheet: View {
         NavigationStack {
             List {
                 LabeledContent("日時", value: ViewerScreen.dayText(asset.creationDate) + " " + ViewerScreen.clock(asset.creationDate))
-                LabeledContent("画像サイズ", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                LabeledContent(asset.mediaType == .video ? "解像度" : "画像サイズ", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
                 if asset.mediaType == .video {
                     LabeledContent("長さ", value: ViewerScreen.durationText(asset.duration))
                 }

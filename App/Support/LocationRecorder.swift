@@ -7,8 +7,8 @@ import Observation
 @Observable
 final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     private(set) var status: CLAuthorizationStatus
-    /// 直近に届いた場所
-    private var latest: CLLocation?
+    /// 直近に届いた場所（画面には出さないので観察しない）
+    @ObservationIgnored private var latest: CLLocation?
     @ObservationIgnored private let manager = CLLocationManager()
     /// 場所を追ってほしいか（設定がオンで、カメラが動いている）
     @ObservationIgnored private var wanted = false
@@ -22,7 +22,9 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         // 撮影場所として十分な細かさ。いちばん細かい設定より電池を使わない
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-        manager.distanceFilter = 10
+        // 動いていなくても届くようにする（動いた距離で間引かない・途中で休ませない）。間引くと、同じ場所で撮り続けたときに
+        // 最後の値が 2 分より古くなって、場所が付かなくなる。追うのはカメラが動いているあいだだけ
+        manager.pausesLocationUpdatesAutomatically = false
     }
 
     /// まだ決まっていなければ、使っている間の許可を求める（システムのダイアログ）

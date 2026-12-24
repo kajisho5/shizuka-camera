@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 
 // プロの追加（F33〜F36。docs/06 §3.5・design-spec §10）の、カメラ画面の状態と操作
 extension CameraModel {
@@ -105,7 +106,7 @@ extension CameraModel {
     /// プロのふつうのビデオを録り終えたとき（F35）：プロキシを作り、ファイル名を付けて保存先に入れ、テイクを進める。
     /// reason は録画を止めた理由（保存できなかったときの知らせの前に添える）。
     /// 保存できたかと、保存できたときの知らせに添える文（プロキシを作れなかった、など）を返す
-    func finishProTake(_ url: URL, seconds: Double, reason: String?) async -> (saved: Bool, notes: [String]) {
+    func finishProTake(_ url: URL, seconds: Double, reason: String?, location place: CLLocation?) async -> (saved: Bool, notes: [String]) {
         var notes: [String] = []
         let name = takeFileName(url)
         let slateName = "シーン \(settings.slate.scene)・テイク \(settings.slate.take)"
@@ -125,7 +126,7 @@ extension CameraModel {
         do {
             switch settings.videoDestination {
             case .photos:
-                assetID = try await library.saveVideo(url, location: shotLocation, filename: name)
+                assetID = try await library.saveVideo(url, location: place, filename: name)
             case .files:
                 savedName = try VideoFiles.move(url, name: name).lastPathComponent
                 show(notice: "ファイルアプリの「Sotto」に保存しました（\(savedName)）", seconds: 5)

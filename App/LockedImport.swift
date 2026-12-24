@@ -86,7 +86,7 @@ enum LockedImport {
                         // 拡張が書き終える前に終わらされたビデオは読めない。何度やり直しても入らないので、
                         // ファイルアプリの「保存できなかったビデオ」へ移す（L7）
                         if !(await playable(file)) {
-                            _ = try VideoFiles.moveTo(file, folder: PhotoLibrary.rescueFolder, name: file.lastPathComponent)
+                            _ = try VideoFiles.moveTo(file, folder: PhotoLibrary.rescueFolder, name: VideoFiles.defaultName(for: file))
                             out.unreadable += 1
                             continue
                         }

@@ -118,6 +118,12 @@ final class CameraModel {
     // ビデオ（F2）
     /// 録り始めた時刻（経過時間の表示に使う）。録画中でなければ nil
     private(set) var recordStart: Date?
+    /// 録り始めたときの場所。録画中に画面を離れると場所を追うのをやめるので、保存のときに読み直さず、これを使う
+    @ObservationIgnored private var recordLocation: CLLocation?
+    /// 保存している途中のビデオの数（ビューアが、終わったら読み直すのに使う）
+    private(set) var savingVideos = 0
+    /// 仕上げ・保存の途中の写真とビデオの数
+    var finishing: Int { inFlight + savingVideos }
     /// 録画を止める操作をして、終わるのを待っているあいだ true（recordBusy を戻す目安）
     @ObservationIgnored private var stoppingRecording = false
     /// 録画を一時停止した時刻（F58。止めていなければ nil）。再開したら、止めていた長さだけ recordStart を後ろへずらす
@@ -1224,6 +1230,9 @@ final class CameraModel {
             return
         }
         settings.mic = c.id
+        // 録音の設定にするのはビデオのあいだだけ。写真などで選んだときは、選べると確かめたところで戻す
+        // （戻さないと、ほかのアプリの音楽が止まったままになる。ビデオに入ると restoreMic が当て直す）
+        if settings.mode != .video { _ = MicRouter.release() }
         // 外付けのマイクどうしの差し替えは構成に表れないので、いつも組み直す
         applyConfig(always: true)
     }
@@ -1259,10 +1268,12 @@ final class CameraModel {
         library.lockedStore = lockedStore
         // 同時をやめる途中でアプリが終わっていたら、入れる前の撮り方に戻す
         if !settings.dualPhoto { restoreBeforeDual() }
-        // 前に落ちたときなどに一時フォルダに残った録画を、ファイルアプリへ移す（L12）。起動したばかりで録画はしていない
+        // 前に落ちたときなどに一時フォルダに残った録画を、ファイルアプリへ移す（L12）。
+        // 起動してすぐに録り始めた分を取り上げないように、起動より前に作られたものだけにする
         if !host.locked {
+            let launched = Date()
             Task.detached(priority: .utility) { [weak self] in
-                let n = CameraModel.rescueStaleRecordings()
+                let n = CameraModel.rescueStaleRecordings(before: launched)
                 guard n > 0 else { return }
                 await self?.show(notice: "保存できなかったビデオ \(n) 本を、ファイルアプリの「Sotto」に移しました", seconds: 8)
             }
@@ -1290,7 +1301,7 @@ final class CameraModel {
         engine.onDocument = { [weak self] q in
             guard let self else { return }
             self.doc.update(q, auto: self.settings.docAuto && self.settings.mode == .document && !self.reviewingDocument,
-                            canCapture: self.shutterEnabled)
+                            canCapture: self.shutterEnabled && !self.doc.retaking)
         }
         engine.onQR = { [weak self] code in
             self?.qrSeen(code)
@@ -1397,6 +1408,8 @@ final class CameraModel {
                 recordPausedAt = nil
             }
         }
+        // カメラがピントと明るさを自動に戻したら（被写体が大きく変わった・組み直した）、タップした所の枠も外す
+        if s.focusResets != cam.focusResets, focusPoint != nil { focusPoint = nil }
         let wasRecording = cam.recording
         replaceCam(s)
         if wasRecording && !s.recording { flushAnnouncements() }
@@ -1750,7 +1763,8 @@ final class CameraModel {
 
     func shutterPressed() {
         if settings.mode == .document {
-            guard shutterEnabled else { return }
+            // 撮り直しの 1 枚を仕上げているあいだは、次を撮らない（終わるとまとめが開く）
+            guard shutterEnabled, !doc.retaking else { return }
             doc.markCaptured()
             takeDocument()
             return
@@ -2439,7 +2453,7 @@ final class CameraModel {
                     self.inFlight -= 1
                 }
             case .failure(let text):
-                self.doc.cancelShot()
+                self.doc.cancelShot(shot)
                 self.inFlight -= 1
                 self.show(failure: text)
             }
@@ -2621,6 +2635,7 @@ final class CameraModel {
         start({ [weak self] in
             guard let self else { return }
             self.recordStart = Date()
+            self.recordLocation = self.shotLocation
             self.takeStartTimecode = self.currentTimecodeSeconds(at: Date())
             self.recordBusy = false
             if self.settings.haptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
@@ -2679,6 +2694,11 @@ final class CameraModel {
         autoStillTask = nil
         spaceTask?.cancel()
         spaceTask = nil
+        savingVideos += 1
+        defer { savingVideos -= 1 }
+        // 録り始めにまだ分からなかったときは、いまの場所を付ける
+        let place = recordLocation ?? shotLocation
+        recordLocation = nil
         // 一時停止のまま止めたときは、止めていたあいだを数えない（F58）
         let takeSeconds = recordStart.map { (recordPausedAt ?? Date()).timeIntervalSince($0) } ?? 0
         recordStart = nil
@@ -2709,10 +2729,10 @@ final class CameraModel {
             var extra: [String] = []
             if proVideo && !dualRunning {
                 // プロの通常のビデオ（F35）：ファイル名・保存先・プロキシ・スレート
-                (saved, extra) = await finishProTake(url, seconds: takeSeconds, reason: note)
+                (saved, extra) = await finishProTake(url, seconds: takeSeconds, reason: note, location: place)
             } else {
                 do {
-                    try await library.saveVideo(url, location: shotLocation)
+                    try await library.saveVideo(url, location: place)
                     saved = true
                 } catch {
                     saveFailed(error, reason: note)
@@ -2894,19 +2914,22 @@ final class CameraModel {
     /// 空き容量を読み直す間隔（秒）
     static let freeSpaceInterval = 10.0
 
-    /// 一時フォルダに残った録画（shizuka-*.mov）を「保存できなかったビデオ」へ移す。中身が空のものは消す。移した数を返す（L12）
-    nonisolated private static func rescueStaleRecordings() -> Int {
+    /// 一時フォルダに残った、起動より前の録画（shizuka-*.mov）を「保存できなかったビデオ」へ移す。中身が空のものは消す。
+    /// 移した数を返す（L12）
+    nonisolated private static func rescueStaleRecordings(before launched: Date) -> Int {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
-        let files = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .creationDateKey]
+        let files = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: Array(keys))) ?? []
         var moved = 0
         for url in files where url.lastPathComponent.hasPrefix("shizuka-") && url.pathExtension == "mov" {
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-            if size == 0 {
+            let info = try? url.resourceValues(forKeys: keys)
+            if let made = info?.creationDate, made >= launched { continue }
+            if (info?.fileSize ?? 0) == 0 {
                 try? fm.removeItem(at: url)
                 continue
             }
-            if (try? VideoFiles.moveTo(url, folder: "保存できなかったビデオ", name: url.lastPathComponent)) != nil { moved += 1 }
+            if (try? VideoFiles.moveTo(url, folder: PhotoLibrary.rescueFolder, name: VideoFiles.defaultName(for: url))) != nil { moved += 1 }
         }
         return moved
     }
@@ -3306,7 +3329,8 @@ final class CameraModel {
             show(notice: settings.front ? "パノラマは背面カメラだけで撮れます。前では通常の写真になります" : "パノラマに戻りました")
         }
         beginSwitch(flip: true)
-        engine.switchCamera(number: ask(config))
+        let c = config
+        engine.switchCamera(to: c, number: ask(c))
     }
 
     // MARK: - 切り替えの見せ方

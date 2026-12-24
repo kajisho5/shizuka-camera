@@ -84,6 +84,8 @@ struct CameraState: Equatable {
     var torchOn = false
     var locked = false
     var exposureBias: Float = 0
+    /// ピントと明るさを中央の自動に戻した回数（増えたら、画面はタップした所の枠を外す）
+    var focusResets = 0
     var minBias: Float = -2
     var maxBias: Float = 2
 
@@ -1864,7 +1866,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // 縦持ちの向きでフレームを受け取る（検出した四隅をそのままプレビューと写真に重ねられる）
             let upright = conn.isVideoRotationAngleSupported(uprightAngle)
             if upright { conn.videoRotationAngle = uprightAngle }
-            detector.frameIsUpright = upright
+            detector.setUpright(upright)
         }
 
         state.nightReady = wantNight && session.outputs.contains(night.output) && night.output.connection(with: .video) != nil
@@ -2358,14 +2360,15 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - 前面／背面
 
-    func switchCamera(number: Int) {
+    /// 前面と背面を切り替える。c は切り替えたあとの構成（前にここへ届いた構成の前後だけを変えると、
+    /// そのあとに変えた撮り方が抜けることがある）
+    func switchCamera(to c: CaptureConfig, number: Int) {
         queue.async {
-            guard var c = self.config, !self.isRecording else {
+            guard !self.isRecording else {
                 self.state.built = .init(number: number, config: nil)
                 self.publish()
                 return
             }
-            c.front = !self.state.front
             self.config = c
             self.wantTorch = false
             self.reconfigure(c, zoom: 1)
@@ -2660,6 +2663,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             device.unlockForConfiguration()
             state.locked = false
             state.exposureBias = 0
+            state.focusResets += 1
             focusPoint = nil
             pushLiveFocus()
         } catch {}
@@ -2748,6 +2752,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if session.outputs.contains(metadataOutput), config?.tracking != true, !cinematic {
             for conn in metadataOutput.connections where conn.isEnabled == paused { conn.isEnabled = !paused }
         }
+        detector.setHot(paused)
     }
 
     private func observeRuntimeErrors() {
@@ -2772,6 +2777,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 // アプリがカメラを使っているときは 1 回だけ動かし直す（メディアの仕組みの作り直し、それ以外のエラーとも）
                 if self.wantsRunning, !self.session.isRunning {
                     self.session.startRunning()
+                    self.relight()
                 }
                 self.state.running = self.session.isRunning
                 // 作り直し以外のエラーで動かし直せなかったときは、理由を画面に出す（L4）
@@ -2798,6 +2804,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 if self.lutRecording { self.lut.stopRecording(note: Self.interruptedNote) }
                 if self.timelapseRecording { self.timelapse.stop(note: Self.interruptedNote) }
                 self.state.running = false
+                self.state.torchOn = false
                 self.state.interruption = why
                 self.publish()
             }
@@ -2809,6 +2816,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.queue.async {
                 // ふつうはセッションが自分で動き直す。動いていなければ、アプリがカメラを使っているときだけ動かし直す
                 if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
+                self.relight()
                 self.state.running = self.session.isRunning
                 self.state.interruption = nil
                 self.publish()
@@ -2858,6 +2866,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let result = self.state.torchOn
             Task { @MainActor in done(result) }
         }
+    }
+
+    /// カメラが止まるとライトも消えるので、動き直したら点け直す（キューの上で）
+    private func relight() {
+        if wantTorch, session.isRunning { applyTorch(true) }
     }
 
     private func applyTorch(_ on: Bool) {
@@ -4497,19 +4510,35 @@ private final class BracketProcessor: NSObject, AVCapturePhotoCaptureDelegate {
 private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "shizuka.document.detect")
     var onQuad: (@MainActor (DocQuad?) -> Void)?
+    // 下の値はどれもこのキューだけで使う
     /// フレームが縦持ちの向きに回してあるか（回せないときは Vision に向きを伝える）
-    var frameIsUpright = true
-    /// 検出の間隔（秒）
-    static let interval = 0.12
+    private var frameIsUpright = true
+    /// 検出の間隔（秒）。端末が熱いあいだは、間をあけて軽くする
+    private var interval = DocumentDetector.normalInterval
+    private static let normalInterval = 0.12
+    private static let hotInterval = 0.3
     private var last = Date.distantPast
+    /// 最後に「見つからない」と知らせた（見つかるまで、もう知らせない）
+    private var lost = false
 
     func reset() {
-        queue.async { self.last = .distantPast }
+        queue.async {
+            self.last = .distantPast
+            self.lost = false
+        }
+    }
+
+    func setUpright(_ on: Bool) {
+        queue.async { self.frameIsUpright = on }
+    }
+
+    func setHot(_ on: Bool) {
+        queue.async { self.interval = on ? Self.hotInterval : Self.normalInterval }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = Date()
-        guard now.timeIntervalSince(last) >= Self.interval, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard now.timeIntervalSince(last) >= interval, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         last = now
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 1
@@ -4522,6 +4551,8 @@ private final class DocumentDetector: NSObject, AVCaptureVideoDataOutputSampleBu
         if (try? handler.perform([request])) != nil, let o = request.results?.first {
             quad = DocQuad(topLeft: o.topLeft, topRight: o.topRight, bottomRight: o.bottomRight, bottomLeft: o.bottomLeft)
         }
+        if quad == nil, lost { return }
+        lost = quad == nil
         let cb = onQuad
         Task { @MainActor in cb?(quad) }
     }

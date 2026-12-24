@@ -274,7 +274,8 @@ struct DocumentReviewScreen: View {
     }
 
     private func close() {
-        if doc.exported || doc.pages.isEmpty {
+        // 仕上げている途中のページがあれば、PDF にしたあとでも確かめる（そのページは PDF に入っていない）
+        if doc.processing == 0, doc.exported || doc.pages.isEmpty {
             finish()
         } else {
             confirmDiscard = true

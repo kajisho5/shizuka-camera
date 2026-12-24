@@ -2,6 +2,7 @@ import AVFoundation
 import CoreLocation
 import Photos
 import UIKit
+import UniformTypeIdentifiers
 
 /// 写真アプリへの保存と、ビューア用の一覧・削除（docs/01 §5 の Library、F11）。
 /// 写真・動画のアプリ内の複製は持たず、写真ライブラリを正とする。
@@ -186,7 +187,7 @@ final class PhotoLibrary: @unchecked Sendable {
             guard rescue, FileManager.default.fileExists(atPath: url.path) else { throw error }
             let notAllowed = (error as? SaveError)?.isNotAllowed ?? false
             do {
-                let name = filename ?? url.lastPathComponent
+                let name = filename ?? VideoFiles.defaultName(for: url)
                 // 許可がないときは「Sotto」の直下（保存先「ファイルアプリ」と同じ所）、ほかは「保存できなかったビデオ」へ
                 _ = try VideoFiles.moveTo(url, folder: notAllowed ? nil : Self.rescueFolder, name: name)
             } catch {
@@ -200,12 +201,13 @@ final class PhotoLibrary: @unchecked Sendable {
     private func addVideo(_ url: URL, location: CLLocation?, filename: String?) async throws -> String? {
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
+        let name = filename ?? VideoFiles.defaultName(for: url)
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let req = PHAssetCreationRequest.forAsset()
                 let opts = PHAssetResourceCreationOptions()
                 opts.shouldMoveFile = true
-                if let filename { opts.originalFilename = filename }
+                opts.originalFilename = name
                 req.addResource(with: .video, fileURL: url, options: opts)
                 if let location { req.location = location }
                 box.value = req.placeholderForCreatedAsset?.localIdentifier
@@ -273,11 +275,13 @@ final class PhotoLibrary: @unchecked Sendable {
     private func saveLocked(video url: URL, store: LockedStore) async throws {
         if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized || canReadWrite {
             let box = IDBox()
+            let name = VideoFiles.defaultName(for: url)
             do {
                 try await PHPhotoLibrary.shared().performChanges {
                     let req = PHAssetCreationRequest.forAsset()
                     let opts = PHAssetResourceCreationOptions()
                     opts.shouldMoveFile = true
+                    opts.originalFilename = name
                     req.addResource(with: .video, fileURL: url, options: opts)
                     box.value = req.placeholderForCreatedAsset?.localIdentifier
                 }
@@ -463,16 +467,71 @@ final class PhotoLibrary: @unchecked Sendable {
         await requestImage(asset, size: size, mode: .aspectFit)
     }
 
-    /// highQualityFormat は結果を 1 回だけ返すので、continuation を 1 回で閉じられる
-    private func requestImage(_ asset: PHAsset, size: CGSize, mode: PHImageContentMode) async -> UIImage? {
+    /// 元の写真が iCloud にあって displayImage で読めないときに、iPhone に残っている小さな画像を読む
+    func roughImage(for asset: PHAsset, size: CGSize) async -> UIImage? {
+        await requestImage(asset, size: size, mode: .aspectFit, delivery: .fastFormat)
+    }
+
+    /// highQualityFormat・fastFormat は結果を 1 回だけ返す。画面から外れた（タスクが取り消された）ら、読むのもやめる
+    private func requestImage(_ asset: PHAsset, size: CGSize, mode: PHImageContentMode,
+                              delivery: PHImageRequestOptionsDeliveryMode = .highQualityFormat) async -> UIImage? {
         let opts = PHImageRequestOptions()
-        opts.deliveryMode = .highQualityFormat
+        opts.deliveryMode = delivery
         opts.isNetworkAccessAllowed = false
         opts.resizeMode = .fast
-        return await withCheckedContinuation { cont in
-            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: mode, options: opts) { image, _ in
-                cont.resume(returning: image)
+        let request = ImageRequest()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                guard request.wait(cont) else { return }
+                request.started(PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: mode, options: opts) { image, _ in
+                    request.finish(image)
+                })
             }
+        } onCancel: {
+            request.cancel()
+        }
+    }
+
+    /// 画像の頼み 1 つ。届いたとき・取り消したときの、早いほうで 1 回だけ返す
+    private final class ImageRequest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cont: CheckedContinuation<UIImage?, Never>?
+        private var id: PHImageRequestID?
+        private var cancelled = false
+
+        /// 返す先を預かる。もう取り消されていれば、頼まずに返して false
+        func wait(_ c: CheckedContinuation<UIImage?, Never>) -> Bool {
+            let go = lock.withLock {
+                if !cancelled { cont = c }
+                return !cancelled
+            }
+            if !go { c.resume(returning: nil) }
+            return go
+        }
+
+        func started(_ id: PHImageRequestID) {
+            let late = lock.withLock {
+                self.id = id
+                return cancelled
+            }
+            if late { PHImageManager.default().cancelImageRequest(id) }
+        }
+
+        func finish(_ image: UIImage?) {
+            let c = lock.withLock {
+                defer { cont = nil }
+                return cont
+            }
+            c?.resume(returning: image)
+        }
+
+        func cancel() {
+            let id = lock.withLock {
+                cancelled = true
+                return self.id
+            }
+            if let id { PHImageManager.default().cancelImageRequest(id) }
+            finish(nil)
         }
     }
 
@@ -492,21 +551,41 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 共有用にビデオの元のファイルを一時フォルダに書き出す
     func exportVideo(_ asset: PHAsset) async -> URL? {
         let resources = PHAssetResource.assetResources(for: asset)
-        guard let res = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(res.filename ?? "video.mov")
-        try? FileManager.default.removeItem(at: url)
+        guard let res = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }),
+              let folder = try? VideoFiles.shareFolder() else { return nil }
+        let url = folder.appendingPathComponent(res.filename ?? "video.mov")
         let opts = PHAssetResourceRequestOptions()
         opts.isNetworkAccessAllowed = false
         do {
             try await PHAssetResourceManager.default().writeData(for: res, toFile: url, options: opts)
             return url
         } catch {
+            AppLog.error("共有するビデオを書き出す", error)
+            try? FileManager.default.removeItem(at: url)
             return nil
         }
     }
 
-    /// 共有用に元のデータと、その形式（UTI）を読む。編集した写真では元のファイルと形式が変わることがある
-    func originalData(for asset: PHAsset) async -> (data: Data, uti: String?)? {
+    /// 共有用に写真の元のデータを一時フォルダに書き出す。
+    /// 拡張子は読めたデータの形式に合わせる（編集した写真は元のファイルが HEIF でも JPEG で届くことがある）
+    func exportPhoto(_ asset: PHAsset) async -> URL? {
+        guard let original = await originalData(for: asset) else { return nil }
+        let file = PHAssetResource.assetResources(for: asset).first?.filename ?? "photo.heic"
+        do {
+            var url = try VideoFiles.shareFolder().appendingPathComponent(file)
+            if let ext = original.uti.flatMap({ UTType($0)?.preferredFilenameExtension }) {
+                url = url.deletingPathExtension().appendingPathExtension(ext)
+            }
+            try original.data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            AppLog.error("共有する写真を書き出す", error)
+            return nil
+        }
+    }
+
+    /// 元のデータと、その形式（UTI）を読む。編集した写真では元のファイルと形式が変わることがある
+    private func originalData(for asset: PHAsset) async -> (data: Data, uti: String?)? {
         let opts = PHImageRequestOptions()
         opts.isNetworkAccessAllowed = false
         opts.version = .current
