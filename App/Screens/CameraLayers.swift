@@ -247,7 +247,7 @@ private struct PanoramaGuide: View {
     }
 
     private var hint: String {
-        guard let status else { return "シャッターを押して、iPhone を右へ動かしてください" }
+        guard let status else { return "シャッターを押して、右へ動かしてください" }
         return status.warning ?? "止めずに、同じ速さで右へ動かしてください"
     }
 

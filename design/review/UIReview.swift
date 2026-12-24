@@ -44,7 +44,9 @@ final class UIReview: XCTestCase {
     }
 
     private func choose(_ app: XCUIApplication, _ button: String, _ name: String) {
-        app.buttons[button].tap()
+        let b = app.buttons[button]
+        XCTAssertTrue(b.wait(for: \.isHittable, toEqual: true, timeout: 5), "\(button) のボタンを押せない")
+        b.tap()
         let r = row(app, name)
         XCTAssertTrue(r.waitForExistence(timeout: 5), "\(name) の行が無い")
         r.tap()
@@ -56,9 +58,10 @@ final class UIReview: XCTestCase {
         (menu.exists ? menu : app.buttons[name]).tap()
     }
 
-    private func closeMenu(_ app: XCUIApplication) {
+    /// 一覧の外を押して閉じる。閉じ終わるまで（その行が消えるまで）待つ
+    private func closeMenu(_ app: XCUIApplication, with name: String) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)).tap()
-        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(row(app, name).wait(for: \.exists, toEqual: false, timeout: 5), "一覧が閉じない")
     }
 
     // MARK: - 案1：撮影方法のボタン
@@ -68,7 +71,7 @@ final class UIReview: XCTestCase {
         shot("1a-photo")
         app.buttons["撮影方法"].tap()
         shot("1b-menu")
-        closeMenu(app)
+        closeMenu(app, with: "ナイトモード")
         for (name, file) in [("連写", "1c-burst"), ("ナイトモード", "1d-night"), ("ベストショット", "1e-best"), ("長時間露光", "1f-long")] {
             choose(app, "撮影方法", name)
             shot(file, wait: 1.5)
@@ -76,22 +79,18 @@ final class UIReview: XCTestCase {
         // 長時間露光のあいだは、一覧に長さの行が付く
         app.buttons["撮影方法"].tap()
         shot("1g-long-menu")
-        closeMenu(app)
+        closeMenu(app, with: "ナイトモード")
         choose(app, "撮影方法", "1 枚")
         shot("1h-back")
         // ボタンが消えていない（「…」のメニューが選んだあとに消えた不具合と同じことが起きないか）
         XCTAssertTrue(app.buttons["撮影方法"].isHittable)
-        app.buttons["記録形式"].tap()
-        shot("1i-format-top", wait: 1.5)
-        app.swipeUp()
-        shot("1j-format-bottom")
     }
 
     func test2FrontAndPanorama() {
         var app = open(["camera.front": "YES"])
         app.buttons["撮影方法"].tap()
         shot("2a-front-menu")
-        closeMenu(app)
+        closeMenu(app, with: "ナイトモード")
         more(app, wide: "ライト")
         shot("2b-front-more")
         app = open(["camera.panorama": "YES"])
@@ -156,5 +155,29 @@ final class UIReview: XCTestCase {
         shot("5e-video")
         _ = open(review: ["-reviewLocked", "1"])
         shot("5f-upright")
+    }
+
+    // MARK: - 記録形式のシート
+
+    func test6FormatSheet() {
+        let cases: [(name: String, settings: [String: String])] = [
+            ("6a-photo", [:]),
+            ("6b-night", ["camera.night": "YES"]),
+            ("6c-dual", ["camera.dualPhoto": "YES"]),
+            ("6d-video", ["camera.mode": "video"]),
+            ("6e-slow", ["camera.mode": "video", "camera.videoKind": "slow"])
+        ]
+        for c in cases {
+            let app = open(c.settings)
+            app.buttons["記録形式"].tap()
+            shot(c.name, wait: 1.5)
+            app.swipeUp()
+            shot(c.name + "-bottom")
+        }
+        XCUIDevice.shared.appearance = .dark
+        let app = open()
+        app.buttons["記録形式"].tap()
+        shot("6f-dark", wait: 1.5)
+        XCUIDevice.shared.appearance = .light
     }
 }

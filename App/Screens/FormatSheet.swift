@@ -11,10 +11,6 @@ struct FormatSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// 選んだことで外れたもの（ProRAW・夜など）を、注記の頭に 1 行出す（A4。黙って外さない）
     @State private var dropped: String?
-    /// 最初のページの中身の高さ（上の帯を含む）。短いときは中身の高さで開き、長いときは最初から大きく開く（B3）
-    @State private var contentHeight: CGFloat = 0
-    /// この高さまでは「短い」とみなして、中身の高さで開く
-    private static let shortLimit: CGFloat = 520
 
     var body: some View {
         NavigationStack {
@@ -24,11 +20,6 @@ struct FormatSheet: View {
                 } else {
                     photoForm
                 }
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { g in
-                (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded()
-            } action: { _, h in
-                contentHeight = h
             }
             .navigationTitle(settings.mode == .video ? "ビデオの記録形式" : "写真の記録形式")
             .navigationBarTitleDisplayMode(.inline)
@@ -43,17 +34,8 @@ struct FormatSheet: View {
                 }
             }
         }
-        .presentationDetents(detents)
-        .presentationDragIndicator(.visible)
-    }
-
-    /// 中身が短いときは中身の高さ（と大）、長いときは大だけ。測る前は、種類から見当を付ける
-    private var detents: Set<PresentationDetent> {
-        if contentHeight > 0 {
-            return contentHeight <= Self.shortLimit ? [.height(contentHeight), .large] : [.large]
-        }
-        let short = settings.mode == .video && (settings.videoKind == .slow || settings.videoKind == .spatial)
-        return short ? [.medium, .large] : [.large]
+        // 高さはいつも「大」（シートの決まりのまま）。一覧の中身の高さを測って決めると、行を並べ終える前の小さい値で
+        // 開いたままになり、1 行しか見えないことがあった（2026-12-24）。小さく開くと地がガラスになり、補足の灰色の文字も読めない
     }
 
     /// 1 つの組の中に 2 つ以上の選び方を並べるときの、小さい見出しつきの行（見出しは読み上げない。選ぶ部品が同じ名前を持つ）

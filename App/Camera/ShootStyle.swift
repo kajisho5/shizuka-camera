@@ -43,12 +43,12 @@ enum ShootKind: String, Identifiable {
         }
     }
 
-    /// 一覧の名前の下に添える、使い方の 1 行
+    /// 一覧の名前の下に添える、使い方の 1 行（折り返さないように、全角 10 文字まで）
     var hint: String? {
         switch self {
         case .single: return nil
         case .burst: return "シャッターを長押し"
-        case .night: return "暗い場所のノイズを減らす"
+        case .night: return "暗所のノイズを減らす"
         case .longExposure: return "光や水の流れを写す"
         case .bestShot: return "ぶれの少ない 1 枚を選ぶ"
         case .allLenses: return "レンズごとに 1 枚ずつ"
@@ -94,12 +94,12 @@ extension VideoKind {
         }
     }
 
-    /// 一覧の名前の下に添える 1 行
+    /// 一覧の名前の下に添える 1 行（ShootKind.hint と同じ長さまで）
     var hint: String? {
         switch self {
         case .normal: return nil
         case .slow: return "1080p・240fps"
-        case .spatial: return "iPhone を横に持って録る"
+        case .spatial: return "横に持って録る"
         case .cinematic: return "背景をぼかす"
         case .timelapse: return "間隔をあけて録る"
         }
@@ -241,11 +241,12 @@ extension CameraModel {
     var flipOffReason: String? {
         if quadRunning { return "使うカメラは、左上の記録形式のボタンで選べます" }
         if settings.mode == .video, settings.videoKind == .slow || settings.videoKind == .spatial {
-            return "\(settings.videoKind.kindName)は、背面カメラだけで撮れます"
+            return "\(settings.videoKind.kindName)は、背面カメラだけで録れます"
         }
         // ポートレート・シネマティックで、反対側のカメラが使えない（D3）
         guard !cam.flipAvailable else { return nil }
-        let name = settings.mode == .video ? VideoKind.cinematic.kindName : "ポートレート"
-        return "この機種の\(name)は、\(cam.front ? "前面" : "背面")カメラだけで撮れます"
+        let side = cam.front ? "前面" : "背面"
+        return settings.mode == .video ? "この機種の\(VideoKind.cinematic.kindName)は、\(side)カメラだけで録れます"
+                                       : "この機種のポートレートは、\(side)カメラだけで撮れます"
     }
 }
