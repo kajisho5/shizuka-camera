@@ -240,7 +240,7 @@ final class DocumentSession {
         let quad = DocRender.detect(image) ?? fallback
         let edit = DocEdit(quad: quad, turns: 0, filter: filter)
         let output = DocRender.process(image, edit: edit)
-        guard let cg = DocRender.context.createCGImage(output, from: output.extent) else { return nil }
+        guard let cg = DocRender.context.createCGImage(output, from: output.extent), !OpaqueImage.isBlank(cg) else { return nil }
         guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85), let thumb = DocRender.thumbnail(jpeg) else { return nil }
         return Corrected(image: thumb, jpeg: jpeg, detected: quad, edit: edit)
     }

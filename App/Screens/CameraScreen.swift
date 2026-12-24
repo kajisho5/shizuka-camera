@@ -722,6 +722,8 @@ struct CameraScreen: View {
                             .padding(.trailing, 16)
                         }
                     }
+                    // 夜・パノラマなどでコマを集めているあいだは、画角と写りを変えられない
+                    .disabled(model.collecting)
                     // 日付を写し込むあいだ（F20）は、プレビューの右下の日付を隠さないように下の行を上げる
                     .padding(.bottom, dateLift(size: size))
                     if showsNumbers && !proLandscape {

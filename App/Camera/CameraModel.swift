@@ -2098,7 +2098,13 @@ final class CameraModel {
         didSet { panoramaActive = panoramaStatus != nil }
     }
     /// パノラマを撮っているところか（進み具合は細かく変わるので、始まりと終わりだけを見たい画面はこちらを読む）
-    private(set) var panoramaActive = false
+    private(set) var panoramaActive = false {
+        didSet { collecting = panoramaActive || nightProgress != nil }
+    }
+
+    /// 続けてコマを集めているところか（夜・長時間露光・星空・パノラマ）。そのあいだは、画角・ピント・撮り方が変わる操作を受けない
+    /// （途中で変わると、重ねる・つなぐ画がそろわなくなる）。やめる・終えるのはシャッターと「やめる」だけ
+    private(set) var collecting = false
 
     /// 記録形式のシートの「枚数と重ね方」でパノラマをやめる（B1。ほかの撮り方を選んだとき）
     func clearPanorama() {
@@ -2132,7 +2138,7 @@ final class CameraModel {
             engine.finishPanorama()
             return
         }
-        guard shutterEnabled else { return }
+        guard shutterEnabled, !photoStoreBlocked() else { return }
         guard cam.panoramaReady else {
             show(notice: "パノラマの準備ができていません")
             return
@@ -2191,8 +2197,6 @@ final class CameraModel {
             case .failure(let text):
                 self.inFlight -= 1
                 self.show(failure: text)
-            case .cancelled:
-                self.inFlight -= 1
             }
         }
     }
@@ -2217,7 +2221,9 @@ final class CameraModel {
     }
 
     /// コマを集めているあいだの、重ねた数と目標の数（集めていなければ nil）
-    private(set) var nightProgress: StackProgress?
+    private(set) var nightProgress: StackProgress? {
+        didSet { collecting = panoramaActive || nightProgress != nil }
+    }
 
     /// 夜・長時間露光で撮る（コマを集めて重ねる）
     private func takeStack(_ plan: StackPlan) {
@@ -2385,7 +2391,13 @@ final class CameraModel {
                             self.saveFailed(error)
                         }
                     } else {
-                        self.show(failure: "書類の画像を仕上げられませんでした")
+                        // 補正できなくても、撮った写真は失わない
+                        do {
+                            try await self.library.savePhoto(photo, location: location)
+                            self.show(failure: "書類を補正できなかったので、撮ったままの写真を保存しました")
+                        } catch {
+                            self.saveFailed(error)
+                        }
                     }
                     self.inFlight -= 1
                 }
@@ -3058,7 +3070,7 @@ final class CameraModel {
 
     func tap(at viewPoint: CGPoint, devicePoint: CGPoint) {
         guard !dualRunning else { return focusLens(at: viewPoint) }
-        guard permission == .allowed else { return }
+        guard permission == .allowed, !collecting else { return }
         if cam.locked {
             // ロック中のタップは解除（F4）
             focusPoint = nil
@@ -3086,7 +3098,7 @@ final class CameraModel {
     func longPress(at viewPoint: CGPoint, devicePoint: CGPoint) {
         // 同時撮影では固定（AE/AF ロック）はせず、タップと同じように合わせる
         guard !dualRunning else { return focusLens(at: viewPoint) }
-        guard permission == .allowed else { return }
+        guard permission == .allowed, !collecting else { return }
         focusPoint = viewPoint
         focusStamp = Date()
         engine.focus(at: devicePoint, lock: true)
@@ -3097,7 +3109,7 @@ final class CameraModel {
     func verticalDrag(_ dy: CGFloat, ended: Bool) {
         // 同時撮影のあいだは明るさの補正をしない（タップした所には合わせる。focusLens）
         guard !dualRunning else { return }
-        guard permission == .allowed else { return }
+        guard permission == .allowed, !collecting else { return }
         // シャッター速度と ISO が両方手動のあいだは明るさが決まっているので、なぞっても変えない（露出計。F22）
         guard !meterMode else { return }
         if !dragging {
@@ -3117,6 +3129,7 @@ final class CameraModel {
     // MARK: - 倍率（F5）
 
     func selectZoom(_ value: Double) {
+        guard !collecting else { return }
         // プロ：倍率のボタンはレンズを選ぶもの。いまのレンズのボタンなら、そのレンズの 1 倍に戻す
         if cam.pro.lens != nil, let stop = cam.pro.lenses.first(where: { abs($0.zoom - value) < 0.05 }) {
             if stop.lens != cam.pro.lens {
@@ -3186,6 +3199,10 @@ final class CameraModel {
 
     func pinch(_ scale: CGFloat, at point: CGPoint, ended: Bool) {
         guard !dualRunning else { return pinchLens(scale, at: point, ended: ended) }
+        guard !collecting else {
+            pinchBase = nil
+            return
+        }
         let base = pinchBase ?? cam.displayZoom
         pinchBase = ended ? nil : base
         let value = base * Double(scale)
@@ -3272,9 +3289,11 @@ final class CameraModel {
         switchFrom = cam.configGeneration
         switchCount += 1
         switchTimeout?.cancel()
-        // 組み直しに失敗して合図が来なくても、ぼかしたままにしない
+        // 組み直しに失敗して合図が来なくても、ぼかしたままにしない。
+        // 撮った直後は、カメラが写真を受け取り終わるまで組み直しを待つので（CaptureEngine.waitForShots）、その分も待つ
+        let limit = (swap ? 5 : 1.5) + (inFlight > 0 ? CaptureEngine.shotWait : 0)
         switchTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(swap ? 5 : 1.5))
+            try? await Task.sleep(for: .seconds(limit))
             guard !Task.isCancelled, let self else { return }
             self.endSwitch()
             // ふつうのカメラが動かないままなら、止まった同時撮影の画を見せ続けない

@@ -123,6 +123,8 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         var coveredTop = 0, coveredBottom = Int.max
         var misses = 0
         var note: String?
+        /// カメラが止まった・組み直されたので、ここまでで終えた理由（「カメラが止まった」など）
+        var stopped: String?
         var lastWarning: String?
         /// 画面の帯に出した小さい画と、作った時刻（作り直しを 1 秒に 6 回までにする）
         var preview: CGImage?
@@ -175,12 +177,22 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         }
     }
 
-    /// やめる（保存しない）。because は理由（「カメラが止まった」など）
-    func cancel(because: String? = nil) {
+    /// カメラが止まる・組み直されるとき：つないだ分が足りていれば、そこまでを保存する（撮った分を黙って捨てない）。
+    /// 足りなければやめて、理由を伝える。because は理由（「カメラが止まった」など）
+    func finish(because: String) {
+        queue.async {
+            guard let job = self.job, !job.finishing else { return }
+            job.stopped = because
+            self.complete(job)
+        }
+    }
+
+    /// やめる（保存しない）
+    func cancel() {
         queue.async {
             guard let job = self.job else { return }
             self.setJob(nil)
-            job.finished(because.map { .failure("\($0)ので、パノラマをやめました") } ?? .cancelled)
+            job.finished(.cancelled)
         }
     }
 
@@ -565,7 +577,8 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         // 1 コマ半より短いものは、パノラマとして保存しない（1 枚の写真と変わらないため）
         guard let canvas = job.canvas, Double(width) >= job.work.width * 1.5, height > job.canvasHeight / 2 else {
             setJob(nil)
-            job.finished(.failure(job.note ?? "短すぎます。押したあと、右へもう少し長く動かしてください"))
+            job.finished(.failure(job.stopped.map { "\($0)ので、パノラマをやめました" } ?? job.note
+                                    ?? "短すぎます。押したあと、右へもう少し長く動かしてください"))
             return
         }
         // つないだ画をそのまま読む画像にする（写しを作らない。C9）。置き場は画像が要らなくなったときに手放す（job からは外す）
@@ -586,7 +599,7 @@ final class PanoramaStitcher: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             job.finished(.failure("パノラマを仕上げられませんでした"))
             return
         }
-        let note = job.note
+        let note = job.stopped.map { "\($0)ので、ここまでを保存します" } ?? job.note
         // 撮り終えた（次のコマを受け取らない）
         setJob(nil)
         guard let data = NightStacker.heif(cg) else {

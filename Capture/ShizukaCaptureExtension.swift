@@ -30,7 +30,11 @@ struct LockedCameraView: View {
             locked: true,
             openURL: { url in Self.open(session, [LockedRequest.urlKey: url.absoluteString], ref) },
             openSystemSettings: { Self.open(session, [LockedRequest.key: LockedRequest.systemSettings.rawValue], ref) },
-            openApp: { req in Self.open(session, [LockedRequest.key: req.rawValue], ref) }
+            openApp: { req in Self.open(session, [LockedRequest.key: req.rawValue], ref) },
+            beginBackgroundWork: { name in
+                let work = ExpiringWork(name: name)
+                return { work.end() }
+            }
         )
         let m = CameraModel(settings: s, host: host, lockedStore: LockedStore(directory: session.sessionContentURL))
         ref.model = m

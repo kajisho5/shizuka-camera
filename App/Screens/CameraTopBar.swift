@@ -46,6 +46,8 @@ struct CameraTopBar: View {
             }
         }
         .padding(.horizontal, 16)
+        // 夜・パノラマなどでコマを集めているあいだは、撮り方が変わる操作を受けない（薄くして、押せないことを見せる）
+        .disabled(model.collecting)
     }
 
     private func topRow(compact: Bool, label: Bool, aspect: Bool) -> some View {

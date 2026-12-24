@@ -9,7 +9,6 @@ enum BestShotResult {
     /// 保存用の HEIF。candidates は比べたコマの数、faces は顔の写りで比べたか
     case done(CapturedPhoto, candidates: Int, faces: Bool)
     case failure(String)
-    case cancelled
 }
 
 /// ベストショット（F44）。オンのあいだ、プレビューと同じ流れのコマを AVCaptureVideoDataOutput で受け取り、
@@ -103,16 +102,31 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    /// やめる（保存しない）。because は理由（「カメラが止まった」など）
-    func cancel(because: String? = nil) {
+    /// カメラが止まる・組み直されるとき：押したあとなら、写してあるコマから選んで終える（撮った分を黙って捨てない）。
+    /// 1 枚も無ければやめて、理由を伝える。because は理由（「カメラが止まった」など）
+    func finish(because: String) {
         queue.async {
+            if let p = self.pending { self.settle(p, empty: "\(because)ので、ベストショットをやめました") }
             self.ring.removeAll()
             self.lastKept = -Double.infinity
             self.lastSeen = nil
-            guard let p = self.pending else { return }
-            self.pending = nil
-            p.finished(because.map { .failure("\($0)ので、ベストショットをやめました") } ?? .cancelled)
         }
+    }
+
+    /// 押したあとの 1 回を、いま写してあるコマから選んで終える。1 枚も無ければ empty の文を返す
+    private func settle(_ p: Pending, empty: String) {
+        pending = nil
+        let candidates = ring.filter { $0.time >= p.shutter - Self.before }
+        ring.removeAll()
+        lastKept = -Double.infinity
+        guard !candidates.isEmpty else {
+            p.finished(.failure(empty))
+            return
+        }
+        busy = true
+        let result = pick(candidates, shutter: p.shutter)
+        busy = false
+        p.finished(result)
     }
 
     /// シャッター。押した時点の前後のコマから選ぶ。finished は queue の上で呼ぶ
@@ -132,18 +146,7 @@ final class BestShotPicker: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             // コマが届かなくなった（止まった・組み直した）ときも、選び終えるか失敗にして、ベストショットが「選んでいる」のまま残らないようにする（C7）
             self.queue.asyncAfter(deadline: .now() + Self.timeout) {
                 guard let p = self.pending, p.id == id else { return }
-                self.pending = nil
-                let candidates = self.ring.filter { $0.time >= p.shutter - Self.before }
-                self.ring.removeAll()
-                self.lastKept = -Double.infinity
-                guard !candidates.isEmpty else {
-                    p.finished(.failure("映像が途切れたため、ベストショットを中止しました"))
-                    return
-                }
-                self.busy = true
-                let result = self.pick(candidates, shutter: p.shutter)
-                self.busy = false
-                p.finished(result)
+                self.settle(p, empty: "映像が途切れたため、ベストショットを中止しました")
             }
         }
     }

@@ -11,10 +11,12 @@ struct LockedStore: Sendable {
     static let videoExtension = "mov"
     static let idsFile = "assets.txt"
 
-    func write(photo data: Data, proxy: Bool) throws {
+    /// 写真を書いて、書いた場所を返す
+    func write(photo data: Data, proxy: Bool) throws -> URL {
         try ensureDirectory()
         let url = directory.appendingPathComponent(Self.newName(proxy ? Self.proxyExtension : Self.photoExtension))
         try data.write(to: url, options: .atomic)
+        return url
     }
 
     func move(video url: URL) throws {
@@ -47,15 +49,18 @@ struct LockedStore: Sendable {
         }
     }
 
-    func assetIDs() -> [String] {
+    /// 書いた識別子。読めないときは投げる（無いものとして置き場を消すと、アルバムに入れられなくなるため）
+    func assetIDs() throws -> [String] {
         let url = directory.appendingPathComponent(Self.idsFile)
-        guard let s = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let s = try String(contentsOf: url, encoding: .utf8)
         return s.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 
-    /// 撮った順（名前の先頭が時刻）のファイル
-    func files() -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+    /// 撮った順（名前の先頭が時刻）のファイル。読めないときは投げる（空とみなして置き場を消すと、撮った分が無くなるため）
+    func files() throws -> [URL] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let kinds: Set<String> = [Self.photoExtension, Self.proxyExtension, Self.videoExtension]
         return names.filter { kinds.contains($0.pathExtension) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }

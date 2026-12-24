@@ -372,6 +372,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private var processors: [Int64: any AVCapturePhotoCaptureDelegate] = [:]
+    /// 写真の出力に頼んでから、受け取り終わる（didFinishCaptureFor）までの撮影の数え役。待ちきれなかったら新しいものに替える
+    private var shots = DispatchGroup()
     private var recorder: MovieRecorder?
     private var state = CameraState()
     private var config: CaptureConfig?
@@ -592,6 +594,28 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         queue.async { self.deviceTouched = true }
     }
 
+    /// 撮影の途中の写真を、受け取り終わるまで待つ（キューの上で、カメラを組み直す・止める前に呼ぶ）。
+    /// 撮っている途中に出力や入力を変えると、頼んだ写真が取り消される（Apple の説明の unfulfilled photo requests abort）。
+    /// 撮ってすぐにカメラやモードを替えたり、サムネイルや設定を開いたりしても、撮った写真を失わないため。
+    /// 受け取りの知らせは写真の出力の側から届くので、ここで待っていても届く。長くても shotWait 秒で先へ進む
+    /// https://developer.apple.com/documentation/avfoundation/avcapturephotooutput
+    private func waitForShots() {
+        guard !processors.isEmpty, shots.wait(timeout: .now() + Self.shotWait) == .timedOut else { return }
+        AppLog.note("撮影の途中の写真を待ちきれないので、カメラの切り替えを進める")
+        // 届かないままの 1 枚のために、次からも毎回待つことにならないように
+        shots = DispatchGroup()
+    }
+
+    /// 撮影の途中の写真を待つ長さ（秒）。48MP・ProRAW の処理より長くとる
+    static let shotWait = 4.0
+
+    /// 写真を 1 回撮るときに呼ぶ。返したものを、受け取り終わったら 1 回だけ呼ぶ
+    private func countShot() -> () -> Void {
+        let group = shots
+        group.enter()
+        return { group.leave() }
+    }
+
     func stop(then: (@MainActor () -> Void)? = nil) {
         queue.async {
             defer { if let then { Task { @MainActor in then() } } }
@@ -599,10 +623,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
             if self.lutRecording { self.lut.stopRecording() }
             if self.timelapseRecording { self.timelapse.stop() }
+            self.waitForShots()
             self.wantsRunning = false
-            self.night.cancel(because: "カメラが止まった")
-            self.bestShot.cancel(because: "カメラが止まった")
-            self.panorama.cancel(because: "カメラが止まった")
+            self.night.finish(because: "カメラが止まった")
+            self.bestShot.finish(because: "カメラが止まった")
+            self.panorama.finish(because: "カメラが止まった")
             if self.session.isRunning { self.session.stopRunning() }
             self.state.running = false
             self.state.torchOn = false
@@ -1017,6 +1042,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// 構成をまとめて組み直す。キューの上で呼ぶ。
     private func reconfigure(_ c: CaptureConfig, zoom: Double) {
+        waitForShots()
         // 呼び出し側は組み直しのあとで publish するので、画面には組み直しが終わってから届く
         state.configGeneration &+= 1
         // レンズやカメラが変わると、送りの途中のピントは前のカメラの値なので止める
@@ -1241,7 +1267,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
             }
         } else if session.outputs.contains(night.output) {
-            night.cancel(because: "撮り方が変わった")
+            night.finish(because: "撮り方が変わった")
             session.removeOutput(night.output)
         }
         // ベストショット（F44）：写真のあいだ、コマを受け取り続ける出力をつなぐ（押す前のコマも選べるように。写真の出力は使わない）
@@ -1263,7 +1289,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 bestShot.reset()
             }
         } else if session.outputs.contains(bestShot.output) {
-            bestShot.cancel(because: "撮り方が変わった")
+            bestShot.finish(because: "撮り方が変わった")
             session.removeOutput(bestShot.output)
         }
         // パノラマ（F45）：撮っているあいだだけコマを流す出力をつなぐ（写真の出力は使わない）
@@ -1284,7 +1310,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 }
             }
         } else if session.outputs.contains(panorama.output) {
-            panorama.cancel(because: "撮り方が変わった")
+            panorama.finish(because: "撮り方が変わった")
             session.removeOutput(panorama.output)
         }
         // 構図のアドバイス（F47）：写真のあいだ、画面の大きさのコマを受け取る出力をつなぐ（記録には使わない）
@@ -2701,7 +2727,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 if self.state.bestShotReady, let conn = self.bestShot.output.connection(with: .video) {
                     conn.isEnabled = !hot
                     // 押したあとのコマを待っている途中なら、失敗で閉じる（コマが来ないので待ち続けてしまう。B1）
-                    if hot { self.bestShot.cancel(because: "iPhone が熱くなった") }
+                    if hot { self.bestShot.finish(because: "iPhone が熱くなった") }
                 }
                 self.setAnalysisPaused(hot)
                 self.publish()
@@ -2733,9 +2759,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             self.queue.async {
                 // 止まったカメラでは夜（F41）のコマが集まらない
                 if !self.session.isRunning {
-                    self.night.cancel(because: "カメラが止まった")
-                    self.bestShot.cancel(because: "カメラが止まった")
-                    self.panorama.cancel(because: "カメラが止まった")
+                    self.night.finish(because: "カメラが止まった")
+                    self.bestShot.finish(because: "カメラが止まった")
+                    self.panorama.finish(because: "カメラが止まった")
                 }
                 // LUT・写りの録画とタイムラプス（AVAssetWriter）は、カメラが止まるとコマが来なくなるだけで閉じない。
                 // 中断と同じく、ここで閉じてそこまでを保存する（L4）
@@ -2764,9 +2790,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
             let why = raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)).flatMap(Self.interruptionText)
             self.queue.async {
-                self.night.cancel(because: "カメラが中断された")
-                self.bestShot.cancel(because: "カメラが中断された")
-                self.panorama.cancel(because: "カメラが中断された")
+                self.night.finish(because: "カメラが中断された")
+                self.bestShot.finish(because: "カメラが中断された")
+                self.panorama.finish(because: "カメラが中断された")
                 // LUT・写りの録画とタイムラプス（AVAssetWriter）は、カメラが止まってもコマが来なくなるだけで閉じない。
                 // ここで閉じて、そこまでを保存する（MovieFileOutput の録画はセッションが閉じる。A2）
                 if self.lutRecording { self.lut.stopRecording(note: Self.interruptedNote) }
@@ -3494,7 +3520,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 settings.embedsDepthDataInPhoto = self.config?.previewDepth != true
             }
             let id = settings.uniqueID
+            let finished = self.countShot()
             let processor = PhotoProcessor(willCapture: willCapture, focus: self.focusPoint) { result in
+                finished()
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(result) }
             }
@@ -3593,7 +3621,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             // RAW（合成なし）は「速度」で撮る（A2。1 枚のときと同じ）
             if self.bayerType != nil { settings.photoQualityPrioritization = .speed }
             let id = settings.uniqueID
+            let finished = self.countShot()
             let processor = BracketProcessor(willCapture: willCapture, each: each) { n, error in
+                finished()
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(n, error) }
             }
@@ -3631,7 +3661,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             settings.flashMode = .off
             settings.virtualDeviceConstituentPhotoDeliveryEnabledDevices = d.constituentDevices
             let id = settings.uniqueID
+            let finished = self.countShot()
             let processor = BracketProcessor(willCapture: willCapture, each: each) { n, error in
+                finished()
                 self.queue.async { self.processors[id] = nil }
                 Task { @MainActor in done(n, error) }
             }

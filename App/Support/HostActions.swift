@@ -16,7 +16,7 @@ struct HostActions {
     /// 拡張では UIApplication が使えないので何もしない
     var keepAwake: @MainActor (Bool) -> Void = { _ in }
     /// 録画の保存が終わるまで、アプリが裏へ回っても少しのあいだ動き続けられるようにする（UIApplication の beginBackgroundTask）。
-    /// 返したものを呼ぶと終える。拡張では UIApplication が使えないので何もしない
+    /// 返したものを呼ぶと終える。拡張では UIApplication が使えないので、別の仕組みで同じことをする（Capture の ExpiringWork）
     var beginBackgroundWork: @MainActor (String) -> @MainActor () -> Void = { _ in {} }
 }
 

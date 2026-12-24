@@ -60,12 +60,26 @@ enum LockedImport {
     private static func runOnce(_ library: PhotoLibrary) async -> Outcome {
         let manager = LockedCameraCaptureManager.shared
         var out = Outcome()
-        for dir in manager.sessionContentURLs {
+        let places = manager.sessionContentURLs
+        guard !places.isEmpty else { return out }
+        // 移している途中でアプリが裏へ回っても、少しのあいだ続けられるようにする
+        let endWork = HostActions.app.beginBackgroundWork("ロック中に撮った分の取り込み")
+        defer { endWork() }
+        for dir in places {
             let store = LockedStore(directory: dir)
-            // 写真アプリには入っているもの：アルバムに入れる
-            await library.adoptLocked(store.assetIDs())
+            let files: [URL]
+            do {
+                // 写真アプリには入っているもの：アルバムに入れる
+                try await library.adoptLocked(store.assetIDs())
+                files = try store.files()
+            } catch {
+                // 置き場を読めない：撮った分が入っているかもしれないので、消さずに残して次に開いたときにやり直す
+                AppLog.error("ロック中に撮った分の置き場を読む", error)
+                out.failed = true
+                continue
+            }
             var failed = false
-            for file in store.files() {
+            for file in files {
                 do {
                     switch file.pathExtension {
                     case LockedStore.videoExtension:
@@ -79,9 +93,11 @@ enum LockedImport {
                         // 写しは作らない（4K・ProRes は何 GB にもなる）。成功すれば写真アプリへ移り、失敗すれば置き場に残る
                         try await library.saveVideo(file, rescue: false)
                     default:
-                        let data = try Data(contentsOf: file)
-                        try await library.savePhoto(CapturedPhoto(data: data, isProxy: file.pathExtension == LockedStore.proxyExtension))
-                        try? FileManager.default.removeItem(at: file)
+                        // 大きな写真（ProRAW は 1 枚で数十 MB）を読むあいだ、画面を止めない
+                        let data = try await Task.detached(priority: .utility) { try Data(contentsOf: file) }.value
+                        // 写真アプリに入ったらすぐに消す（アルバムに入れるのを待つあいだに終わらされても、次に二重に入れない）
+                        try await library.savePhoto(CapturedPhoto(data: data, isProxy: file.pathExtension == LockedStore.proxyExtension),
+                                                    rescue: false, stored: { try? FileManager.default.removeItem(at: file) })
                     }
                     out.moved += 1
                 } catch PhotoLibrary.SaveError.notAllowed {

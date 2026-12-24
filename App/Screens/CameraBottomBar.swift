@@ -189,6 +189,8 @@ struct CameraBottomRow: View {
                 ThumbnailButton(image: model.thumbnail, busy: model.inFlight > 0, developing: model.developing > 0) {
                     showViewer = true
                 }
+                // コマを集めているあいだに開くと、カメラが止まって途中で終わる
+                .disabled(model.collecting)
             }
             Spacer()
             if isDocument {
@@ -270,6 +272,7 @@ struct CameraBottomRow: View {
                         .camGlass(Circle(), fallback: Theme.surf, interactive: true)
                 }
                 .buttonStyle(.plain)
+                .disabled(model.collecting)
                 .accessibilityLabel("カメラを切り替え")
                 .accessibilityValue(model.cam.front ? "前面カメラ" : "背面カメラ")
                 .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }

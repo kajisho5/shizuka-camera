@@ -165,7 +165,7 @@ enum DocRender {
     static func render(_ data: Data, edit: DocEdit) -> (UIImage, Data)? {
         guard let image = source(data) else { return nil }
         let output = process(image, edit: edit)
-        guard let cg = context.createCGImage(output, from: output.extent),
+        guard let cg = context.createCGImage(output, from: output.extent), !OpaqueImage.isBlank(cg),
               let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85),
               let thumb = thumbnail(jpeg) else { return nil }
         return (thumb, jpeg)

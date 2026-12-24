@@ -1,6 +1,9 @@
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// ファイルアプリに見える場所（アプリの書類のフォルダ）にビデオを置く（F35 の保存先「ファイルアプリ」）。
+/// 写真アプリに入れられなかった写真も、消さずにここへ書く。
 /// Info.plist の UIFileSharingEnabled と LSSupportsOpeningDocumentsInPlace で、ファイルアプリの「このiPhone内」に出る
 enum VideoFiles {
     enum FileError: LocalizedError {
@@ -35,6 +38,17 @@ enum VideoFiles {
             n += 1
         }
         return url
+    }
+
+    /// 写真アプリに入れられなかった写真を、書類のフォルダ（sub があればその中）に書く。名前は撮った日時（Sotto-20260101-120000.heic のように）
+    static func write(photo data: Data, folder sub: String?) throws {
+        // 中身の形式（HEIF・JPEG・DNG）に合わせた拡張子を付ける
+        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "en_US_POSIX")
+        time.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "Sotto-\(time.string(from: Date())).\(type?.preferredFilenameExtension ?? "heic")"
+        try data.write(to: freeURL(in: try folder(sub), name: name), options: .atomic)
     }
 
     /// 録ったファイルを書類のフォルダへ移す

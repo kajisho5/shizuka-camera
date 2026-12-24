@@ -26,6 +26,8 @@ final class PhotoLibrary: @unchecked Sendable {
     enum SaveError: LocalizedError {
         /// 写真アプリに保存する許可がない
         case notAllowed
+        /// 写真を写真アプリに入れられず、ファイルアプリに残した（notAllowed は許可がなかったとき。残した場所が違う）
+        case photoKept(notAllowed: Bool)
         /// ビデオを写真アプリに入れられず、ファイルアプリに残した（notAllowed は許可がなかったとき。残した場所が違う）
         case videoKept(notAllowed: Bool)
         /// ビデオを写真アプリにも、ファイルアプリにも入れられなかった
@@ -37,6 +39,10 @@ final class PhotoLibrary: @unchecked Sendable {
             switch self {
             case .notAllowed:
                 return "写真に保存できません。設定アプリ→Sotto→写真で許可してください。"
+            case .photoKept(notAllowed: true):
+                return "写真に保存できません。撮った写真はファイルアプリの「Sotto」に残しました。設定アプリ→Sotto→写真で許可してください。"
+            case .photoKept(notAllowed: false):
+                return "写真アプリに入れられませんでした。写真はファイルアプリの「Sotto」→「\(PhotoLibrary.photoRescueFolder)」にあります。"
             case .videoKept(notAllowed: true):
                 return "写真に保存できません。ビデオはファイルアプリの「Sotto」に残しました。設定アプリ→Sotto→写真で許可してください。"
             case .videoKept(notAllowed: false):
@@ -53,7 +59,7 @@ final class PhotoLibrary: @unchecked Sendable {
         /// 許可がないことが原因か
         var isNotAllowed: Bool {
             switch self {
-            case .notAllowed, .videoKept(notAllowed: true), .videoLost(notAllowed: true): return true
+            case .notAllowed, .photoKept(notAllowed: true), .videoKept(notAllowed: true), .videoLost(notAllowed: true): return true
             default: return false
             }
         }
@@ -61,6 +67,8 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// 写真アプリに入れられなかったビデオを残す、ファイルアプリの「Sotto」の中のフォルダ（許可がないときは「Sotto」の直下）
     static let rescueFolder = "保存できなかったビデオ"
+    /// 写真アプリに入れられなかった写真を残すフォルダ（許可がないときは、ビデオと同じく「Sotto」の直下）
+    static let photoRescueFolder = "保存できなかった写真"
     /// 写真を写真アプリに保存できなかったときの知らせ
     static let photoFailedText = "写真に保存できませんでした。空き容量を確かめてください。"
 
@@ -118,11 +126,33 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 撮った画像のデータをそのまま（撮影情報つきで）保存し、アルバム「Sotto」に入れる。
     /// 後から仕上げる方式（24MP）の仮の画像は photoProxy として渡し、写真アプリに仕上げてもらう。
     /// location は撮影場所（設定でオンにして許可があるときだけ。ロック中は付けない）。
-    func savePhoto(_ photo: CapturedPhoto, location: CLLocation? = nil) async throws {
+    /// 失敗したとき、rescue が true ならファイルアプリに書いて残す（撮ったものを消さない）。false なら何も残さない
+    /// （ロック中に撮った分の取り込みで、元のファイルが置き場にあるとき）。
+    /// stored は写真アプリに入ったところで呼ぶ（アルバムに入れるのを待たない。置き場のファイルをすぐに消して、二重に入れないため）
+    func savePhoto(_ photo: CapturedPhoto, location: CLLocation? = nil, rescue: Bool = true, stored: (() -> Void)? = nil) async throws {
         if let store = lockedStore {
             try await saveLocked(photo, store: store)
             return
         }
+        let id: String?
+        do {
+            id = try await addPhoto(photo, location: location)
+        } catch {
+            guard rescue else { throw error }
+            let notAllowed = (error as? SaveError)?.isNotAllowed ?? false
+            do {
+                try VideoFiles.write(photo: photo.data, folder: notAllowed ? nil : Self.photoRescueFolder)
+            } catch let rescueError {
+                AppLog.error("写真アプリに入れられなかった写真をファイルアプリに残す", rescueError)
+                throw error
+            }
+            throw SaveError.photoKept(notAllowed: notAllowed)
+        }
+        stored?()
+        if let id { await putInAlbum(id) }
+    }
+
+    private func addPhoto(_ photo: CapturedPhoto, location: CLLocation?) async throws -> String? {
         guard await ensureAddPermission() else { throw SaveError.notAllowed }
         let box = IDBox()
         do {
@@ -136,8 +166,7 @@ final class PhotoLibrary: @unchecked Sendable {
             AppLog.error("写真を写真アプリに保存する", error)
             throw SaveError.failed(Self.photoFailedText)
         }
-        guard let id = box.value else { return }
-        await putInAlbum(id)
+        return box.value
     }
 
     /// 録ったビデオのファイルを写真アプリに移し、アルバム「Sotto」に入れる。
@@ -210,9 +239,18 @@ final class PhotoLibrary: @unchecked Sendable {
 
     // MARK: - ロック中（F10）
 
-    /// 写真アプリに入れられれば入れて識別子を置き場に残す（アルバムへはアプリが入れる）。
-    /// 入れられなければ（許可がない・失敗）データを置き場に書く。
+    /// 先にデータを置き場に書いてから写真アプリに入れ、入ったら置き場のファイルを消して識別子だけを残す（アルバムへはアプリが入れる）。
+    /// ロック中の画面はいつ終わらされてもおかしくないので、入れている途中で終わらされても、置き場の写真を次にアプリが取り込める。
+    /// 写真アプリに入れられなければ（許可がない・失敗）、置き場に残す。
     private func saveLocked(_ photo: CapturedPhoto, store: LockedStore) async throws {
+        let file: URL?
+        do {
+            file = try store.write(photo: photo.data, proxy: photo.isProxy)
+        } catch {
+            // 空きが無いなど。写真アプリには入れられるかもしれないので続ける
+            AppLog.error("ロック中の写真を置き場に書く", error)
+            file = nil
+        }
         if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized || canReadWrite {
             let box = IDBox()
             do {
@@ -221,18 +259,15 @@ final class PhotoLibrary: @unchecked Sendable {
                     req.addResource(with: photo.isProxy ? .photoProxy : .photo, data: photo.data, options: nil)
                     box.value = req.placeholderForCreatedAsset?.localIdentifier
                 }
+                if let file { try? FileManager.default.removeItem(at: file) }
                 if let id = box.value { rememberLocked(id, store: store) }
                 return
             } catch {
-                // 置き場に書く（下）
+                // 置き場に書いた分が残る（下）
+                AppLog.error("ロック中の写真を写真アプリに保存する", error)
             }
         }
-        do {
-            try store.write(photo: photo.data, proxy: photo.isProxy)
-        } catch {
-            AppLog.error("ロック中の写真を置き場に書く", error)
-            throw SaveError.failed("写真を保存できませんでした。空き容量を確かめてください。")
-        }
+        guard file != nil else { throw SaveError.failed("写真を保存できませんでした。空き容量を確かめてください。") }
     }
 
     private func saveLocked(video url: URL, store: LockedStore) async throws {
