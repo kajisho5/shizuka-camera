@@ -15,7 +15,7 @@ struct ShizukaCameraApp: App {
         if let scene = StoreDemo.scene {
             s.onboarded = true
             s.zoom = 1
-            s.mode = scene == 2 ? .video : scene == 4 ? .document : .photo
+            if !StoreDemo.review { s.mode = scene == 2 ? .video : scene == 4 ? .document : .photo }
         }
         _settings = State(initialValue: s)
         _model = State(initialValue: CameraModel(settings: s, host: .app))

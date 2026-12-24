@@ -611,10 +611,13 @@ struct FailureBand: View {
 struct BriefChip<Content: View>: View {
     let key: String
     let seconds: Double
+    /// 出し終えた key。この部品が作り直されても（横に持ち替えて場所が替わるなど）、出し終えたものは出さない
+    @Binding var done: String?
     @ViewBuilder let content: Content
-    @State private var visible = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.hapticsMuted) private var recording
+
+    private var visible: Bool { done != key }
 
     var body: some View {
         ZStack {
@@ -624,12 +627,12 @@ struct BriefChip<Content: View>: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: visible)
         .task(id: key) {
-            visible = true
+            guard visible else { return }
             if !recording, UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: key)
             }
             try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { visible = false }
+            if !Task.isCancelled { done = key }
         }
     }
 }

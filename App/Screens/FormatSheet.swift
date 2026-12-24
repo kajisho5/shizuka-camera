@@ -78,7 +78,7 @@ struct FormatSheet: View {
             photoQuadSections
             photoSizeSection
             photoFileSection
-            photoShootSection
+            if model.stylePicksOnScreen { photoShootNote } else { photoShootSection }
         }
     }
 
@@ -245,30 +245,26 @@ struct FormatSheet: View {
         }
     }
 
-    /// 撮影方法：1 枚・連写・夜・長時間露光・ベストショット・全レンズ・AE ブラケット・パノラマ
+    /// おまかせ：撮影方法は、カメラの画面の、倍率の左のボタンで選ぶ（案1。2026-12-24）。ここには、いまの撮影方法と説明だけを出す
+    private var photoShootNote: some View {
+        Section {
+            LabeledContent("撮影方法", value: model.shootKind.name)
+        } footer: {
+            Text((model.shootFixed.map { "\($0)では 1 枚ずつ撮ります。" }
+                  ?? "シャッターの左上のボタンで選べます。" + (model.shootKind == .single || model.panoramaOn ? "" : "\n" + (model.nightOn ? nightNote : shootNote))))
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    /// プロ：撮影方法（1 枚・連写・夜・長時間露光・ベストショット・AE ブラケット・パノラマ）
     private var photoShootSection: some View {
         Section {
-            if let why = shootFixed {
-                fixedRow(title: "1 枚", detail: why)
+            if let by = model.shootFixed {
+                fixedRow(title: "1 枚", detail: "\(by)では 1 枚ずつ撮ります")
             } else {
             // 4 つ以上あるので、横に並べず 1 行ずつ出す（日本語の名前が切れないように）。夜もこの一覧の 1 行（B3）
             Picker("撮影方法", selection: shootBinding) {
-                Text("1 枚").tag(ShootKind.single)
-                Text("連写").tag(ShootKind.burst)
-                if frameKindsChoice {
-                    Text("ナイトモード").tag(ShootKind.night)
-                    Text("長時間露光").tag(ShootKind.longExposure)
-                    Text("ベストショット").tag(ShootKind.bestShot)
-                }
-                if allLensesChoice {
-                    Text("全レンズ").tag(ShootKind.allLenses)
-                }
-                if bracketChoice {
-                    Text("AE ブラケット").tag(ShootKind.bracket)
-                }
-                if panoramaChoice {
-                    Text("パノラマ").tag(ShootKind.panorama)
-                }
+                ForEach(model.shootKinds.filter { model.shootOffReason($0) == nil }) { Text($0.name).tag($0) }
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -283,7 +279,7 @@ struct FormatSheet: View {
         } header: {
             Text("撮影方法")
         } footer: {
-            if shootFixed == nil {
+            if model.shootFixed == nil {
                 Text(model.nightOn ? withDropped(nightNote, when: true)
                      : withDropped(shootNote, when: model.longExposureOn || model.bestShotOn || model.allLensesWanted))
                     .foregroundStyle(Theme.secondaryText)
@@ -308,38 +304,12 @@ struct FormatSheet: View {
         return nil
     }
 
-    /// 撮影方法を選べない理由（1 枚ずつ撮る）。選べるときは nil。パノラマはここで選ぶので、パノラマのあいだも選べる（B1）
-    private var shootFixed: String? {
-        if model.panoramaOn { return nil }
-        if model.filmActive { return "フィルムは 1 枚ずつ撮ります" }
-        if cam.portrait { return "ポートレートは 1 枚ずつ撮ります" }
-        if model.dualPhotoOn { return "同時は 1 枚ずつ撮ります" }
-        return nil
-    }
-
-    /// 夜・長時間露光・ベストショット（プレビューのコマから作る）を一覧に出すか。カーネルを読めた機種で、ロック中の拡張以外
-    private var frameKindsChoice: Bool { NightKernels.shared != nil && !model.host.locked }
-
     // MARK: - RAW（合成なし。F26）とブラケット（F27）。プロの写真だけ
 
     private enum PhotoFileKind: Hashable { case heif, proRAW, bayer }
-    private enum ShootKind: Hashable { case single, burst, night, bracket, longExposure, bestShot, allLenses, panorama }
-
-    /// パノラマ（F45）を出すか：後ろのカメラだけ（C10）。ロック中の拡張では出さない。選んでいるあいだは、外せるように出す
-    private var panoramaChoice: Bool { model.panoramaOn || (!model.host.locked && !settings.front && !cam.portrait) }
-
-    /// 全レンズ（F55）を出すか：背面のまとめたカメラがあり、おまかせ（プロはレンズ 1 本で撮る）・ロック中の拡張以外のとき
-    private var allLensesChoice: Bool {
-        Experimental.enabled && cam.allLensesAvailable && !settings.front && !model.proActive && !model.host.locked
-    }
 
     /// RAW（合成なし）を出すか：プロのレンズ 1 本で、そのレンズに Bayer の形式があるとき
     private var bayerChoice: Bool { Experimental.enabled && cam.pro.lens != nil && (cam.pro.bayerAvailable || model.bayerWanted) }
-
-    /// ブラケットを出すか：プロの写真で、この構成で 3 枚以上撮れるとき
-    private var bracketChoice: Bool {
-        Experimental.enabled && !SilentFallback.framesOnly && cam.pro.lens != nil && (cam.pro.bracketMax >= CaptureEngine.bracketStops.count || (settings.bracket && model.proActive))
-    }
 
     /// 大きさの行の頭に付ける形式の名前（選んでいる形式に合わせる。HEIF のまま出すと ProRAW と食い違う）
     private var kindName: String {
@@ -372,34 +342,7 @@ struct FormatSheet: View {
     }
 
     private var shootBinding: Binding<ShootKind> {
-        Binding {
-            if model.panoramaOn { return .panorama }
-            if model.nightOn { return .night }
-            if model.longExposureOn { return .longExposure }
-            if model.bestShotOn { return .bestShot }
-            if model.allLensesWanted { return .allLenses }
-            if Experimental.enabled && !SilentFallback.framesOnly && model.proActive && settings.bracket { return .bracket }
-            return settings.burst ? .burst : .single
-        } set: { kind in
-            let heifOnly = kind == .night || kind == .longExposure || kind == .bestShot || kind == .allLenses
-            let name = kind == .night ? "ナイトモード" : kind == .longExposure ? "長時間露光" : kind == .bestShot ? "ベストショット" : "全レンズ"
-            let raw = model.rawOn ? "ProRAW" : model.bayerWanted ? "Bayer RAW" : nil
-            dropped = heifOnly ? raw.map { "\(name)は HEIF だけなので、\($0) を外しました。" } : nil
-            settings.burst = kind == .burst
-            settings.bracket = kind == .bracket
-            settings.longExposure = kind == .longExposure
-            settings.bestShot = kind == .bestShot
-            settings.allLenses = kind == .allLenses
-            if heifOnly {
-                // 夜・長時間露光・ベストショット・全レンズは HEIF だけ
-                settings.raw = false
-                settings.proBayer = false
-            }
-            // 夜は一覧の 1 行（B3）。ほかを選んだら外れる
-            settings.night = kind == .night
-            // パノラマ（B1）：モードの列にあったときと同じ道（setPanorama）で入り、ほかを選んだら出る
-            if kind == .panorama { model.setPanorama() } else { model.clearPanorama() }
-        }
+        Binding { model.shootKind } set: { kind in dropped = model.setShoot(kind).map { $0 + "。" } }
     }
 
     // MARK: - 夜（重ね撮り。F41）
@@ -455,7 +398,7 @@ struct FormatSheet: View {
             """
         }
         if model.proActive && settings.bracket && !SilentFallback.framesOnly {
-            return bracketChoice && cam.pro.bracketMax >= CaptureEngine.bracketStops.count
+            return cam.pro.bracketMax >= CaptureEngine.bracketStops.count
                 ? "1 回押すと、明るさを −1・0・＋1 段変えて 3 枚撮ります。手動の明るさのあいだはシャッター速度で変えます。"
                 : "この記録形式では AE ブラケットを撮れません。1 枚ずつ撮ります。"
         }
@@ -490,7 +433,7 @@ struct FormatSheet: View {
             return "全レンズのあいだは、機種の標準の大きさで撮ります。設定の解像度は変えずに覚えておき、「撮影方法」を 1 枚にすると元に戻ります。"
         }
         if model.panoramaOn {
-            return "iPhone を縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと終了して保存します。上下にずれたり速すぎたりすると、そこで終了します。縦横比・\(Experimental.naming("写り・LUT", "写り"))・タイマーは使えません。やめるには、モードの「写真」をもう一度押します。"
+            return "iPhone を縦に持ってシャッターを押し、右へゆっくり動かします。もう一度押すと終了して保存します。上下にずれたり速すぎたりすると、そこで終了します。縦横比・\(Experimental.naming("写り・LUT", "写り"))・タイマーは使えません。やめるには、撮影方法で「1 枚」などを選びます。"
         }
         if model.framePhotoOn {
             let name = model.framePhotoName ?? ""
@@ -635,23 +578,21 @@ struct FormatSheet: View {
     /// Log（ProRes）を選べるか。機種が対応しないときは行ごと出さない（F13）
     var logAvailable: Bool { cam.videoOptions.contains { $0.log } }
 
-    /// ビデオの種類（B1。以前はモードの列にあった）。機種が対応するものだけ（F13）。タイムラプスは Experimental.enabled のときだけ
-    private var videoKinds: [VideoKind] {
-        var list: [VideoKind] = [.normal]
-        if cam.slowAvailable { list.append(.slow) }
-        if !model.host.locked && Experimental.enabled { list.append(.timelapse) }
-        if cam.spatialAvailable { list.append(.spatial) }
-        if cam.cinematicAvailable && !model.host.locked { list.append(.cinematic) }
-        // 選んでいる種類は、いつでも出す（選択中が一覧に無い、という形にしない）
-        if !list.contains(settings.videoKind) { list.append(settings.videoKind) }
-        return list
-    }
-
-    /// 「種類」の行（ビデオのシートのいちばん上）。選ぶと、モードの列で選んだときと同じ道（setVideoKind）で切り替える
+    /// 「種類」の行（ビデオのシートのいちばん上）。プロはここで選ぶ。
+    /// おまかせはカメラの画面の、倍率の左のボタンで選ぶので（案1。2026-12-24）、いまの種類と選ぶ場所だけを出す
     @ViewBuilder
     var videoKindSection: some View {
-        let kinds = videoKinds
-        if kinds.count > 1 {
+        let kinds = model.videoKinds
+        if model.stylePicksOnScreen {
+            if kinds.count > 1 {
+                Section {
+                    LabeledContent("種類", value: settings.videoKind.kindName)
+                } footer: {
+                    Text(model.videoKindFixed.map { "\($0)では、通常のビデオで録ります。" } ?? "シャッターの左上のボタンで選べます。")
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+        } else if kinds.count > 1 {
             Section {
                 Picker("種類", selection: Binding(get: { settings.videoKind }, set: { model.setVideoKind($0) })) {
                     ForEach(kinds) { Text($0.kindName).tag($0) }

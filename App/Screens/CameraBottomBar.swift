@@ -62,8 +62,8 @@ struct CameraModeArea: View {
         return isVideo ? "ビデオ" : "写真"
     }
 
-    /// モードは 書類・写真・ビデオ・ポートレート の 4 つまで（B1）。パノラマは写真の記録形式の「枚数と重ね方」、
-    /// スロー・タイムラプス・空間ビデオ・シネマティックはビデオの記録形式の「種類」で選ぶ（いまの種類は上の行の記録形式のボタンに出る）
+    /// モードは 書類・写真・ビデオ・ポートレート の 4 つまで（B1）。パノラマなどの撮影方法と、スローなどのビデオの種類は、
+    /// 倍率の左のボタン（ShootStyleButton）で選ぶ
     private var modeItems: some View {
         HStack(spacing: 8) {
             // 書類（PDF の共有）はロック中は使わない（F10）
@@ -231,10 +231,7 @@ struct CameraBottomRow: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("撮ったページを確かめて PDF にします")
                 }
-            } else if model.quadRunning {
-                // カメラごとの同時撮影（F68）は入れ替えるものが無いので、場所だけ空けておく
-                Color.clear.frame(width: 48, height: 48)
-            } else if model.dualRunning {
+            } else if model.dualRunning && !model.quadRunning {
                 // 同時撮影のあいだは「前後の入れ替え」（録画中もできる。F16）
                 Button {
                     model.swapDual()
@@ -258,30 +255,34 @@ struct CameraBottomRow: View {
                 } else {
                     Color.clear.frame(width: 48, height: 48)
                 }
-            } else if isVideo && (settings.videoKind == .slow || settings.videoKind == .spatial) {
-                // スロー・空間ビデオは背面だけ（F13）
-                Color.clear.frame(width: 48, height: 48)
-            } else if model.permission == .allowed && model.cam.running && model.cam.flipAvailable {
-                // ポートレート・シネマティックで反対側のカメラが使えないときは出さない（D3）
-                Button {
-                    model.switchCamera()
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(Theme.ink)
-                        .rotatesWithDevice()
-                        .frame(width: 48, height: 48)
-                        .camGlass(Circle(), fallback: Theme.surf, interactive: true)
-                }
-                .buttonStyle(.plain)
-                .disabled(model.collecting)
-                .accessibilityLabel("カメラを切り替え")
-                .accessibilityValue(model.cam.front ? "前面カメラ" : "背面カメラ")
-                .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }
+            } else if model.permission == .allowed {
+                flipButton
             } else {
                 Color.clear.frame(width: 48, height: 48)
             }
         }
+    }
+
+    /// カメラの切り替え。スロー・空間ビデオのように片側のカメラだけで撮るときは、消さずに薄くして残し、押すと理由を出す（案2。2026-12-24）
+    private var flipButton: some View {
+        let why = model.flipOffReason
+        return Button {
+            if let why { model.show(notice: why) } else { model.switchCamera() }
+        } label: {
+            Image(systemName: "arrow.triangle.2.circlepath.camera")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .rotatesWithDevice()
+                .frame(width: 48, height: 48)
+                .camGlass(Circle(), fallback: Theme.surf, interactive: true)
+                .opacity(why == nil ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        // カメラが動き出すまでは替えられない
+        .disabled(model.collecting || !model.cam.running)
+        .accessibilityLabel("カメラを切り替え")
+        .accessibilityValue(why.map { "使用できません。" + $0 } ?? (model.cam.front ? "前面カメラ" : "背面カメラ"))
+        .accessibilityShowsLargeContentViewer { Label("カメラを切り替え", systemImage: "arrow.triangle.2.circlepath.camera") }
     }
 }
 

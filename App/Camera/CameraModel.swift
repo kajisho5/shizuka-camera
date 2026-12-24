@@ -62,6 +62,9 @@ final class CameraModel {
     /// 届いた状態に替える
     private func replaceCam(_ s: CameraState) {
         let wasRunning = cam.running
+        var s = s
+        // 同時撮影のあいだだけ「ポートレート」やライトのボタンが消えないように
+        if s.dual { s.keepDeviceFacts(of: cam.state) }
         cam.set(s)
         // カメラが止まったら（中断・裏へ回った・エラー）タイマーをやめる。止まったカメラでは撮れない（L11）
         if wasRunning, !s.running, countdown != nil {
@@ -744,7 +747,7 @@ final class CameraModel {
         }
     }
 
-    /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮り方は変えない（記録形式のシートで選ぶ）。
+    /// モードの列の「写真」（B1）。ポートレートだけを外す。パノラマなどの撮影方法は変えない（倍率の左のボタンで選ぶ）。
     /// 写真のモードでもう一度押したときは、パノラマをやめて通常の写真に戻す（押しても何も起きなかったため。2026-12-22）
     func setPhoto() {
         if !cam.recording, panoramaStatus == nil, settings.mode == .photo, !settings.portrait, settings.panorama {
@@ -1620,7 +1623,7 @@ final class CameraModel {
 
     // MARK: - モード・記録形式（F2・F3）
 
-    /// ビデオの種類（通常・スロー・タイムラプス・空間ビデオ・シネマティック。F13）。記録形式のシートの「種類」から（B1。以前はモードの列にあった）
+    /// ビデオの種類（通常・スロー・タイムラプス・空間ビデオ・シネマティック。F13）。倍率の左のボタンから（案1。プロは記録形式のシートの「種類」から）
     func setVideoKind(_ k: VideoKind) {
         guard Experimental.enabled || k != .timelapse else { return }
         guard !cam.recording, !recordBusy, !(settings.mode == .video && settings.videoKind == k) else { return }
@@ -2159,7 +2162,7 @@ final class CameraModel {
     /// （途中で変わると、重ねる・つなぐ画がそろわなくなる）。やめる・終えるのはシャッターと「やめる」だけ
     private(set) var collecting = false
 
-    /// 記録形式のシートの「枚数と重ね方」でパノラマをやめる（B1。ほかの撮り方を選んだとき）
+    /// パノラマをやめる（ほかの撮影方法を選んだとき。setShoot から）
     func clearPanorama() {
         guard !cam.recording, panoramaStatus == nil, settings.panorama else { return }
         settings.panorama = false
@@ -2170,7 +2173,7 @@ final class CameraModel {
         }
     }
 
-    /// 記録形式のシートの「パノラマ」（B1。以前はモードの列にあった）
+    /// 撮影方法の「パノラマ」を選んだとき（setShoot から）
     func setPanorama() {
         guard !cam.recording, !panoramaOn else { return }
         settings.portrait = false
@@ -3465,6 +3468,34 @@ extension CameraModel {
                                         bottomRight: CGPoint(x: 0.88, y: 0.17), bottomLeft: CGPoint(x: 0.12, y: 0.14)))
         case 5:
             readCode = ReadCode(kind: .qr, text: "https://example.com/menu")
+        case 9:
+            // 画面の見た目を確かめる場面（CI の ui-review）。選んである設定に合わせた、Pro の機種の状態
+            s.mode = settings.mode
+            s.front = settings.front
+            if settings.front { s.zoomPresets = [1] }
+            s.torchAvailable = !settings.front && !wantsDual
+            s.rawAvailable = true
+            s.raw = settings.raw && settings.mode == .photo
+            s.slowAvailable = true
+            s.spatialAvailable = true
+            s.cinematicAvailable = true
+            s.portraitAvailable = true
+            s.allLensesAvailable = true
+            s.portrait = portraitOn
+            s.depth = portraitOn
+            s.locked = StoreDemo.review("-reviewLocked") != nil
+            if settings.mode == .video {
+                let v = settings.videoKind == .slow ? VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
+                    : VideoSpec(resolution: .uhd, fps: 30, hdr: false, kind: settings.videoKind)
+                s.videoOptions = [v]
+                s.video = v
+                s.videoWidth = v.resolution.width
+                s.videoHeight = v.resolution.height
+                s.audio = true
+            }
+            captureAngle = StoreDemo.review("-reviewAngle").flatMap(Double.init) ?? 90
+            if let text = StoreDemo.review("-reviewFailure") { failure = text }
+            if StoreDemo.review("-reviewCode") != nil { readCode = ReadCode(kind: .qr, text: "https://example.com/menu") }
         default:
             break
         }

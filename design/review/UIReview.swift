@@ -1,0 +1,154 @@
+import UIKit
+import XCTest
+
+/// 画面を実際に触って、見た目を画像に残す（CI の ui-review だけ。アプリには入らない）。
+/// シミュレータにはカメラが無いので、場面 9（App/Support/StoreDemo.swift）で、決めた状態の画面を出す
+final class UIReview: XCTestCase {
+    private let env = ProcessInfo.processInfo.environment
+
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    /// 設定を起動の引数で決めて開く。書かなかった設定は、いつも同じ値にする
+    private func open(_ settings: [String: String] = [:], review: [String] = []) -> XCUIApplication {
+        var all = ["camera.mode": "photo", "camera.front": "NO", "camera.photoResolution": "24", "camera.aspect": "4:3",
+                   "camera.raw": "NO", "camera.burst": "NO", "camera.night": "NO", "camera.longExposure": "NO", "camera.bestShot": "NO",
+                   "camera.panorama": "NO", "camera.allLenses": "NO", "camera.portrait": "NO", "camera.dual": "NO", "camera.dualPhoto": "NO",
+                   "camera.videoKind": "normal", "camera.timer": "0", "camera.pro": "NO", "settings.level": "NO", "camera.torch": "NO"]
+        all.merge(settings) { $1 }
+        let app = XCUIApplication()
+        app.launchArguments = ["-storeScene", "9", "-storeImage", env["DEMO_IMAGE"] ?? ""] + review
+            + all.sorted { $0.key < $1.key }.flatMap { ["-" + $0.key, $0.value] }
+        app.launch()
+        XCTAssertTrue(app.buttons["記録形式"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1.5)
+        return app
+    }
+
+    private func shot(_ name: String, wait: Double = 0.9) {
+        Thread.sleep(forTimeInterval: wait)
+        let device = UIDevice.current.name.replacingOccurrences(of: " ", with: "-")
+        let dir = URL(fileURLWithPath: env["SHOTS_DIR"] ?? NSTemporaryDirectory()).appendingPathComponent(device)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
+        } catch {
+            XCTFail("\(name) を書けなかった: \(error)")
+        }
+    }
+
+    /// 開いている一覧の行（名前の下に説明が付くので、始まりの文字で探す）
+    private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    }
+
+    private func choose(_ app: XCUIApplication, _ button: String, _ name: String) {
+        app.buttons[button].tap()
+        let r = row(app, name)
+        XCTAssertTrue(r.waitForExistence(timeout: 5), "\(name) の行が無い")
+        r.tap()
+    }
+
+    private func closeMenu(_ app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)).tap()
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    // MARK: - 案1：撮影方法のボタン
+
+    func test1ShootingStyle() {
+        let app = open()
+        shot("1a-photo")
+        app.buttons["撮影方法"].tap()
+        shot("1b-menu")
+        closeMenu(app)
+        for (name, file) in [("連写", "1c-burst"), ("ナイトモード", "1d-night"), ("ベストショット", "1e-best"), ("長時間露光", "1f-long")] {
+            choose(app, "撮影方法", name)
+            shot(file, wait: 1.5)
+        }
+        // 長時間露光のあいだは、一覧に長さの行が付く
+        app.buttons["撮影方法"].tap()
+        shot("1g-long-menu")
+        closeMenu(app)
+        choose(app, "撮影方法", "1 枚")
+        shot("1h-back")
+        // ボタンが消えていない（「…」のメニューが選んだあとに消えた不具合と同じことが起きないか）
+        XCTAssertTrue(app.buttons["撮影方法"].isHittable)
+        app.buttons["記録形式"].tap()
+        shot("1i-format-top", wait: 1.5)
+        app.swipeUp()
+        shot("1j-format-bottom")
+    }
+
+    func test2FrontAndPanorama() {
+        var app = open(["camera.front": "YES"])
+        app.buttons["撮影方法"].tap()
+        shot("2a-front-menu")
+        closeMenu(app)
+        app.buttons["タイマー・同時・ライト"].tap()
+        shot("2b-front-more")
+        app = open(["camera.panorama": "YES"])
+        shot("2c-panorama")
+        app.buttons["縦横比"].tap()
+        shot("2d-panorama-aspect")
+        app.buttons["タイマー・同時・ライト"].tap()
+        shot("2e-panorama-more")
+    }
+
+    func test3Video() {
+        var app = open(["camera.mode": "video"])
+        shot("3a-video")
+        app.buttons["ビデオの種類"].tap()
+        shot("3b-video-menu")
+        app = open(["camera.mode": "video", "camera.front": "YES"])
+        app.buttons["タイマー・同時・ライト"].tap()
+        shot("3c-video-front-more")
+        app = open(["camera.mode": "video", "camera.videoKind": "slow"])
+        shot("3d-slow")
+        app.buttons["カメラを切り替え"].tap()
+        shot("3e-slow-flip")
+        app = open(["camera.mode": "video", "camera.dual": "YES"])
+        shot("3f-video-dual")
+        app.buttons["ビデオの種類"].tap()
+        shot("3g-video-dual-kind")
+    }
+
+    // MARK: - 案2：使えないボタンを薄く
+
+    func test4Dimmed() {
+        var app = open(["camera.raw": "YES"])
+        shot("4a-raw")
+        app.buttons["縦横比"].tap()
+        shot("4b-raw-aspect")
+        app = open(["camera.portrait": "YES"])
+        shot("4c-portrait")
+        app.buttons["撮影方法"].tap()
+        shot("4d-portrait-style")
+        // オンのボタンが外に並んでも、縦横比のボタンが残るか
+        _ = open(["camera.timer": "3", "camera.dualPhoto": "YES"])
+        shot("4e-timer-dual")
+        _ = open(["camera.timer": "3"])
+        shot("4f-timer")
+    }
+
+    // MARK: - 案3：横に持ったときの知らせ
+
+    func test5Turned() {
+        for (angle, name) in [("0", "5a-left"), ("180", "5b-right")] {
+            // ProRAW では縦横比のボタンが薄くなり、押すと理由の知らせが出る。ロック中の知らせと 2 つ並ぶ
+            let app = open(["camera.raw": "YES"], review: ["-reviewAngle", angle, "-reviewLocked", "1"])
+            shot(name)
+            app.buttons["縦横比"].tap()
+            shot(name + "-notice")
+        }
+        _ = open(review: ["-reviewAngle", "0", "-reviewFailure", "写真を保存できませんでした。空き容量を確かめてください", "-reviewLocked", "1"])
+        shot("5c-failure")
+        _ = open(review: ["-reviewAngle", "0", "-reviewCode", "1"])
+        shot("5d-code")
+        _ = open(["camera.mode": "video"], review: ["-reviewAngle", "0", "-reviewLocked", "1"])
+        shot("5e-video")
+        _ = open(review: ["-reviewLocked", "1"])
+        shot("5f-upright")
+    }
+}

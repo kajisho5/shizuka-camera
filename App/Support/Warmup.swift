@@ -6,9 +6,8 @@ import Foundation
 enum Warmup {
     /// locked：ロック中の拡張。夜は使わないので読まない（使えるメモリが少ないため）
     static func start(locked: Bool) {
-        Task.detached(priority: .userInitiated) {
-            _ = LookKernels.shared
-            if !locked { _ = NightKernels.shared }
-        }
+        // 最初の画面は両方を見る（写りのボタンと、撮影方法の一覧）ので、順番にせず並べて読む
+        Task.detached(priority: .userInitiated) { _ = LookKernels.shared }
+        if !locked { Task.detached(priority: .userInitiated) { _ = NightKernels.shared } }
     }
 }

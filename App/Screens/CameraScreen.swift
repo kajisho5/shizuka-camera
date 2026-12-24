@@ -27,6 +27,8 @@ struct CameraScreen: View {
     @State private var scopeSwap = false
     /// プレビューの下の固まり（操作の帯・倍率・LUT・写りの行）の高さ。横に持ったプロの表示（proHUD）を、これに重ならない長さにする（B5）
     @State private var clusterHeight: CGFloat = 0
+    /// 少しだけ出す知らせ（BriefChip）のうち、出し終えた文。持ち替えて出す場所が替わっても、出し直さない
+    @State private var briefDone: String?
     @State private var importingLUT = false
     @State private var lutError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -204,6 +206,9 @@ struct CameraScreen: View {
         // 「写り」の帯（F19）も同じときに閉じる
         .onChange(of: settings.mode) { _, _ in closeStrips() }
         .onChange(of: settings.videoKind) { _, _ in closeStrips() }
+        // 撮影方法は、帯を開いたままでも選べる（案1）
+        .onChange(of: model.shootKind) { _, _ in closeStrips() }
+        .onChange(of: portraitHint) { _, t in if t != briefDone { briefDone = nil } }
         .onChange(of: settings.portrait) { _, _ in closeStrips() }
         .onChange(of: settings.pro) { _, _ in closeStrips() }
         .onChange(of: showFormat) { _, v in
@@ -574,6 +579,9 @@ struct CameraScreen: View {
                 if proLandscape {
                     // 横に持ったプロ（B5）：数値の帯・2 行目・凡例・スコープ・下の情報の帯を、持ち方に合わせて回した 1 枚にまとめる
                     proHUD(size: size, bottomInset: bottomInset)
+                } else if notesTurned {
+                    turnedNotes(size: size, bottomInset: bottomInset)
+                        .transition(.opacity.animation(.easeInOut(duration: 0.2)))
                 }
                 VStack(spacing: 8) {
                     if proLandscape {
@@ -619,17 +627,10 @@ struct CameraScreen: View {
                     if isTimelapse && model.cam.recording {
                         TimelapseLayer(model: model)
                     }
-                    // 注意・知らせ・状態は、大事な順に 2 つまで（B4）
-                    ForEach(topNotes, id: \.self) { note in
-                        topNoteView(note)
-                    }
+                    // 横に持っているあいだは、持った向きに出す（turnedNotes・proHUD）
+                    if !notesTurned { topNoteList }
                     Spacer()
-                    if !isVideo && !isDocument, let code = model.readCode {
-                        CodeBanner(code: code, copy: model.copyQR, open: model.openQR)
-                    }
-                    if isDocument {
-                        DocWaitingNote(doc: model.doc)
-                    }
+                    if !notesTurned { bottomNotes }
                     if showsScopes, !proLandscape, let f = model.assistFrame {
                         scopes(f)
                     }
@@ -718,6 +719,12 @@ struct CameraScreen: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 16)
                         }
+                        if model.stylePicksOnScreen && !model.cam.recording {
+                            // 撮影方法・ビデオの種類（案1）。プロではこの場所が LUT のボタンなので、記録形式のシートで選ぶ
+                            ShootStyleButton(model: model, settings: settings, free: styleRoom(size.width))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 16)
+                        }
                         if showsLook || lookOff != nil {
                             LookButton(look: model.lookSelection, open: lookOpen, off: lookOff) {
                                 if let why = lookOff { model.show(notice: why); return }
@@ -761,6 +768,13 @@ struct CameraScreen: View {
                 ShutterFlash(model: model)
             }
         }
+    }
+
+    /// 倍率のカプセルの左に、カプセルと 8pt 空けて置けるボタンの幅（左端の余白 16pt を除く）。カプセルが無いときは画面の左半分
+    private func styleRoom(_ width: CGFloat) -> CGFloat {
+        let presets = model.cam.zoomPresets.count
+        let pill = presets > 1 ? CGFloat(presets) * 50 + 12 : 0
+        return (width - pill) / 2 - 16 - 8
     }
 
     /// 小窓を置く枠（プレビューの座標）。保存する画と同じ位置になるようにする
@@ -846,7 +860,9 @@ struct CameraScreen: View {
             if showsLegend {
                 FalseColorLegend()
             }
+            topNoteList
             Spacer(minLength: 0)
+            bottomNotes
             if showsScopes, let f = model.assistFrame {
                 scopes(f)
             }
@@ -1027,6 +1043,50 @@ struct CameraScreen: View {
         return Array(n.prefix(2))
     }
 
+    // MARK: - 横に持ったときの知らせ（案3。2026-12-24）
+
+    /// 知らせを横向きに出すか。上下逆さ（180 度）と同時撮影は、縦の並びのまま
+    private var notesTurned: Bool { abs(deviceTurn) == 90 }
+
+    /// 注意・知らせ・状態は、大事な順に 2 つまで（B4）
+    private var topNoteList: some View {
+        ForEach(topNotes, id: \.self) { note in
+            topNoteView(note)
+        }
+    }
+
+    /// プレビューの下の端に出すもの：読み取ったコードと、書類の「動かさないでください」
+    @ViewBuilder
+    private var bottomNotes: some View {
+        if !isVideo && !isDocument, let code = model.readCode {
+            CodeBanner(code: code, copy: model.copyQR, open: model.openQR)
+        }
+        if isDocument {
+            DocWaitingNote(doc: model.doc)
+        }
+    }
+
+    /// 横に持ったとき：知らせを、持った向きの上の真ん中（コードなどは下の真ん中）に出す。
+    /// proHUD と同じように、プレビューの「高さ×幅」の入れ物に並べて、入れ物ごと持ち方の角度だけ回す（回した見た目のとおりに押せる）
+    private func turnedNotes(size: CGSize, bottomInset: CGFloat) -> some View {
+        // 縦の並びのままの上の帯（おまかせの数値・タイムラプスの様子）と、下の固まり（倍率・写り）に重ねない
+        let top: CGFloat = (showsNumbers ? 52 : 0) + (isTimelapse && model.cam.recording ? 44 : 0)
+        let long = max(size.height - top - max(12 + bottomInset + clusterHeight + 8, 0), 240)
+        return VStack(spacing: 8) {
+            topNoteList
+            Spacer(minLength: 0)
+            bottomNotes
+        }
+        .padding(.vertical, 12)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.coachHint)
+        .environment(\.deviceTurn, 0)
+        .frame(width: long, height: size.width)
+        .rotationEffect(.degrees(deviceTurn))
+        .frame(width: size.width, height: long)
+        .padding(.top, top)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
     @ViewBuilder
     private func topNoteView(_ note: TopNote) -> some View {
         switch note {
@@ -1062,7 +1122,7 @@ struct CameraScreen: View {
             chip(Label(CaptureEngine.spatialLandscapeNote, systemImage: "rotate.right"))
         case .portrait(let t):
             // 出たまま残さない：文が替わるたびに 4 秒だけ出す（A9）。理由は「写り」の帯の説明の行でも読める
-            BriefChip(key: t, seconds: 4) { chip(Text(t)) }
+            BriefChip(key: t, seconds: 4, done: $briefDone) { chip(Text(t)) }
         case .coach(let h):
             chip(Text(h))
                 .transition(.opacity)

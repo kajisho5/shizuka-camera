@@ -80,6 +80,8 @@ struct CameraState: Equatable {
     var maxDisplayZoom: Double = 1
     /// 48MP の写真で、いま使っているカメラ（F3）。48MP を選んでいないとき・プロのレンズ 1 本のときは nil
     var stage48: Zoom48.Stage?
+    /// ライトのある機種か（いまのカメラで使えるかは torchAvailable）
+    var torchSupported = true
     var torchAvailable = false
     var torchOn = false
     var locked = false
@@ -189,6 +191,16 @@ struct CameraState: Equatable {
         var number: Int
         var config: CaptureConfig?
     }
+
+    /// 機種で決まる値を、前の状態から引き継ぐ。調べるのは CaptureEngine だけで、同時撮影の状態には入っていない
+    mutating func keepDeviceFacts(of old: CameraState) {
+        torchSupported = old.torchSupported
+        slowAvailable = old.slowAvailable
+        spatialAvailable = old.spatialAvailable
+        cinematicAvailable = old.cinematicAvailable
+        portraitAvailable = old.portraitAvailable
+    }
+
     /// 背面のレンズと、それぞれの画面の倍率（プロに入るとき、いまの倍率に近いレンズを選ぶのに使う。F21）
     var lensStops: [LensStop] = []
     /// プロ（F21〜F30）
@@ -798,6 +810,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         state.spatialAvailable = !spatialUnsupported && spatialBack().flatMap { Self.spatialFormat($0) } != nil
         // 無音の備え（F69）：ポートレートは写真の出力で奥行きを取るので出さない
         state.portraitAvailable = !SilentFallback.framesOnly && (depthBack() != nil || depthFront() != nil)
+        state.torchSupported = mainBack()?.hasTorch ?? false
     }
 
     private func computePhotoOptions() -> [PhotoResolution] {

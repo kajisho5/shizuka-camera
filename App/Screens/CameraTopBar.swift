@@ -19,9 +19,11 @@ struct CameraTopBar: View {
     var body: some View {
         ZStack {
             if compact {
-                // 狭い幅でも、入りきらないときは縦横比のボタンを先に外す（オンのボタンを外に出すと幅が増えるため。A11）
+                // 狭い幅でも、入りきらないときに外す（オンのボタンを外に出すと幅が増えるため。A11）。
+                // 使えないものしか入っていない「…」を先に外し、縦横比のボタンはその後
                 ViewThatFits(in: .horizontal) {
                     topRow(compact: true, label: false, aspect: true)
+                    topRow(compact: true, label: false, aspect: true, idleMenu: false)
                     topRow(compact: true, label: false, aspect: false)
                 }
             } else {
@@ -32,6 +34,7 @@ struct CameraTopBar: View {
                     topRow(compact: false, label: true, aspect: true)
                     topRow(compact: false, label: false, aspect: true)
                     topRow(compact: true, label: false, aspect: true)
+                    topRow(compact: true, label: false, aspect: true, idleMenu: false)
                     topRow(compact: true, label: false, aspect: false)
                 }
             }
@@ -50,7 +53,8 @@ struct CameraTopBar: View {
         .disabled(model.collecting)
     }
 
-    private func topRow(compact: Bool, label: Bool, aspect: Bool) -> some View {
+    /// idleMenu が false なら、いま使えないものしか入っていない「…」を出さない
+    private func topRow(compact: Bool, label: Bool, aspect: Bool, idleMenu: Bool = true) -> some View {
             HStack(spacing: compact ? 8 : 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.slash.fill")
@@ -73,7 +77,7 @@ struct CameraTopBar: View {
                 }
                 if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
                     formatChip
-                    if model.showsAspect && aspect { aspectChip }
+                    if settings.mode == .photo && aspect { aspectChip }
                     if model.isTimelapse { TimelapseIntervalChip(settings: settings) }
                 }
                 // 録画中の時間は同じ行に並べる（重ねると「無音・マイクなし」と重なる。U2）
@@ -82,16 +86,20 @@ struct CameraTopBar: View {
                     ElapsedTime(start: start, pausedAt: model.recordPausedAt)
                 }
                 Spacer(minLength: 4)
-                topButtons(compact: compact)
+                topButtons(compact: compact, idleMenu: idleMenu)
             }
     }
 
-    /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9
+    /// 縦横比のボタン（F14）。押すたびに 4:3 → 4:5 → 1:1 → 16:9。
+    /// ProRAW・パノラマでは消さずに薄くして残し、押すと理由を出す（案2）
     private var aspectChip: some View {
-        Button {
-            settings.aspect = settings.aspect.next
+        let why = model.aspectOffReason
+        // RAW はいつも 4:3 で撮るので、選んである値ではなく 4:3 と出す
+        let shown = why != nil && !model.panoramaOn ? AspectRatio.r4x3 : settings.aspect
+        return Button {
+            if let why { model.show(notice: why) } else { settings.aspect = settings.aspect.next }
         } label: {
-            Text(settings.aspect.rawValue)
+            Text(shown.rawValue)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -99,15 +107,16 @@ struct CameraTopBar: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .camGlass(Capsule(), fallback: Theme.surf, interactive: true)
+                .opacity(why == nil ? 1 : 0.45)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("縦横比")
-        .accessibilityValue(settings.aspect.spoken)
+        .accessibilityValue(why.map { "使用できません。" + $0 } ?? shown.spoken)
         .accessibilityAdjustableAction { dir in
             let all = AspectRatio.allCases
-            guard let i = all.firstIndex(of: settings.aspect) else { return }
+            guard why == nil, let i = all.firstIndex(of: settings.aspect) else { return }
             switch dir {
             case .increment: settings.aspect = all[(i + 1) % all.count]
             case .decrement: settings.aspect = all[(i + all.count - 1) % all.count]
@@ -160,20 +169,28 @@ struct CameraTopBar: View {
         return isVideo && model.recordsExternal ? label + "・外部" : label
     }
 
-    /// タイマー・同時・ライトのうち、いま出すもの
-    private var showsTimerButton: Bool { model.permission != .denied && !isDocument && !isVideo && !model.panoramaOn }
+    // タイマー・同時・ライトのうち、出すもの。機種に無いもの・そのモードで使わないもの（ビデオのタイマー）だけを出さず、
+    // いまだけ使えないもの（前面カメラのライトなど）は消さずに薄くして、理由を出す（案2。2026-12-24）
 
-    private var showsDualButton: Bool { model.permission != .denied && !isDocument && model.dualAvailable && !model.cam.recording }
+    private var showsTimerButton: Bool { model.permission != .denied && !isDocument && !isVideo }
 
-    private var showsTorchButton: Bool { model.permission != .denied && !isDocument && model.cam.torchAvailable }
+    private var showsDualButton: Bool { model.permission != .denied && model.showsDual && !model.cam.recording }
 
-    private func topButtons(compact: Bool) -> some View {
+    /// 録画中は、使えるときだけ（録画を止めるまで変わらないので、薄いボタンを残さない）
+    private var showsTorchButton: Bool {
+        model.permission != .denied && model.showsTorch && (!model.cam.recording || model.cam.torchAvailable)
+    }
+
+    // いま効いているか（使えない撮り方で休んでいるあいだは、オンに見せない）
+    private var timerOn: Bool { settings.timer > 0 && model.timerOffReason == nil }
+    private var dualOn: Bool { (isVideo ? settings.dual : settings.dualPhoto) && model.dualOffReason == nil }
+
+    private func topButtons(compact: Bool, idleMenu: Bool) -> some View {
         HStack(spacing: compact ? 8 : 12) {
             if compact && [showsTimerButton, showsDualButton, showsTorchButton].filter({ $0 }).count >= 2 {
                 // 狭い画面では、タイマー・同時・ライトを 1 つのメニューにまとめる（U1）。
                 // オンのものだけは外に出して、どれがオンかを見えるようにする（タイマーは秒数つき。A11）
-                let dualOn = isVideo ? settings.dual : settings.dualPhoto
-                let timerOut = showsTimerButton && settings.timer > 0
+                let timerOut = showsTimerButton && timerOn
                 let dualOut = showsDualButton && dualOn
                 let torchOut = showsTorchButton && model.cam.torchOn
                 if timerOut { timerOnButton }
@@ -183,30 +200,32 @@ struct CameraTopBar: View {
                 if torchOut {
                     roundButton(symbol: "flashlight.on.fill", on: true, label: "ライト", value: "オン") { model.toggleTorch() }
                 }
-                // 全部を外に出したときは、メニューに残るものが無いので出さない
-                if (showsTimerButton && !timerOut) || (showsDualButton && !dualOut) || (showsTorchButton && !torchOut) {
+                // 外に出していないもの。全部を外に出したときは、メニューに残るものが無いので「…」を出さない
+                let rest = [(showsTimerButton && !timerOut, model.timerOffReason), (showsDualButton && !dualOut, model.dualOffReason),
+                            (showsTorchButton && !torchOut, model.torchOffReason)].filter { $0.0 }
+                if idleMenu ? !rest.isEmpty : rest.contains(where: { $0.1 == nil }) {
                     quickMenu
                 }
-            } else if model.permission != .denied && !isDocument {
-                // パノラマ（F45）は押してから動かして撮るので、タイマーを使わない
-                if !isVideo && !model.panoramaOn {
-                    roundButton(symbol: "timer", on: settings.timer > 0,
-                            label: "タイマー", value: settings.timer > 0 ? "\(settings.timer) 秒" : "オフ") {
+            } else {
+                if showsTimerButton {
+                    roundButton(symbol: "timer", on: timerOn, label: "タイマー", value: timerOn ? "\(settings.timer) 秒" : "オフ",
+                                off: model.timerOffReason.map { "タイマーは、" + $0 }) {
                         settings.nextTimer()
-                        model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
+                        timerChanged()
                     }
                 }
-                if model.dualAvailable && !model.cam.recording {
+                if showsDualButton {
                     // 前後同時撮影（F16）。オンのあいだ白地に黒
                     // 写真（F48）とビデオで別に覚える
-                    let on = isVideo ? settings.dual : settings.dualPhoto
-                    roundButton(symbol: "pip", on: on, label: "同時", value: on ? "オン" : "オフ") {
+                    roundButton(symbol: "pip", on: dualOn, label: "同時", value: dualOn ? "オン" : "オフ",
+                                off: model.dualOffReason.map { "同時撮影は、" + $0 }) {
                         model.toggleDual()
                     }
                 }
-                if model.cam.torchAvailable {
+                if showsTorchButton {
                     roundButton(symbol: model.cam.torchOn ? "flashlight.on.fill" : "flashlight.off.fill", on: model.cam.torchOn,
-                                label: "ライト", value: model.cam.torchOn ? "オン" : "オフ") {
+                                label: "ライト", value: model.cam.torchOn ? "オン" : "オフ",
+                                off: model.torchOffReason.map { "ライトは、" + $0 }) {
                         model.toggleTorch()
                     }
                 }
@@ -221,11 +240,17 @@ struct CameraTopBar: View {
         }
     }
 
+    /// タイマーを変えた知らせ。連写を選んでいても、タイマーを使うあいだは 1 枚ずつ撮る
+    private func timerChanged() {
+        guard settings.timer > 0 else { return model.show(notice: "タイマー オフ") }
+        model.show(notice: "タイマー \(settings.timer) 秒" + (model.shootKind == .burst ? "・1 枚ずつ撮ります" : ""))
+    }
+
     /// オンのタイマー（狭い画面で外に出す。A11）。丸の中に秒数を出す。押すと次の秒数へ（10 秒の次はオフ）
     private var timerOnButton: some View {
         Button {
             settings.nextTimer()
-            model.show(notice: settings.timer > 0 ? "タイマー \(settings.timer) 秒" : "タイマー オフ")
+            timerChanged()
         } label: {
             Text("\(settings.timer)")
                 .font(.system(size: 16, weight: .bold).monospacedDigit())
@@ -242,35 +267,56 @@ struct CameraTopBar: View {
         .accessibilityShowsLargeContentViewer { Label("タイマー \(settings.timer) 秒", systemImage: "timer") }
     }
 
+    /// メニューの中の、いま使えないもの：薄くして、名前の下に理由を出す（案2）
+    private func offItem(_ name: String, why: String, symbol: String) -> some View {
+        Button {} label: {
+            Text(name)
+            Text(why)
+            Image(systemName: symbol)
+        }
+        .disabled(true)
+    }
+
     /// タイマー・同時・ライトをまとめたメニュー（狭い画面だけ。U1）。オンのものは外にも出す（A11）ので、メニューは白くしない
     private var quickMenu: some View {
-        let dualOn = isVideo ? settings.dual : settings.dualPhoto
         var values: [String] = []
-        if showsTimerButton { values.append("タイマー " + (settings.timer > 0 ? "\(settings.timer) 秒" : "オフ")) }
-        if showsDualButton { values.append("同時 " + (dualOn ? "オン" : "オフ")) }
-        if showsTorchButton { values.append("ライト " + (model.cam.torchOn ? "オン" : "オフ")) }
+        if showsTimerButton { values.append("タイマー " + (model.timerOffReason ?? (timerOn ? "\(settings.timer) 秒" : "オフ"))) }
+        if showsDualButton { values.append("同時 " + (model.dualOffReason ?? (dualOn ? "オン" : "オフ"))) }
+        if showsTorchButton { values.append("ライト " + (model.torchOffReason ?? (model.cam.torchOn ? "オン" : "オフ"))) }
         return Menu {
             if showsTimerButton {
-                Picker(selection: Binding(get: { settings.timer }, set: { new in
-                    settings.timer = new
-                    model.show(notice: new > 0 ? "タイマー \(new) 秒" : "タイマー オフ")
-                })) {
-                    Text("オフ").tag(0)
-                    Text("3 秒").tag(3)
-                    Text("10 秒").tag(10)
-                } label: {
-                    Label("タイマー", systemImage: "timer")
+                if let why = model.timerOffReason {
+                    offItem("タイマー", why: why, symbol: "timer")
+                } else {
+                    Picker(selection: Binding(get: { settings.timer }, set: { new in
+                        settings.timer = new
+                        timerChanged()
+                    })) {
+                        Text("オフ").tag(0)
+                        Text("3 秒").tag(3)
+                        Text("10 秒").tag(10)
+                    } label: {
+                        Label("タイマー", systemImage: "timer")
+                    }
+                    .pickerStyle(.menu)
                 }
-                .pickerStyle(.menu)
             }
             if showsDualButton {
-                Toggle(isOn: Binding(get: { dualOn }, set: { _ in model.toggleDual() })) {
-                    Label("同時", systemImage: "pip")
+                if let why = model.dualOffReason {
+                    offItem("同時", why: why, symbol: "pip")
+                } else {
+                    Toggle(isOn: Binding(get: { dualOn }, set: { _ in model.toggleDual() })) {
+                        Label("同時", systemImage: "pip")
+                    }
                 }
             }
             if showsTorchButton {
-                Toggle(isOn: Binding(get: { model.cam.torchOn }, set: { _ in model.toggleTorch() })) {
-                    Label("ライト", systemImage: "flashlight.on.fill")
+                if let why = model.torchOffReason {
+                    offItem("ライト", why: why, symbol: "flashlight.off.fill")
+                } else {
+                    Toggle(isOn: Binding(get: { model.cam.torchOn }, set: { _ in model.toggleTorch() })) {
+                        Label("ライト", systemImage: "flashlight.on.fill")
+                    }
                 }
             }
         } label: {
@@ -288,6 +334,8 @@ struct CameraTopBar: View {
                 .rotatesWithDevice()
                 .frame(width: 40, height: 40)
                 .camGlass(Circle(), fallback: Theme.surf)
+                // 押せないあいだ（コマを集めているとき）は、ほかのボタンと同じように薄くする
+                .opacity(model.collecting ? 0.45 : 1)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -296,20 +344,25 @@ struct CameraTopBar: View {
         .accessibilityShowsLargeContentViewer { Label("タイマー・同時・ライト", systemImage: "ellipsis") }
     }
 
-    private func roundButton(symbol: String, on: Bool, label: String, value: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// 丸いボタン。off は、いま使えない理由（薄くして残し、押すと理由を出す。案2）
+    private func roundButton(symbol: String, on: Bool, label: String, value: String?, off: String? = nil,
+                             action: @escaping () -> Void) -> some View {
+        Button {
+            if let off { model.show(notice: off) } else { action() }
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(on ? Color.black : Theme.ink)
                 .rotatesWithDevice()
                 .frame(width: 40, height: 40)
                 .camGlass(Circle(), fill: on ? Theme.ink : nil, fallback: Theme.surf, interactive: true)
+                .opacity(off == nil ? 1 : 0.45)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityValue(value ?? "")
+        .accessibilityValue(off.map { "使用できません。" + $0 } ?? value ?? "")
         .accessibilityShowsLargeContentViewer { Label(value.map { "\(label) \($0)" } ?? label, systemImage: symbol) }
     }
 }
