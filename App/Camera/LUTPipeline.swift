@@ -1176,6 +1176,8 @@ final class FramePresenter: @unchecked Sendable {
     private var drawPending = false
     /// 画面に出す色（Display P3。sRGB の外の色を切らない。A7）
     static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// 次の 1 コマを画面に出したときに 1 回だけ呼ぶもの（lock で守る）
+    private var onDrawn: (@Sendable () -> Void)?
     /// 画面の大きさに縮めた写しを置くバッファ（detach。lock で守る）
     private var detachPool: CVPixelBufferPool?
     private var detachSize: CGSize = .zero
@@ -1208,6 +1210,13 @@ final class FramePresenter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return mirrored
+    }
+
+    /// 次の 1 コマを画面に出したら 1 回だけ呼ぶ（切り替えのぼかしを、新しい画が出てから外すのに使う）
+    func whenDrawn(_ f: @escaping @Sendable () -> Void) {
+        lock.lock()
+        onDrawn = f
+        lock.unlock()
     }
 
     /// 層の画素の大きさ（メインスレッドから）
@@ -1352,6 +1361,11 @@ final class FramePresenter: @unchecked Sendable {
         do {
             _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size), to: dest, at: .zero)
             cb.present(drawable)
+            lock.lock()
+            let drawn = onDrawn
+            onDrawn = nil
+            lock.unlock()
+            if let drawn { cb.addCompletedHandler { _ in drawn() } }
         } catch {
             // このコマは描けなかった（次のコマで描き直す）
         }

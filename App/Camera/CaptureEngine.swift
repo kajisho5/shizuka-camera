@@ -2459,10 +2459,23 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         return (presets, minF * m, top)
     }
 
-    /// 倍率を変える。ボタンは滑らかに（48MP では超広角とメインを切り替える）、ピンチはそのまま。
+    /// 指の動きで細かく続けて届く値
+    private enum Drag { case zoom, bias }
+    private let drags = LatestValues<Drag, Double>()
+
+    /// 倍率を変える。ボタンは滑らかに（48MP では超広角とメインを切り替える）、ピンチはそのまま（最後の値だけを当てる）。
     func setZoom(display: Double, ramp: Bool) {
+        if ramp {
+            queue.async {
+                self.applyZoom(display: display, ramp: true, allowSwitch: true)
+                self.publish()
+            }
+            return
+        }
+        guard drags.put(.zoom, display) else { return }
         queue.async {
-            self.applyZoom(display: display, ramp: ramp, allowSwitch: ramp)
+            guard let latest = self.drags.take(.zoom) else { return }
+            self.applyZoom(display: latest, ramp: false, allowSwitch: false)
             self.publish()
         }
     }
@@ -2635,11 +2648,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lut.setLive(focus: CGPoint(x: mirrored ? 1 - x : x, y: p.x))
     }
 
-    /// 明るさを変える（上下になぞる）。EV で ±2 まで。
+    /// 明るさを変える（上下になぞる。最後の値だけを当てる）。EV で ±2 まで。
     func setExposureBias(_ bias: Float) {
+        guard drags.put(.bias, Double(bias)) else { return }
         queue.async {
-            guard let device = self.device else { return }
-            let b = min(max(bias, self.state.minBias), self.state.maxBias)
+            guard let latest = self.drags.take(.bias), let device = self.device else { return }
+            let b = min(max(Float(latest), self.state.minBias), self.state.maxBias)
             do {
                 try device.lockForConfiguration()
                 device.setExposureTargetBias(b, completionHandler: nil)

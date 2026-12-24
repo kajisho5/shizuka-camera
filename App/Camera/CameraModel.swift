@@ -24,6 +24,15 @@ final class CameraModel {
     let quad = QuadCamera()
     /// 同時撮影のうち、いま動かしているのがカメラごとの同時撮影か（dualRunning も true）
     private(set) var quadRunning = false
+    /// プレビューに重ねて出している同時撮影の画。やめたあとも、ふつうのカメラの画が出るまで最後の画を残す（黒い画面を挟まない）
+    private(set) var dualShown: DualPreview?
+
+    enum DualPreview {
+        /// 小窓（F48）
+        case window
+        /// カメラごと（F68）
+        case each
+    }
     /// カメラごとの同時撮影がカメラの形式を変えた。次に小窓の同時を動かすとき、DualCamera に形式を当て直させる
     @ObservationIgnored private var quadTouchedFormats = false
     /// ポートレートの 48MP を撮れないと知らせたカメラ（前なら true。T6）
@@ -188,7 +197,7 @@ final class CameraModel {
     /// 仕上げ中にさらに撮れる上限（これ以上はシャッターを薄くして待つ。docs/01 §6）
     static let maxInFlight = 3
     var shutterEnabled: Bool {
-        permission == .allowed && cam.running && inFlight < Self.maxInFlight && (!usesPhotoOutputNow || photoOutputReady)
+        permission == .allowed && cam.running && !swappingCameras && inFlight < Self.maxInFlight && (!usesPhotoOutputNow || photoOutputReady)
     }
 
     // MARK: - 写真の出力の準備（F57）
@@ -212,7 +221,7 @@ final class CameraModel {
         @unknown default: return true
         }
     }
-    var recordEnabled: Bool { permission == .allowed && cam.running && !recordBusy }
+    var recordEnabled: Bool { permission == .allowed && cam.running && !swappingCameras && !recordBusy }
 
     /// 空間ビデオを選んでいて、縦に持っている（横に持つまで録らない。Apple の決まり。B9）
     var spatialNeedsLandscape: Bool {
@@ -856,7 +865,10 @@ final class CameraModel {
         var next = quadLenses
         if on { next.insert(lens) } else { next.remove(lens) }
         settings.dualLenses = next.map(\.rawValue).sorted()
-        if quadRunning { startDual() }
+        if quadRunning {
+            beginSwitch(flip: false, swap: true)
+            startDual()
+        }
     }
 
     /// 写真の「同時」を入れる前の撮り方・形式。やめたときに戻す
@@ -946,17 +958,22 @@ final class CameraModel {
         if wantsDual && dualRunning && quadRunning != quadOn {
             // 小窓（F48）とカメラごと（F68）を入れ替える。同じカメラを 2 つのセッションで同時に使えないので、止まってから動かす
             let toQuad = quadOn
+            beginSwitch(flip: false, swap: true)
             quadRunning = toQuad
+            dualShown = toQuad ? .each : .window
             let next: @MainActor () -> Void = { [weak self] in
                 guard let self, self.dualRunning, self.quadRunning == toQuad else { return }
                 self.startDual()
             }
             if toQuad { dual.stop(then: next) } else { quad.stop(then: next) }
         } else if wantsDual && dualRunning && !quadRunning && dualPhotoRunning != (settings.mode == .photo) {
+            beginSwitch(flip: false, swap: true)
             startDual()
         } else if wantsDual && !dualRunning {
+            beginSwitch(flip: false, swap: true)
             dualRunning = true
             quadRunning = quadOn
+            dualShown = quadRunning ? .each : .window
             focusPoint = nil
             dual.set(swap: dualSwapped, corner: settings.dualCorner)
             dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
@@ -968,6 +985,8 @@ final class CameraModel {
                 self.startDual()
             }
         } else if !wantsDual && dualRunning {
+            // 同時撮影の最後の画は、ふつうのカメラの画が出るまで残す（dualShown。apply(_:) で外す）
+            beginSwitch(flip: false, swap: true)
             dualRunning = false
             let wasQuad = quadRunning
             quadRunning = false
@@ -1228,6 +1247,7 @@ final class CameraModel {
             guard let self, self.dualRunning, !self.quadRunning else { return }
             let wasRecording = self.cam.recording
             self.replaceCam(s)
+            if s.running { self.endSwitch(whenDrawnBy: self.dual.presenter) }
             if wasRecording && !s.recording { self.flushAnnouncements() }
         }
         dual.onNotice = { [weak self] text in
@@ -1244,6 +1264,7 @@ final class CameraModel {
                 }
             }
             self.replaceCam(s)
+            if s.running { self.endSwitch(whenDrawnBy: self.quad.presenter) }
         }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
@@ -1331,6 +1352,8 @@ final class CameraModel {
             if settings.raw && !s.rawAvailable { settings.raw = false }
         }
         if let g = switchFrom, s.configGeneration != g { endSwitch() }
+        // ふつうのカメラが動いたので、残していた同時撮影の最後の画を外す
+        if s.running, dualShown != nil { dualShown = nil }
         // 撮る向きの固定（F33）はプロのあいだだけ。おまかせに戻ったら外す
         if s.pro.orientationLocked && !proActive { engine.setOrientationLock(false) }
         // スロー・空間ビデオを録れないと分かったら、通常のビデオに戻す（F13：出せないものは出さない）
@@ -1602,11 +1625,8 @@ final class CameraModel {
             let leaving = dualRunning
             syncBackend()
             if dualRunning { return }
-            if leaving {
-                // 同時撮影をやめるところ：同じカメラを 2 つのセッションで同時に使えないので、止まったあとで syncBackend がいまの構成で動かす
-                beginSwitch(flip: false)
-                return
-            }
+            // 同時撮影をやめるところ：同じカメラを 2 つのセッションで同時に使えないので、止まったあとで syncBackend がいまの構成で動かす
+            if leaving { return }
         }
         let c = config
         if !always, zoom == nil, alreadyBuilt(c) { return }
@@ -3192,18 +3212,24 @@ final class CameraModel {
     private(set) var switching = false
     /// 前後の切り替え（裏返す動きを付ける）
     private(set) var switchFlip = false
+    /// 同時撮影に入る・出る・組を替えるところ（セッションを入れ替えている）。カメラが止まっているので、画が出るまでシャッターを受けない
+    private(set) var swappingCameras = false
     @ObservationIgnored private var switchFrom: Int?
     @ObservationIgnored private var switchTimeout: Task<Void, Never>?
+    @ObservationIgnored private var switchCount = 0
 
-    private func beginSwitch(flip: Bool) {
-        guard permission == .allowed, cam.running, !dualRunning else { return }
+    /// swap：セッションごと入れ替えるとき。1 つのカメラの組み直しより長くかかる
+    private func beginSwitch(flip: Bool, swap: Bool = false) {
+        guard permission == .allowed, cam.running else { return }
         switchFlip = flip
         switching = true
+        swappingCameras = swap
         switchFrom = cam.configGeneration
+        switchCount += 1
         switchTimeout?.cancel()
         // 組み直しに失敗して合図が来なくても、ぼかしたままにしない
         switchTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(swap ? 5 : 1.5))
             guard !Task.isCancelled else { return }
             self?.endSwitch()
         }
@@ -3214,6 +3240,19 @@ final class CameraModel {
         switchTimeout?.cancel()
         switchTimeout = nil
         switching = false
+        swappingCameras = false
+    }
+
+    /// 同時撮影：動き出しただけではまだ画が無いので、合成した最初の 1 コマが画面に出てからぼかしを外す
+    private func endSwitch(whenDrawnBy presenter: FramePresenter) {
+        guard switching, swappingCameras else { return }
+        let count = switchCount
+        presenter.whenDrawn { [weak self] in
+            Task { @MainActor in
+                guard let self, self.switchCount == count else { return }
+                self.endSwitch()
+            }
+        }
     }
 
     func openSystemSettings() {

@@ -432,12 +432,14 @@ struct CameraScreen: View {
             .overlay {
                 // 前後同時撮影（F16）：2 つのカメラを合成したプレビュー
                 // カメラごとの同時撮影（F68）は選んだカメラを並べたプレビュー（描く層を持ち替えるので、切り替えで作り直す）
-                if model.dualRunning {
-                    FramePreview(presenter: model.quadRunning ? model.quad.presenter : model.dual.presenter)
-                        .id(model.quadRunning)
-                        .background(Color.black)
+                // 最初の 1 コマが出るまでは透かして、ぼかした直前の画を見せる（黒い画面を挟まない）
+                if let shown = model.dualShown {
+                    FramePreview(presenter: shown == .each ? model.quad.presenter : model.dual.presenter)
+                        .id(shown)
+                        .background(model.switching ? Color.clear : Color.black)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                        .transition(.opacity)
                 }
             }
             .overlay {
@@ -452,7 +454,7 @@ struct CameraScreen: View {
             .overlay {
                 // LUT・写り・同時撮影の画面は下のプレビューの上に重なるので、切り替えのぼかしも上から掛ける
                 // （掛けないと、組み直しのあいだ止まったコマや黒いコマがそのまま見える）
-                if model.switching && (model.lutActive || model.lookActive || model.dualRunning) {
+                if model.switching && (model.lutActive || model.lookActive || model.dualShown != nil) {
                     Rectangle()
                         .fill(.ultraThinMaterial)
                         .environment(\.colorScheme, .dark)

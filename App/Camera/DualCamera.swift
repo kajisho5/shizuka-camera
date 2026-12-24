@@ -528,11 +528,14 @@ final class DualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 拡大する。このカメラでは拡大できなければ refused を呼ぶ（メインスレッド）
+    private let zooms = LatestValues<QuadCamera.Lens, Double>()
+
+    /// 拡大する（続けて届いたら最後の値だけを当てる）。このカメラでは拡大できなければ refused を呼ぶ（メインスレッド）
     func setZoom(_ lens: QuadCamera.Lens, to z: Double, refused: @escaping @MainActor () -> Void) {
+        guard zooms.put(lens, z) else { return }
         sessionQueue.async {
-            guard let (dev, _) = self.control(lens) else { return }
-            guard let now = LensControl.zoom(dev, to: z) else {
+            guard let latest = self.zooms.take(lens), let (dev, _) = self.control(lens) else { return }
+            guard let now = LensControl.zoom(dev, to: latest) else {
                 Task { @MainActor in refused() }
                 return
             }
