@@ -13,6 +13,8 @@ struct ViewerScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var status: PHAuthorizationStatus = .notDetermined
     @State private var assets: [PHAsset] = []
+    /// ここで消した写真（消す前に読み始めた一覧で戻ってこないように）
+    @State private var deleted: Set<String> = []
     @State private var selection: String?
     @State private var loaded = false
     @State private var shareItem: ShareFile?
@@ -60,7 +62,7 @@ struct ViewerScreen: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, loaded else { return }
             status = library.readWriteStatus
-            reload()
+            Task { await reload() }
         }
         .sheet(item: $shareItem, onDismiss: removeSharedFile) { item in
             ShareSheet(items: [item.url])
@@ -98,14 +100,16 @@ struct ViewerScreen: View {
                                          : "撮った写真とビデオはここと、写真アプリの「Sotto」に入ります。",
                        button: "カメラに戻る") { dismiss() }
         } else {
+            // いま出している 1 枚は先に 1 回だけ探す（1 枚ごとに探すと、枚数の 2 乗の手間がかかる）
+            let shown = current?.localIdentifier
             VStack(spacing: 0) {
                 TabView(selection: $selection) {
                     ForEach(assets, id: \.localIdentifier) { a in
+                        let active = a.localIdentifier == shown
                         Group {
                             if a.mediaType == .video {
-                                AssetVideo(library: library, asset: a, active: a.localIdentifier == current?.localIdentifier)
+                                AssetVideo(library: library, asset: a, active: active)
                             } else {
-                                let active = a.localIdentifier == current?.localIdentifier
                                 AssetImage(library: library, asset: a, active: active, highlight: highlightText && active)
                             }
                         }
@@ -113,19 +117,19 @@ struct ViewerScreen: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                strip
+                strip(shown: shown)
                 actionBar
             }
         }
     }
 
-    private var strip: some View {
+    private func strip(shown: String?) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 // 押せる幅はどれも 44pt（見た目の幅は選んでいないものが 34pt）。すき間は 44pt の枠の余りで取る
                 LazyHStack(spacing: 2) {
                     ForEach(assets, id: \.localIdentifier) { a in
-                        let on = a.localIdentifier == current?.localIdentifier
+                        let on = a.localIdentifier == shown
                         Button {
                             selection = a.localIdentifier
                         } label: {
@@ -236,14 +240,17 @@ struct ViewerScreen: View {
     private func load() async {
         // ロック中は許可を尋ねず、今の許可のまま今回撮った分を見せる（F10）
         status = host.locked ? library.readWriteStatus : await library.requestReadWrite()
-        reload()
+        await reload()
         loaded = true
     }
 
-    private func reload() {
+    private func reload() async {
+        // 枚数が多いと並べるのに時間がかかるので、開く動きを止めないように別のスレッドで読む
+        let library = library
+        let list = await Task.detached(priority: .userInitiated) { library.albumAssets() }.value
         // 出していた写真が無くなったら、同じ位置の次の写真を出す
         let index = assets.firstIndex { $0.localIdentifier == selection } ?? 0
-        assets = library.albumAssets()
+        assets = deleted.isEmpty ? list : list.filter { !deleted.contains($0.localIdentifier) }
         if selection == nil || !assets.contains(where: { $0.localIdentifier == selection }) {
             selection = assets.isEmpty ? nil : assets[min(index, assets.count - 1)].localIdentifier
         }
@@ -254,6 +261,7 @@ struct ViewerScreen: View {
         // システムの確認ダイアログが出る。消されたら一覧から外して次を出す
         // 確認のダイアログのあいだに一覧を読み直していることがある（上の scenePhase）ので、位置ではなく識別子で外す
         if await library.delete(a) {
+            deleted.insert(a.localIdentifier)
             assets.removeAll { $0.localIdentifier == a.localIdentifier }
             selection = assets.isEmpty ? nil : assets[min(idx, assets.count - 1)].localIdentifier
         }
@@ -299,21 +307,23 @@ struct ViewerScreen: View {
         try? FileManager.default.removeItem(at: url)
     }
 
-    static func dayText(_ d: Date?) -> String {
-        guard let d else { return "" }
+    static func dayText(_ d: Date?) -> String { d.map(dayFormat.string(from:)) ?? "" }
+
+    static func clock(_ d: Date?) -> String { d.map(clockFormat.string(from:)) ?? "" }
+
+    // 作るのが重いので、写真ごとに作らずに使い回す
+    private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.setLocalizedDateFormatFromTemplate("MMMd")
-        return f.string(from: d)
-    }
-
-    static func clock(_ d: Date?) -> String {
-        guard let d else { return "" }
+        return f
+    }()
+    private static let clockFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "H:mm"
-        return f.string(from: d)
-    }
+        return f
+    }()
 
     static func timeText(_ a: PHAsset) -> String {
         if a.mediaType == .video {

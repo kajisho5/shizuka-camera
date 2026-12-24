@@ -1160,9 +1160,14 @@ enum PartialMovie {
 
 /// CIImage を Metal の層に、層いっぱい（aspect fill）に描く。LUT のプレビューと前後同時撮影で使う
 final class FramePresenter: @unchecked Sendable {
-    private let device = MTLCreateSystemDefaultDevice()
-    private let commandQueue: MTLCommandQueue?
-    let context: CIContext
+    // 描く仕組みは作るのが重いので、初めて使うときに 1 組だけ作り、どの画面（LUT と写り・小窓・カメラごと）でも同じものを使う。
+    // CIContext はどのスレッドから使ってもよい（Apple の説明）
+    // https://developer.apple.com/documentation/coreimage/cicontext
+    private static let device = MTLCreateSystemDefaultDevice()
+    private static let commandQueue = device?.makeCommandQueue()
+    private static let context = device.map { CIContext(mtlDevice: $0, options: [.cacheIntermediates: false]) }
+        ?? CIContext(options: [.cacheIntermediates: false])
+    var context: CIContext { Self.context }
     private let lock = NSLock()
     private weak var layer: CAMetalLayer?
     private var size: CGSize = .zero
@@ -1182,15 +1187,9 @@ final class FramePresenter: @unchecked Sendable {
     private var detachPool: CVPixelBufferPool?
     private var detachSize: CGSize = .zero
 
-    init() {
-        commandQueue = device?.makeCommandQueue()
-        context = device.map { CIContext(mtlDevice: $0, options: [.cacheIntermediates: false]) }
-            ?? CIContext(options: [.cacheIntermediates: false])
-    }
-
     /// 描く層を受け取る（メインスレッドから）
     func attach(_ layer: CAMetalLayer) {
-        layer.device = device
+        layer.device = Self.device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = false
         layer.colorspace = Self.displayP3
@@ -1328,7 +1327,7 @@ final class FramePresenter: @unchecked Sendable {
         let layer = self.layer
         let mirrored = self.mirrored
         lock.unlock()
-        guard let layer, let commandQueue else { return }
+        guard let layer, let commandQueue = Self.commandQueue else { return }
         guard inFlight.wait(timeout: .now()) == .success else { return }
         guard let drawable = layer.nextDrawable(), let cb = commandQueue.makeCommandBuffer() else {
             inFlight.signal()

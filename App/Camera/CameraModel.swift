@@ -12,8 +12,11 @@ final class CameraModel {
     enum Permission { case unknown, allowed, denied }
 
     let engine = CaptureEngine()
-    /// 前後同時撮影（F16）。オンのあいだは engine を止めて、こちらを動かす
-    let dual = DualCamera()
+    /// 前後同時撮影（F16）。オンのあいだは engine を止めて、こちらを動かす。
+    /// カメラのセッションと描く仕組みを持つので、初めて使うときに作る（起動のたびに、使わない分まで作らない）
+    @ObservationIgnored private(set) lazy var dual = makeDual()
+    /// 作ってある同時撮影。作る前に変えた設定は、動かすとき（syncBackend）にまとめて渡す
+    @ObservationIgnored private(set) var madeDual: DualCamera?
     /// いま動かしているのが同時撮影か
     private(set) var dualRunning = false
     /// 同時撮影で、前のカメラを大きい画面にしているか（オンにするたびに後ろが大きい画面で始まる）
@@ -21,7 +24,7 @@ final class CameraModel {
     /// 同時撮影を写真（F48）の形式で動かしているか
     @ObservationIgnored private var dualPhotoRunning = false
     /// カメラごとの同時撮影（F68。超広角・広角・望遠・前から選んだ 2〜4 つ）。写真の同時で「カメラごと」を選んだとき、dual の代わりに動かす
-    let quad = QuadCamera()
+    @ObservationIgnored private(set) lazy var quad = makeQuad()
     /// 同時撮影のうち、いま動かしているのがカメラごとの同時撮影か（dualRunning も true）
     private(set) var quadRunning = false
     /// プレビューに重ねて出している同時撮影の画（下から順に）。小窓とカメラごとを入れ替えるあいだは、前の最後の画の上に新しい画を重ねる。
@@ -668,7 +671,7 @@ final class CameraModel {
         let look = lookSelection
         // ビデオはコマの全体に掛ける（写真の縦横比の枠は使わない）
         engine.setLook(look, aspect: settings.mode == .photo ? settings.aspect : nil)
-        dual.setLook(body: look.body, strength: look.bodyStrength, date: look.date, aspect: settings.mode == .photo ? settings.aspect : nil)
+        madeDual?.setLook(body: look.body, strength: look.bodyStrength, date: look.date, aspect: settings.mode == .photo ? settings.aspect : nil)
         engine.setCinematicAperture(cinematicFNumber)
     }
 
@@ -813,7 +816,7 @@ final class CameraModel {
     private func pushLUT() {
         let cube = lutActive ? settings.lut.flatMap { LUTStore.shared.cube($0) } : nil
         engine.setLUT(cube, strength: lutStrength)
-        dual.setLUT(cube, strength: lutStrength)
+        madeDual?.setLUT(cube, strength: lutStrength)
     }
 
     // MARK: - 前後同時撮影（F16）
@@ -1245,29 +1248,6 @@ final class CameraModel {
         engine.timelapse.onFrame = { [weak self] n in
             self?.timelapseFrames = n
         }
-        dual.onState = { [weak self] s in
-            guard let self, self.dualRunning, !self.quadRunning else { return }
-            let wasRecording = self.cam.recording
-            self.replaceCam(s)
-            if s.running { self.endSwitch(whenDrawnBy: self.dual.presenter) }
-            if wasRecording && !s.recording { self.flushAnnouncements() }
-        }
-        dual.onNotice = { [weak self] text in
-            self?.show(notice: text)
-        }
-        quad.onState = { [weak self] s in
-            guard let self, self.dualRunning, self.quadRunning else { return }
-            if s.running {
-                self.quadLastGood = Set(s.quadLenses)
-                // 画ごとに操作できることは、見ただけでは分からないので 1 回だけ知らせる
-                if !UserDefaults.standard.bool(forKey: "hint.lensTouch") {
-                    UserDefaults.standard.set(true, forKey: "hint.lensTouch")
-                    self.show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
-                }
-            }
-            self.replaceCam(s)
-            if s.running { self.endSwitch(whenDrawnBy: self.quad.presenter) }
-        }
         engine.onDocument = { [weak self] q in
             guard let self else { return }
             self.doc.update(q, auto: self.settings.docAuto && self.settings.mode == .document && !self.reviewingDocument,
@@ -1314,6 +1294,40 @@ final class CameraModel {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.routeChanged() }
         }
+    }
+
+    private func makeDual() -> DualCamera {
+        let d = DualCamera()
+        d.onState = { [weak self] s in
+            guard let self, self.dualRunning, !self.quadRunning else { return }
+            let wasRecording = self.cam.recording
+            self.replaceCam(s)
+            if s.running { self.endSwitch(whenDrawnBy: self.dual.presenter) }
+            if wasRecording && !s.recording { self.flushAnnouncements() }
+        }
+        d.onNotice = { [weak self] text in
+            self?.show(notice: text)
+        }
+        madeDual = d
+        return d
+    }
+
+    private func makeQuad() -> QuadCamera {
+        let q = QuadCamera()
+        q.onState = { [weak self] s in
+            guard let self, self.dualRunning, self.quadRunning else { return }
+            if s.running {
+                self.quadLastGood = Set(s.quadLenses)
+                // 画ごとに操作できることは、見ただけでは分からないので 1 回だけ知らせる
+                if !UserDefaults.standard.bool(forKey: "hint.lensTouch") {
+                    UserDefaults.standard.set(true, forKey: "hint.lensTouch")
+                    self.show(notice: "それぞれの画をタップでピント、ピンチでズーム", seconds: 6)
+                }
+            }
+            self.replaceCam(s)
+            if s.running { self.endSwitch(whenDrawnBy: self.quad.presenter) }
+        }
+        return q
     }
 
     private func apply(_ s: CameraState) {
@@ -1494,7 +1508,7 @@ final class CameraModel {
         pushLUT()
         pushLook()
         pushAssist()
-        dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
+        madeDual?.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
         Task { await start() }
     }
 
@@ -1621,7 +1635,7 @@ final class CameraModel {
         pushLUT()
         pushLook()
         pushAssist()
-        dual.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
+        madeDual?.setCaptureOptions(mirrorFront: settings.mirrorFront, distortionCorrection: settings.distortionCorrection)
         // 写真で手動の明るさを使えないとき（A1）は、ビデオで決めたシャッター速度・ISO を自動に戻す
         if !manualExposureAllowed && (cam.pro.manual.duration != nil || cam.pro.manual.iso != nil) { autoExposure() }
         if wantsDual || dualRunning {
@@ -1665,8 +1679,20 @@ final class CameraModel {
     }
 
     func loadLatestThumbnail() async {
-        guard let latest = library.albumAssets().first else { return }
-        thumbnail = await library.thumbnail(for: latest, size: CGSize(width: 144, height: 144))
+        // 保存の途中の写真はまだアルバムに無い。出してある新しいサムネイルを、前の写真に戻さない
+        guard inFlight == 0 else { return }
+        let library = library
+        let shown = thumbnail
+        // 写真ライブラリに聞くのは待つことがあるので、起動の画面を止めないように別のスレッドで聞く
+        let found = await Task.detached(priority: .userInitiated) { library.latestAsset() }.value
+        guard let latest = found.asset else {
+            // 最後の 1 枚をビューアで消したあと、消した写真を出したままにしない
+            if found.known, thumbnail === shown { thumbnail = nil }
+            return
+        }
+        guard let image = await library.thumbnail(for: latest, size: CGSize(width: 144, height: 144)) else { return }
+        // 待つあいだに撮った写真のサムネイルを、前の写真で上書きしない
+        if thumbnail === shown { thumbnail = image }
     }
 
     // MARK: - 撮影（F1・F6 のタイマー）

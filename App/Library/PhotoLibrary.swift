@@ -376,25 +376,34 @@ final class PhotoLibrary: @unchecked Sendable {
     /// 「一部の写真」のあいだはアルバムを探せないので、選ばれている写真とビデオを出す（design-spec の S-06。
     /// このアプリが保存したものはシステムが選ばれた分に入れる）
     func albumAssets() -> [PHAsset] {
-        let opts = PHFetchOptions()
-        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        opts.predicate = NSPredicate(format: "mediaType = %d OR mediaType = %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
-        let result: PHFetchResult<PHAsset>
-        if lockedStore != nil {
-            // ロック中は今回撮った分だけ（design-spec の F10）
-            let ids = lock.withLock { sessionIDs }
-            guard !ids.isEmpty, canReadWrite else { return [] }
-            result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: opts)
-        } else if readWriteStatus == .limited {
-            result = PHAsset.fetchAssets(with: opts)
-        } else {
-            guard let album = existingAlbum() else { return [] }
-            result = PHAsset.fetchAssets(in: album, options: opts)
-        }
+        guard let result = fetchAlbum(limit: 0) else { return [] }
         var list: [PHAsset] = []
         list.reserveCapacity(result.count)
         result.enumerateObjects { a, _, _ in list.append(a) }
         return list
+    }
+
+    /// アルバムのいちばん新しい 1 つ（左下のサムネイル）。全部を並べないので、枚数が多くても待たせない。
+    /// known は、許可とアルバムがあって探せたか（探せて何も無ければ、アルバムは空）
+    func latestAsset() -> (known: Bool, asset: PHAsset?) {
+        let found = fetchAlbum(limit: 1)
+        return (found != nil, found?.firstObject)
+    }
+
+    /// limit は探す数の上限（0 は全部）。許可やアルバムが無ければ nil
+    private func fetchAlbum(limit: Int) -> PHFetchResult<PHAsset>? {
+        let opts = PHFetchOptions()
+        opts.fetchLimit = limit
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.predicate = NSPredicate(format: "mediaType = %d OR mediaType = %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        if lockedStore != nil {
+            // ロック中は今回撮った分だけ（design-spec の F10）
+            let ids = lock.withLock { sessionIDs }
+            guard !ids.isEmpty, canReadWrite else { return nil }
+            return PHAsset.fetchAssets(withLocalIdentifiers: ids, options: opts)
+        }
+        if readWriteStatus == .limited { return PHAsset.fetchAssets(with: opts) }
+        return existingAlbum().map { PHAsset.fetchAssets(in: $0, options: opts) }
     }
 
     /// 写真ライブラリから消す（システムの確認ダイアログが出る）。消したら true。

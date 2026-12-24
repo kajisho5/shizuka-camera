@@ -14,7 +14,7 @@ extension CameraModel {
 
     /// 「風の音を減らす」（F52）を切り替えたとき。前後同時撮影は動いたまま入力に当て、ふつうのカメラは組み直す
     func windNoiseChanged() {
-        dual.setWindNoise(settings.windNoise && MicRouter.isBuiltIn(currentMic))
+        madeDual?.setWindNoise(settings.windNoise && MicRouter.isBuiltIn(currentMic))
         applyConfig()
     }
 }
