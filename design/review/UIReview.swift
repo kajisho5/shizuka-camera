@@ -15,7 +15,8 @@ final class UIReview: XCTestCase {
         var all = ["camera.mode": "photo", "camera.front": "NO", "camera.photoResolution": "24", "camera.aspect": "4:3",
                    "camera.raw": "NO", "camera.burst": "NO", "camera.night": "NO", "camera.longExposure": "NO", "camera.bestShot": "NO",
                    "camera.panorama": "NO", "camera.allLenses": "NO", "camera.portrait": "NO", "camera.dual": "NO", "camera.dualPhoto": "NO",
-                   "camera.videoKind": "normal", "camera.timer": "0", "camera.pro": "NO", "settings.level": "NO", "camera.torch": "NO"]
+                   "camera.videoKind": "normal", "camera.timer": "0", "camera.pro": "NO", "settings.level": "NO", "camera.torch": "NO",
+                   "camera.mic": "auto", "camera.lookBody": ""]
         all.merge(settings) { $1 }
         let app = XCUIApplication()
         app.launchArguments = ["-storeScene", "9", "-storeImage", env["DEMO_IMAGE"] ?? ""] + review
@@ -179,5 +180,47 @@ final class UIReview: XCTestCase {
         app.buttons["記録形式"].tap()
         shot("6f-dark", wait: 1.5)
         XCUIDevice.shared.appearance = .light
+    }
+
+    // MARK: - 上の行
+
+    /// 文字が長くなる組み合わせでも、縦横比のボタンが残り、部品が重ならず、画面の外に出ないか
+    func test7TopRow() {
+        let silent = ["camera.mode": "video", "camera.mic": "none"]
+        let cases: [(name: String, settings: [String: String], review: [String])] = [
+            ("7a-dual", ["camera.dualPhoto": "YES"], []),
+            ("7b-dual-timer", ["camera.dualPhoto": "YES", "camera.timer": "10", "camera.aspect": "16:9"], []),
+            ("7c-quad-timer", ["camera.dualPhoto": "YES", "camera.timer": "3"], ["-reviewQuad", "1"]),
+            ("7d-long-timer", ["camera.longExposure": "YES", "camera.timer": "3", "camera.aspect": "16:9"], []),
+            ("7e-best-timer", ["camera.bestShot": "YES", "camera.timer": "3"], []),
+            ("7f-film-timer", ["camera.lookBody": "filmNatural", "camera.timer": "3"], []),
+            ("7g-lenses-timer", ["camera.allLenses": "YES", "camera.timer": "3"], []),
+            ("7h-slow-silent", silent.merging(["camera.videoKind": "slow"]) { $1 }, []),
+            ("7i-lapse-silent", silent.merging(["camera.videoKind": "timelapse"]) { $1 }, []),
+            ("7j-dual-silent", silent.merging(["camera.dual": "YES"]) { $1 }, [])
+        ]
+        for c in cases {
+            let app = open(c.settings, review: c.review)
+            shot(c.name)
+            checkTopRow(app, c.name)
+            if c.settings["camera.mode"] != "video" {
+                XCTAssertTrue(app.buttons["縦横比"].exists, "\(c.name)：縦横比のボタンが無い")
+            }
+        }
+    }
+
+    private func checkTopRow(_ app: XCUIApplication, _ name: String) {
+        let screen = app.windows.firstMatch.frame
+        var parts = ["記録形式", "縦横比", "タイムラプスの間隔", "タイマー", "同時", "ライト", "タイマー・同時・ライト", "設定"]
+            .map { (name: $0, element: app.buttons[$0]) }
+        parts.append((name: "マイクなし", element: app.staticTexts["マイクなし。音を入れずに録画します"]))
+        let row = parts.filter { $0.element.exists }.map { (name: $0.name, frame: $0.element.frame) }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        guard let first = row.first, let last = row.last else { return XCTFail("\(name)：上の行が無い") }
+        XCTAssertGreaterThanOrEqual(first.frame.minX, screen.minX, "\(name)：\(first.name) が画面の左に出ている")
+        XCTAssertLessThanOrEqual(last.frame.maxX, screen.maxX, "\(name)：\(last.name) が画面の右に出ている")
+        for (a, b) in zip(row, row.dropFirst()) {
+            XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX + 0.5, "\(name)：\(a.name) と \(b.name) が重なる")
+        }
     }
 }

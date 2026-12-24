@@ -3482,7 +3482,7 @@ extension CameraModel {
             if settings.front { s.zoomPresets = [1] }
             s.torchAvailable = !settings.front && !wantsDual
             s.rawAvailable = true
-            s.raw = settings.raw && settings.mode == .photo
+            s.raw = config.raw
             s.slowAvailable = true
             s.spatialAvailable = true
             s.cinematicAvailable = true
@@ -3491,8 +3491,26 @@ extension CameraModel {
             s.portrait = portraitOn
             s.depth = portraitOn
             s.locked = StoreDemo.review("-reviewLocked") != nil
+            // 上の行に入りきるかを確かめられるように、撮り方ごとの大きさと名前も実機と同じ長さの文字になる値にする
+            if wantsDual || config.standardPhoto || config.raw {
+                s.photoResolution = nil
+                s.photoWidth = 4032
+                s.photoHeight = 3024
+            }
+            if !panoramaOn {
+                s.nightWidth = 4032
+                s.nightHeight = 3024
+            }
+            s.dual = wantsDual
+            s.allLenses = allLensesWanted
+            s.allLensesCount = allLensesWanted ? 3 : 0
+            if StoreDemo.review("-reviewQuad") != nil {
+                s.quad = true
+                s.quadLenses = [.ultraWide, .wide, .tele]
+            }
             if settings.mode == .video {
-                let v = settings.videoKind == .slow ? VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
+                let v = wantsDual ? VideoSpec(resolution: .hd, fps: 30, hdr: false)
+                    : settings.videoKind == .slow ? VideoSpec(resolution: .hd, fps: 240, hdr: false, kind: .slow)
                     : VideoSpec(resolution: .uhd, fps: 30, hdr: false, kind: settings.videoKind)
                 s.videoOptions = [v]
                 s.video = v

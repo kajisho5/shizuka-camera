@@ -19,23 +19,25 @@ struct CameraTopBar: View {
     var body: some View {
         ZStack {
             if compact {
-                // 狭い幅でも、入りきらないときに外す（オンのボタンを外に出すと幅が増えるため。A11）。
-                // 使えないものしか入っていない「…」を先に外し、縦横比のボタンはその後
+                // 狭い幅でも、入りきらないときは詰める（オンのボタンを外に出すと幅が増えるため。A11）。
+                // 記録形式の文字を短くする → 使えないものしか入っていない「…」を外す → 縦横比のボタンを外す、の順
                 ViewThatFits(in: .horizontal) {
                     topRow(compact: true, label: false, aspect: true)
-                    topRow(compact: true, label: false, aspect: true, idleMenu: false)
-                    topRow(compact: true, label: false, aspect: false)
+                    topRow(compact: true, label: false, aspect: true, short: true)
+                    topRow(compact: true, label: false, aspect: true, short: true, idleMenu: false)
+                    topRow(compact: true, label: false, aspect: false, short: true)
                 }
             } else {
-                // 入りきらないときは、つぶれた部品を出さずに「無音」の文字 → ボタンをまとめる → 縦横比のボタン、の順に外す
+                // 入りきらないときは、つぶれた部品を出さずに「無音」の文字を外す → ボタンをまとめる → 狭い画面と同じ順、で詰める
                 // （縦横比は 1 回で変えられるようにいちばん最後まで残す。2026-12-19 利用者「画角が簡単に選べなくなってる」。
                 //   ビルド 77 でフィルムを選ぶと縦横比のボタンが空のカプセルになったので、入らないときはつぶさずに外す）
                 ViewThatFits(in: .horizontal) {
                     topRow(compact: false, label: true, aspect: true)
                     topRow(compact: false, label: false, aspect: true)
                     topRow(compact: true, label: false, aspect: true)
-                    topRow(compact: true, label: false, aspect: true, idleMenu: false)
-                    topRow(compact: true, label: false, aspect: false)
+                    topRow(compact: true, label: false, aspect: true, short: true)
+                    topRow(compact: true, label: false, aspect: true, short: true, idleMenu: false)
+                    topRow(compact: true, label: false, aspect: false, short: true)
                 }
             }
             if isDocument && model.permission == .allowed {
@@ -53,8 +55,8 @@ struct CameraTopBar: View {
         .disabled(model.collecting)
     }
 
-    /// idleMenu が false なら、いま使えないものしか入っていない「…」を出さない
-    private func topRow(compact: Bool, label: Bool, aspect: Bool, idleMenu: Bool = true) -> some View {
+    /// short なら、記録形式の文字を短くする。idleMenu が false なら、いま使えないものしか入っていない「…」を出さない
+    private func topRow(compact: Bool, label: Bool, aspect: Bool, short: Bool = false, idleMenu: Bool = true) -> some View {
             HStack(spacing: compact ? 8 : 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.slash.fill")
@@ -76,7 +78,7 @@ struct CameraTopBar: View {
                     .accessibilityLabel("マイクなし。音を入れずに録画します")
                 }
                 if !model.cam.recording && model.permission == .allowed && !model.cam.formatLabel.isEmpty && !isDocument {
-                    formatChip
+                    formatChip(short: short)
                     if settings.mode == .photo && aspect { aspectChip }
                     if model.isTimelapse { TimelapseIntervalChip(settings: settings) }
                 }
@@ -126,12 +128,12 @@ struct CameraTopBar: View {
     }
 
     /// 記録形式のボタン（S-03 を開く）。録画中は出さない（変えられないため）
-    private var formatChip: some View {
-        let text = formatText
+    private func formatChip(short: Bool) -> some View {
+        let text = formatText(short: false)
         return Button {
             showFormat = true
         } label: {
-            Text(text)
+            Text(short ? formatText(short: true) : text)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -151,20 +153,25 @@ struct CameraTopBar: View {
     }
 
     /// LUT・写りを当てているビデオは SDR で録るので「SDR」と出す（F15・F19）。
-    /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）
-    private var formatText: String {
-        if !isVideo, let era = model.eraPhotoSize { return era.label }
+    /// 平成デジカメ風・ガラケー風の写真は保存の大きさ（「HEIF 3MP」「HEIF 0.3MP」。F20）。
+    /// short は、上の行に入りきらないときの文字：いつも同じ「HEIF」と、ほかのボタンで分かること（同時・撮影方法・ビデオの種類）を省く
+    private func formatText(short: Bool) -> String {
+        // プロの画面には撮影方法のボタンが無いので、省かない
+        let short = short && model.stylePicksOnScreen
+        if !isVideo, let era = model.eraPhotoSize { return short ? era.label.replacingOccurrences(of: "HEIF ", with: "") : era.label }
         // フィルム（F70）：ProRAW で撮って現像し、HEIF で保存する
-        if !isVideo, let film = model.filmPhotoLabel { return film }
+        if !isVideo, let film = model.filmPhotoLabel { return short ? "フィルム" : film }
         // 夜（重ね撮り。F41）・長時間露光（F43）：受け取るコマの大きさで保存する
         if !isVideo && model.framePhotoOn {
             let name = model.nightOn ? "ナイト" : model.framePhotoName ?? ""
             let w = model.cam.nightWidth, h = model.cam.nightHeight
             guard w > 0, h > 0 else { return name }
-            return "\(name) \(PhotoResolution.nominalMegapixels(width: Int32(w), height: Int32(h)))MP"
+            let size = "\(PhotoResolution.nominalMegapixels(width: w, height: h))MP"
+            return short ? size : "\(name) \(size)"
         }
         // Log を LUT の色で見るだけ（F28）のときは Log のまま録る
-        let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? model.cam.formatLabel + " SDR" : model.cam.formatLabel
+        let plain = model.cam.formatLabel(short: short)
+        let label = isVideo && ((model.lutActive && !model.lutMonitorOnly) || model.lookActive) ? plain + " SDR" : plain
         // 外部ストレージに録るとき（F29）
         return isVideo && model.recordsExternal ? label + "・外部" : label
     }

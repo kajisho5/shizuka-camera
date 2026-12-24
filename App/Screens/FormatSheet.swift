@@ -460,8 +460,12 @@ struct FormatSheet: View {
         return lines.joined(separator: "\n")
     }
 
+    /// 保存の大きさ。夜・長時間露光・ベストショットは、受け取るコマの大きさ（上の行と、記録形式のボタンと同じ値）
     private var megapixels: Int {
-        PhotoResolution.nominalMegapixels(width: cam.photoWidth, height: cam.photoHeight)
+        if model.framePhotoOn && cam.nightWidth > 0 {
+            return PhotoResolution.nominalMegapixels(width: cam.nightWidth, height: cam.nightHeight)
+        }
+        return PhotoResolution.nominalMegapixels(width: cam.photoWidth, height: cam.photoHeight)
     }
 
     /// 「カメラごと」で使うカメラの 1 行。入れる・外すと使えない組になるときは押せず、理由を出す（2 つ未満になるときは下の説明で伝える）

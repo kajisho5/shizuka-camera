@@ -2752,6 +2752,8 @@ App/Camera/LensPrescriptions.swift（scripts/lens_check.py --swift-file で作�
 - **記録形式のシートが小さく開く不具合**（画面の撮影で見つけた。2026-12-14 の B3 から入っていた）：一覧の中身の高さを測ってシートの高さを決めていたが、
   Pro Max のシミュレータで 1 行しか見えない高さのまま止まった。シートは、高さの候補のうちいちばん小さいものから開くので、行を並べ終える前の小さい値がそのまま使われたと見ている（推測）。
   測るのをやめ、いつも大きく開く。出典：https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller/selecteddetentidentifier
+- **縦横比のボタンが消える不具合**（計算で見つけた。前からあった）：同時撮影の「HEIF 12MP 同時」や「長時間露光 12MP」は文字が長く、402pt の画面では、オンのボタンが外に並ぶと入りきらず、
+  縦横比のボタンが外れていた。入りきらないときは記録形式の文字を短くする（CameraState.formatLabel(short:)・CameraTopBar.formatText(short:)）。UI テスト test7TopRow で、ボタンが残ること・重ならないこと・画面から出ないことを確かめる。
 - **画面の撮影**（Actions「ui-review」。ui-review-request.txt に 1 行足して push）：シミュレータで実際のボタンを押し、画面を画像に残す。
   App/Support/StoreDemo.swift の場面 9（シミュレータだけ。カメラの状態を決めた値で置く）と design/review/UIReview.swift（UI テスト）。アプリの構成（project.yml）には入れていない。
   シミュレータにはカメラが無いので、確かめられるのは並び・文字・押したときの動きだけ。
@@ -2763,3 +2765,4 @@ App/Camera/LensPrescriptions.swift（scripts/lens_check.py --swift-file で作�
 - P347：前面カメラで「ライト」が、スローで「カメラの切り替え」が、ProRAW で「4:3」が薄くなり、押すと理由が出るか。背面・通常・HEIF に戻すと濃くなるか。
 - P348：横に左右それぞれ持って、AE/AF ロック（長押し）と注意が、持った向きで読めるか。押すとロックが外れるか。QR コードの帯も。
 - P349：前面カメラに切り替えた直後や、同時撮影の出入りで、薄い・濃いがちらつかないか。
+- P350：写真の「同時」をオンにしたとき（小窓・カメラごと）、タイマーもオンにしたとき、長時間露光・ベストショットでタイマーをオンにしたときに、上の行に縦横比のボタンが残り、押して変えられるか。

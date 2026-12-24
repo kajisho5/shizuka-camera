@@ -253,27 +253,30 @@ struct CameraState: Equatable {
     }
 
     /// 記録形式のボタンの文字
-    var formatLabel: String {
+    var formatLabel: String { formatLabel(short: false) }
+
+    /// short は、上の行に入りきらないときの文字。いつも同じ「HEIF」と、ほかのボタンで分かること（同時・ビデオの種類）を省いて、大きさを残す
+    func formatLabel(short: Bool) -> String {
         switch mode {
         case .video:
-            return (dual ? "同時 " : "") + (video?.label ?? "")
+            return (dual && !short ? "同時 " : "") + (video?.label(short: short) ?? "")
         case .document:
             return ""
         case .photo:
-            let mp = Double(PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight))
+            let mp = PhotoResolution.nominalMegapixels(width: photoWidth, height: photoHeight)
+            let heif = short ? "" : "HEIF "
             // 写真の前後同時撮影（F48）：合成の土台（後ろのカメラのコマの中央 3:4）の大きさ
             // カメラごとの同時撮影（F68）：広角（使わなければ最初のカメラ）のコマの中央 3:4 の大きさで、カメラごとに 1 枚
             if quad {
                 guard !quadLenses.isEmpty else { return "同時" }
-                return photoWidth > 0 ? "HEIF \(Int(mp))MP \(quadLenses.count) 枚" : "\(quadLenses.count) 枚"
+                return photoWidth > 0 ? "\(heif)\(mp)MP \(quadLenses.count) 枚" : "\(quadLenses.count) 枚"
             }
-            if dual { return photoWidth > 0 ? "HEIF \(Int(mp))MP 同時" : "同時" }
+            if dual { return photoWidth > 0 ? "\(heif)\(mp)MP" + (short ? "" : " 同時") : "同時" }
             if raw { return photoWidth > 0 ? "RAW \(rawMegapixels)MP" : "RAW" }
             // 全レンズ（F55）：レンズごとに 1 枚ずつ
-            if allLenses { return "HEIF 全レンズ" }
-            if portrait48 { return PhotoResolution.mp48.label }
-            if let photoResolution { return photoResolution.label }
-            return photoWidth > 0 ? "HEIF \(Int(mp))MP" : ""
+            if allLenses { return heif + "全レンズ" }
+            if let chosen = portrait48 ? PhotoResolution.mp48 : photoResolution { return "\(heif)\(chosen.rawValue)MP" }
+            return photoWidth > 0 ? "\(heif)\(mp)MP" : ""
         }
     }
 }

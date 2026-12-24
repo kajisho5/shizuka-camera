@@ -141,12 +141,16 @@ struct VideoSpec: Hashable {
 
     /// 記録形式のボタンの文字（例「4K 60 HDR」「1080p 30」「4K 30 Log」「スロー 1080p 240」）。
     /// ふつうのビデオでなければ、頭に種類を出す（モードの列に種類が無いので、ここで見えるようにする。B1）
-    var label: String {
+    var label: String { label(short: false) }
+
+    /// short は、上の行に入りきらないときの文字。種類は倍率の左のボタンに出ているので省く
+    func label(short: Bool) -> String {
+        func named(_ kind: String, _ size: String) -> String { short ? size : "\(kind) \(size)" }
         switch kind {
-        case .slow: return "スロー \(resolution.rawValue) \(fps)"
-        case .spatial: return "空間 \(resolution.rawValue) \(fps)"
-        case .cinematic: return "シネマ \(resolution.rawValue) \(fps)"
-        case .timelapse: return "タイムラプス \(resolution.rawValue)"
+        case .slow: return named("スロー", "\(resolution.rawValue) \(fps)")
+        case .spatial: return named("空間", "\(resolution.rawValue) \(fps)")
+        case .cinematic: return named("シネマ", "\(resolution.rawValue) \(fps)")
+        case .timelapse: return named("タイムラプス", resolution.rawValue)
         case .normal: return "\(resolution.rawValue) \(fpsText)" + (log ? " Log" : hdr ? " HDR" : "")
         }
     }
