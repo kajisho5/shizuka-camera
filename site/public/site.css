@@ -47,6 +47,16 @@ img { display: block; }
 .soft .hero .lead, .soft .hero .cta { margin-left: auto; margin-right: auto; justify-content: center; }
 .soft .kicker { font-size: 12px; letter-spacing: .2em; color: var(--accent); margin: 0 0 12px; }
 .soft .cta span, .soft .cta a { border-radius: 999px; }
+/* 撮る画面：スマホでは横に送り、広い画面では 5 枚並べる */
+.soft .screens { list-style: none; display: flex; gap: 18px; margin: 0 -20px; padding: 0 20px 6px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-left: 20px; }
+.soft .screens li { flex: 0 0 min(58vw, 232px); scroll-snap-align: start; }
+.soft .screens img { width: 100%; height: auto; border: 5px solid #0d0c0d; border-radius: 30px; }
+.soft .screens p { margin: 14px 2px 0; font-size: 15px; font-weight: 600; line-height: 1.55; text-wrap: balance; }
+.soft .screens span { display: inline-block; }
+@media (min-width: 768px) {
+  .soft .screens { display: grid; grid-template-columns: repeat(5, 1fr); gap: 22px; margin: 0; padding: 0; overflow: visible; }
+  .soft .screens p { text-align: center; }
+}
 .soft .scenes { list-style: none; padding: 0; margin: 0; background: var(--surface); border-radius: 20px; }
 .soft .scenes li { display: flex; justify-content: space-between; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
 .soft .scenes li:last-child { border-bottom: 0; }
