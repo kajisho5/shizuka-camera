@@ -32,7 +32,8 @@
 | docs/02-feature-spec.md | 機能仕様書（機能ごとの振る舞いと受け入れ条件） |
 | docs/03-technical-design.md | 技術設計と、実機で確かめることの一覧 |
 | docs/04-build-prompts.md | 段階ごとのビルドの指示 |
-| DESIGN.md | 画面の設計 |
+| docs/05-store-submission.md | App Store への提出と公開の記録 |
+| DESIGN.md、design/design-spec.md | 画面の設計 |
 
 ## Phase 0 の実験アプリ（`Spike/`）
 

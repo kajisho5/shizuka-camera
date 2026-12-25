@@ -1,0 +1,25 @@
+# 画面の見た目を確かめる UI テストを足した構成（CI の ui-review だけ）。アプリの構成（project.yml）は変えない。
+# CI でリポジトリの一番上に写してから xcodegen に渡す
+include:
+  - project.yml
+targets:
+  UIReview:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: design/review/UIReview.swift
+    dependencies:
+      - target: ShizukaCamera
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seventhwell.ShizukaCamera.UIReview
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  UIReview:
+    build:
+      targets:
+        ShizukaCamera: [run, test]
+        UIReview: [test]
+    test:
+      targets:
+        - UIReview

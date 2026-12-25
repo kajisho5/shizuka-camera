@@ -1,0 +1,70 @@
+# App Store のスクリーンショットを、シミュレータで撮る（Claude の作業用）。store-shots-request.txt に 1 行足して push すると動く。
+# 提出用と同じ構成（Experimental.enabled = false）のアプリを、決めた場面（App/Support/StoreDemo.swift）で開いて撮る。
+name: store-shots
+
+on:
+  push:
+    paths: [store-shots-request.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_27.2*.app | grep -vi -e beta -e candidate | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Hide experimental (same as store build)
+        run: |
+          perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift
+          grep -q "static let enabled = false" App/Support/Experimental.swift
+      - name: Generate project
+        run: scripts/get-xcodegen.sh && /tmp/xcodegen/bin/xcodegen generate
+      - name: Pick simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available | grep -i iphone || true
+          udid=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+ Pro Max \(" | tail -n 1 | grep -oE "[0-9A-F]{8}-[0-9A-F-]{27}")
+          test -n "$udid"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ShizukaCamera.xcodeproj -scheme ShizukaCamera \
+            -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Shoot
+        run: |
+          set -euo pipefail
+          app=$(find dd/Build/Products -name "ShizukaCamera.app" -maxdepth 2 -type d | head -n 1)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          xcrun simctl install "$UDID" "$app"
+          mkdir -p shots
+          for n in 1 2 3 4 5; do
+            img=$n; [ "$n" = 3 ] && img=1
+            xcrun simctl launch "$UDID" com.seventhwell.ShizukaCamera -storeScene "$n" -storeImage "$PWD/design/store/demo/$img.jpg"
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "shots/$n.png"
+            xcrun simctl terminate "$UDID" com.seventhwell.ShizukaCamera
+            sleep 1
+          done
+          sips -g pixelWidth -g pixelHeight shots/1.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-shots
+          path: |
+            shots
+            build.log

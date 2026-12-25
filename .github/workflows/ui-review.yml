@@ -1,0 +1,96 @@
+# 画面を実際に触って、見た目を画像に残す（Claude の作業用）。ui-review-request.txt に 1 行足して push すると動く。
+# 行の後ろにテストの名前を書くと（「2026-12-24T12:00:00Z test1ShootingStyle test6FormatSheet」）、それだけを撮る。
+# 中身は design/review/UIReview.swift（UI テスト）と App/Support/StoreDemo.swift の場面 9。TestFlight・App Store には関わらない。
+name: ui-review
+
+on:
+  push:
+    paths: [ui-review-request.txt]
+
+permissions:
+  contents: read
+
+# 前の撮影は止めない（撮る画面を変えて並べて頼むことがある）。コミットごとに 1 回
+concurrency:
+  group: ui-review-${{ github.sha }}
+
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    # 機種ごとに別の Mac で並べて撮る（1 台で順に撮ると 20 分を超える）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: pro
+            pattern: 'iPhone [0-9]+ Pro \('
+          - device: max
+            pattern: 'iPhone [0-9]+ Pro Max \('
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_27.2*.app | grep -vi -e beta -e candidate | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+      # 行に「store」と書くと、提出用と同じ構成（試験中の機能を隠す）で撮る
+      - name: Hide experimental when asked (same as store build)
+        run: |
+          set -euo pipefail
+          if tail -n 1 ui-review-request.txt | grep -qw store; then
+            perl -pi -e "s/static let enabled = true/static let enabled = false/" App/Support/Experimental.swift
+            grep -q "static let enabled = false" App/Support/Experimental.swift
+            echo "提出用と同じ構成で撮る"
+          fi
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          cp design/review/project-review.yml project-review.yml
+          scripts/get-xcodegen.sh
+          /tmp/xcodegen/bin/xcodegen generate --spec project-review.yml
+      - name: Pick simulator
+        env:
+          PATTERN: ${{ matrix.pattern }}
+        run: |
+          set -euo pipefail
+          id=$(xcrun simctl list devices available | grep -E "$PATTERN" | tail -n 1 | grep -oE "[0-9A-F]{8}-[0-9A-F-]{27}")
+          xcrun simctl list devices available | grep "$id"
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          # ビルドのあいだに起動しておく
+          xcrun simctl boot "$id" || true
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project ShizukaCamera.xcodeproj -scheme UIReview \
+            -configuration Debug -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+      - name: Shoot
+        env:
+          TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
+          TEST_RUNNER_DEMO_IMAGE: ${{ github.workspace }}/design/store/demo/1.jpg
+        run: |
+          set -o pipefail
+          mkdir -p shots
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl status_bar "$SIM" override --time "9:41" --batteryState charged --batteryLevel 100
+          only=()
+          for t in $(tail -n 1 ui-review-request.txt | cut -s -d' ' -f2-); do
+            [[ "$t" =~ ^test[A-Za-z0-9]+$ ]] && only+=("-only-testing:UIReview/UIReview/$t")
+          done
+          xcodebuild test-without-building ${only[@]+"${only[@]}"} \
+            -project ShizukaCamera.xcodeproj -scheme UIReview \
+            -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath dd 2>&1 | tee test.log | grep -E "error:|Test Case.*(passed|failed)|TEST .*(SUCCEEDED|FAILED)" || true
+          ls -R shots | head -80
+          grep -q "TEST EXECUTE SUCCEEDED" test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-review-${{ matrix.device }}
+          path: |
+            shots
+            build.log
+            test.log
